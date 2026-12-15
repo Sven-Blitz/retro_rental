@@ -9,6 +9,7 @@ const WALK_STEP := 0.7
 const TURN_STEP := 15.0
 var active := false
 var browsing := false
+var indexing_note := ""
 var back_selected := false
 var walking_rotation := Vector3.ZERO
 var bays: Array = []
@@ -327,7 +328,7 @@ func _update_info() -> void:
 		var item: Dictionary = bays[bay]["items"][selected_slot]
 		info.text = "BACK TO WALKING — press Select" if back_selected else str(bays[bay]["title"]) + "  •  " + str(item.get("title", "Untitled")) + "\nSelect: details  •  Back: walk  •  Left/Right: cases"
 	else:
-		info.text = str(bays[bay]["title"]) + "  •  Rack " + str(bay + 1) + "/" + str(bays.size()) + "\nUp/Down: walk  •  Left/Right: turn  •  Face a rack and press Select"
+		info.text = str(bays[bay]["title"]) + "  •  Rack " + str(bay + 1) + "/" + str(bays.size()) + ("  •  " + indexing_note if not indexing_note.is_empty() else "") + "\nUp/Down: walk  •  Left/Right: turn  •  Face a rack and press Select"
 
 func _inspect() -> void:
 	if not active:

@@ -4,6 +4,9 @@ extends Node3D
 var full_store: Node3D
 var full_logout_button: Button
 var full_sections: Array = []
+var pending_sections: Array = []
+var pending_items: Array = []
+var pending_store_update := false
 var full_stack: Array = []
 var full_queue: Array = []
 var full_request_id := -1
@@ -73,6 +76,18 @@ func _ready() -> void:
 		assert(not full_store.browsing and full_store.active, "Back did not return to walking in the full store")
 		full_store.hide_room()
 		full_queue.clear()
+		plex_screen = "store_loading"
+		_store_inventory_preview(fixture_items.slice(0, 20))
+		assert(full_store.active and full_store.indexing_note != "", "Store did not open while indexing")
+		_store_inventory_ready(fixture_items, [])
+		assert(pending_store_update, "Full catalog update was not queued")
+		_apply_store_inventory()
+		assert(not pending_store_update and full_store.bays.size() > 4, "Full catalog did not replace the preview")
+		full_store.hide_room()
+		full_store_session = false
+		full_queue.clear()
+		main_canvas.visible = true
+		_set_original_scene_visible(true)
 		assert(plex._page_sort_query(false, "addedAt:desc") == "&sort=addedAt%3Adesc", "Date added sorting failed")
 		assert(plex._page_sort_query(false, "originallyAvailableAt:desc") == "&sort=originallyAvailableAt%3Adesc", "Release sorting failed")
 		assert(plex._page_sort_query(true, "addedAt:desc").is_empty() and plex._page_sort_query(false, "invalid").is_empty(), "Invalid sorting was accepted")
@@ -335,6 +350,8 @@ func _focus_exit() -> void:
 	status.text = "Select Exit to close Retro Rental."
 
 func _process(delta: float) -> void:
+	if pending_store_update:
+		_apply_store_inventory()
 	elapsed += delta
 	if elapsed >= 0.5:
 		elapsed = 0.0
@@ -363,6 +380,8 @@ func _build_plex_interface() -> void:
 	plex.connected.connect(_plex_connected)
 	plex.libraries_ready.connect(_libraries_for_store)
 	plex.store_inventory_ready.connect(_store_inventory_ready)
+	plex.store_inventory_preview.connect(_store_inventory_preview)
+	plex.store_inventory_error.connect(_store_inventory_error)
 	plex.store_inventory_progress.connect(_store_inventory_progress)
 	plex.store_children_ready.connect(_store_children_ready)
 	plex.page_ready.connect(_show_page)
@@ -434,6 +453,9 @@ func _open_plex() -> void:
 	plex.resume_or_signin()
 
 func _close_plex() -> void:
+	pending_store_update = false
+	pending_sections.clear()
+	pending_items.clear()
 	if full_store != null and full_store.visible:
 		full_store.hide_room()
 	full_store_session = false
@@ -463,6 +485,9 @@ func _clear_and_signin() -> void:
 	plex.start()
 
 func _logout() -> void:
+	pending_store_update = false
+	pending_sections.clear()
+	pending_items.clear()
 	if not plex.forget_session():
 		_restore_problem("Could not remove the saved session. Please retry.")
 		return
@@ -542,12 +567,11 @@ func _store_inventory_progress(message: String) -> void:
 	if plex_screen == "store_loading":
 		plex_text.text = message
 
-func _store_inventory_ready(items: Array, collections: Array) -> void:
-	if plex_screen != "store_loading":
+func _store_inventory_preview(items: Array) -> void:
+	if plex_screen != "store_loading" or items.is_empty():
 		return
-	full_sections = preload("res://scripts/store_catalog.gd").new().build(items, collections)
+	full_sections = preload("res://scripts/store_catalog.gd").new().build(items, [])
 	if full_sections.is_empty():
-		plex_text.text = "No movies or TV shows were found in these libraries."
 		return
 	full_stack.clear()
 	full_queue.clear()
@@ -558,14 +582,57 @@ func _store_inventory_ready(items: Array, collections: Array) -> void:
 	main_canvas.visible = false
 	_set_original_scene_visible(false)
 	get_viewport().gui_release_focus()
+	plex_screen = "store_active"
+	full_store.indexing_note = "Loading library…"
 	full_store.show_catalog(full_sections)
+	_full_next_poster.call_deferred()
+
+func _store_inventory_error(message: String) -> void:
+	if full_store_session:
+		full_store.indexing_note = "Library loading interrupted"
+		full_store._update_info()
+	else:
+		_browse_error(message)
+
+func _store_inventory_ready(items: Array, collections: Array) -> void:
+	var sections: Array = preload("res://scripts/store_catalog.gd").new().build(items, collections)
+	if sections.is_empty():
+		if plex_screen == "store_loading":
+			plex_text.text = "No movies or TV shows were found in these libraries."
+		return
+	if not full_store_session:
+		_store_inventory_preview(items)
+	pending_sections = sections
+	pending_items = items
+	pending_store_update = true
+
+func _apply_store_inventory() -> void:
+	if not pending_store_update or not full_store.active or full_store.browsing or not full_stack.is_empty():
+		return
+	var position: Vector3 = full_store.camera.position
+	var rotation: Vector3 = full_store.camera.rotation
+	plex.cancel_poster()
+	full_request_id = -1
+	full_queue.clear()
+	full_sections = pending_sections
+	full_store.indexing_note = ""
+	full_store.show_catalog(full_sections)
+	full_store.camera.position = position
+	full_store.camera.rotation = rotation
+	full_queue.clear()
+	full_store.pool_start = -1
+	full_store._refresh_window()
+	full_store._update_info()
 	var seen: Dictionary = {}
-	for item in items:
+	for item in pending_items:
 		if item is Dictionary:
 			var path := str(item.get("thumb", ""))
 			if not path.is_empty() and not seen.has(path):
 				seen[path] = true
 				full_queue.append({"key": -1, "path": path})
+	pending_sections = []
+	pending_items = []
+	pending_store_update = false
 	_full_next_poster.call_deferred()
 
 func _show_libraries(items: Array) -> void:

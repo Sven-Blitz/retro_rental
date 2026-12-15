@@ -6,6 +6,8 @@ signal servers_ready(servers: Array)
 signal connected(name: String)
 signal libraries_ready(items: Array)
 signal store_inventory_ready(items: Array, collections: Array)
+signal store_inventory_preview(items: Array)
+signal store_inventory_error(text: String)
 signal store_inventory_progress(text: String)
 signal store_children_ready(items: Array, title: String)
 signal page_ready(items: Array, offset: int, total: int)
@@ -20,6 +22,7 @@ var token := ""
 var servers: Array = []
 var generation := 0
 var browse_generation := 0
+var inventory_generation := 0
 var server_url := ""
 var server_token := ""
 var poster_request: HTTPRequest
@@ -44,6 +47,7 @@ func _ready() -> void:
 			file.store_string(client_id)
 
 func cancel() -> void:
+	inventory_generation += 1
 	generation += 1
 	token = ""
 	account_id = ""
@@ -263,12 +267,31 @@ func load_libraries() -> void:
 				result.append({"key": str(item["key"]), "title": str(item.get("title", "Library")), "type": str(item["type"])})
 	libraries_ready.emit(result)
 
+func _store_cached_metadata(path: String) -> Array:
+	var cache_key := "v2:" + path
+	var cached := cache.get_entry(cache_key, "metadata", 300)
+	if not cached.is_empty():
+		var saved = JSON.parse_string(cached.get_string_from_utf8())
+		if saved is Dictionary and saved.get("MediaContainer") is Dictionary:
+			return [true, saved]
+	var run := generation
+	var request_id := inventory_generation
+	var reply := await _request(server_url + path, HTTPClient.METHOD_GET, server_token)
+	if run != generation or request_id != inventory_generation:
+		return [false, null]
+	if reply[0] and reply[1] is Dictionary and reply[1].get("MediaContainer") is Dictionary:
+		var sanitized := _sanitize_container(reply[1]["MediaContainer"])
+		cache.put_entry(cache_key, "metadata", JSON.stringify({"MediaContainer": sanitized}).to_utf8_buffer())
+		return [true, {"MediaContainer": sanitized}]
+	return reply
+
 func load_store_inventory(libraries: Array) -> void:
-	browse_generation += 1
-	var request_id := browse_generation
+	inventory_generation += 1
+	var request_id := inventory_generation
 	var run := generation
 	var inventory: Array = []
 	var collections: Array = []
+	var preview_sent := false
 	for library in libraries:
 		if not library is Dictionary or not str(library.get("key", "")).is_valid_int():
 			continue
@@ -277,21 +300,24 @@ func load_store_inventory(libraries: Array) -> void:
 		while true:
 			store_inventory_progress.emit("Loading " + str(library.get("title", "library")) + "… " + str(offset) + " titles")
 			var path := "/library/sections/" + key + "/all?X-Plex-Container-Start=" + str(offset) + "&X-Plex-Container-Size=" + str(PAGE_SIZE)
-			var reply := await _cached_metadata(path)
-			if run != generation or request_id != browse_generation:
+			var reply := await _store_cached_metadata(path)
+			if run != generation or request_id != inventory_generation:
 				return
 			if not reply[0] or not reply[1] is Dictionary or not reply[1].get("MediaContainer") is Dictionary:
-				browse_error.emit("Could not load the complete library. Check the server connection and retry.")
+				store_inventory_error.emit("Could not load the complete library. Check the server connection and retry.")
 				return
 			var container: Dictionary = reply[1]["MediaContainer"]
 			var batch = container.get("Metadata", [])
 			if not batch is Array:
-				browse_error.emit("Plex returned invalid library metadata.")
+				store_inventory_error.emit("Plex returned invalid library metadata.")
 				return
 			for item in batch:
 				if item is Dictionary:
 					item["_library_type"] = str(library.get("type", ""))
 					inventory.append(item)
+			if not preview_sent and not inventory.is_empty():
+				preview_sent = true
+				store_inventory_preview.emit(inventory.duplicate())
 			offset += batch.size()
 			var total := int(container.get("totalSize", -1))
 			if batch.is_empty() or (total >= 0 and offset >= total) or (total < 0 and batch.size() < PAGE_SIZE):
@@ -301,8 +327,8 @@ func load_store_inventory(libraries: Array) -> void:
 		var collection_offset := 0
 		while true:
 			var list_path := "/library/sections/" + key + "/collections?X-Plex-Container-Start=" + str(collection_offset) + "&X-Plex-Container-Size=" + str(PAGE_SIZE)
-			var list_reply := await _cached_metadata(list_path)
-			if run != generation or request_id != browse_generation:
+			var list_reply := await _store_cached_metadata(list_path)
+			if run != generation or request_id != inventory_generation:
 				return
 			if not list_reply[0] or not list_reply[1] is Dictionary or not list_reply[1].get("MediaContainer") is Dictionary:
 				break
@@ -317,8 +343,8 @@ func load_store_inventory(libraries: Array) -> void:
 				var item_offset := 0
 				while true:
 					var group_path := "/library/collections/" + str(collection["ratingKey"]) + "/items?X-Plex-Container-Start=" + str(item_offset) + "&X-Plex-Container-Size=" + str(PAGE_SIZE)
-					var group_reply := await _cached_metadata(group_path)
-					if run != generation or request_id != browse_generation:
+					var group_reply := await _store_cached_metadata(group_path)
+					if run != generation or request_id != inventory_generation:
 						return
 					if not group_reply[0] or not group_reply[1] is Dictionary or not group_reply[1].get("MediaContainer") is Dictionary:
 						break
