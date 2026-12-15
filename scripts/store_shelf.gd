@@ -1,0 +1,176 @@
+extends Node3D
+## A bounded shelf for one Plex page. Only the selected cover is loaded.
+signal cover_requested(index: int)
+signal inspect_requested(index: int)
+signal exit_requested
+var active := false
+var entries: Array = []
+var selected := 0
+var cover_meshes: Array[MeshInstance3D] = []
+var case_meshes: Array[MeshInstance3D] = []
+var info: Label
+var overlay: CanvasLayer
+var store_camera: Camera3D
+var diagnostics_label: Label
+
+func _ready() -> void:
+	store_camera = Camera3D.new()
+	add_child(store_camera)
+	store_camera.position = Vector3(0, 3.4, 10.8)
+	store_camera.look_at(Vector3(0, 2.4, 0))
+	store_camera.fov = 55.0
+	_box(Vector3(11, 0.2, 4), Vector3(0, -0.1, 0), Color("29233c"))
+	_box(Vector3(11, 7, 0.2), Vector3(0, 3.5, -0.4), Color("30243e"))
+	for row in range(4):
+		_box(Vector3(9.0, 0.12, 0.7), Vector3(0, 0.52 + row * 1.42, 0), Color("a46c4c"))
+		for col in range(5):
+			var x := float(col - 2) * 1.65
+			var y := 1.15 + float(3 - row) * 1.42
+			var body := _box(Vector3(1.04, 1.24, 0.14), Vector3(x, y, 0.0), Color("463850"))
+			case_meshes.append(body)
+			var front := MeshInstance3D.new()
+			front.mesh = QuadMesh.new()
+			(front.mesh as QuadMesh).size = Vector2(0.92, 1.12)
+			front.position = Vector3(x, y, 0.085)
+			var material := StandardMaterial3D.new()
+			material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+			material.albedo_color = Color("725b80")
+			front.material_override = material
+			add_child(front)
+			cover_meshes.append(front)
+	overlay = CanvasLayer.new()
+	overlay.layer = 1
+	add_child(overlay)
+	var margin := MarginContainer.new()
+	overlay.add_child(margin)
+	margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	for edge in ["left", "top", "right", "bottom"]:
+		margin.add_theme_constant_override("margin_" + edge, 24)
+	var layout := VBoxContainer.new()
+	margin.add_child(layout)
+	info = Label.new()
+	info.add_theme_font_size_override("font_size", 25)
+	info.add_theme_color_override("font_outline_color", Color.BLACK)
+	info.add_theme_constant_override("outline_size", 5)
+	layout.add_child(info)
+	diagnostics_label = Label.new()
+	diagnostics_label.add_theme_font_size_override("font_size", 14)
+	diagnostics_label.add_theme_color_override("font_outline_color", Color.BLACK)
+	diagnostics_label.add_theme_constant_override("outline_size", 4)
+	layout.add_child(diagnostics_label)
+	var spacer := Control.new()
+	spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	layout.add_child(spacer)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 8)
+	layout.add_child(row)
+	_button(row, "←", func(): move_selection(-1, 0))
+	_button(row, "→", func(): move_selection(1, 0))
+	_button(row, "↑", func(): move_selection(0, -1))
+	_button(row, "↓", func(): move_selection(0, 1))
+	_button(row, "Details", _inspect)
+	_button(row, "Back to titles", func(): exit_requested.emit())
+	hide_room()
+
+func _box(size: Vector3, position_value: Vector3, color: Color) -> MeshInstance3D:
+	var instance := MeshInstance3D.new()
+	var mesh := BoxMesh.new()
+	mesh.size = size
+	var material := StandardMaterial3D.new()
+	material.albedo_color = color
+	mesh.material = material
+	instance.mesh = mesh
+	instance.position = position_value
+	add_child(instance)
+	return instance
+
+func _button(parent: HBoxContainer, label: String, action: Callable) -> void:
+	var button := Button.new()
+	button.text = label
+	button.custom_minimum_size = Vector2(85, 52)
+	button.focus_mode = Control.FOCUS_NONE
+	button.pressed.connect(action)
+	parent.add_child(button)
+
+func show_room(items: Array) -> void:
+	entries = items.slice(0, 20)
+	selected = 0
+	visible = true
+	overlay.visible = true
+	active = true
+	store_camera.current = true
+	_update_selection()
+
+func resume_room() -> void:
+	overlay.visible = true
+	active = true
+	store_camera.current = true
+	_update_selection()
+
+func pause_room() -> void:
+	active = false
+	overlay.visible = false
+
+func hide_room() -> void:
+	active = false
+	visible = false
+	if overlay:
+		overlay.visible = false
+
+func move_selection(dx: int, dy: int) -> void:
+	if not active or entries.is_empty():
+		return
+	var col := selected % 5
+	var row := selected / 5
+	var new_col := clampi(col + dx, 0, 4)
+	var new_row := clampi(row + dy, 0, 3)
+	var target := new_row * 5 + new_col
+	if target < entries.size() and target != selected:
+		selected = target
+		_update_selection()
+
+func _update_selection() -> void:
+	for i in range(case_meshes.size()):
+		case_meshes[i].visible = i < entries.size()
+		cover_meshes[i].visible = i < entries.size()
+		var mat: StandardMaterial3D = cover_meshes[i].material_override
+		mat.albedo_texture = null
+		mat.albedo_color = Color("4cd3bf") if i == selected else Color("725b80")
+		if i < entries.size():
+			case_meshes[i].scale = Vector3(1.08, 1.08, 1.0) if i == selected else Vector3.ONE
+	if entries.is_empty():
+		info.text = "This page has no titles."
+		return
+	var item: Dictionary = entries[selected]
+	info.text = "SHELF  %d / %d    %s\nSelect: details  •  Arrows: move between cases" % [selected + 1, entries.size(), str(item.get("title", "Untitled"))]
+	cover_requested.emit(selected)
+
+func set_cover(index: int, image: Image) -> void:
+	if not active or index != selected or image == null:
+		return
+	var material: StandardMaterial3D = cover_meshes[index].material_override
+	material.albedo_texture = ImageTexture.create_from_image(image)
+	material.albedo_color = Color.WHITE
+
+func _inspect() -> void:
+	if active and not entries.is_empty():
+		inspect_requested.emit(selected)
+
+func _input(event: InputEvent) -> void:
+	if not active or not event.is_pressed() or event.is_echo():
+		return
+	if event.is_action_pressed("ui_left"):
+		move_selection(-1, 0)
+	elif event.is_action_pressed("ui_right"):
+		move_selection(1, 0)
+	elif event.is_action_pressed("ui_up"):
+		move_selection(0, -1)
+	elif event.is_action_pressed("ui_down"):
+		move_selection(0, 1)
+	elif event.is_action_pressed("ui_accept"):
+		_inspect()
+	elif event.is_action_pressed("ui_cancel"):
+		exit_requested.emit()
+	else:
+		return
+	get_viewport().set_input_as_handled()

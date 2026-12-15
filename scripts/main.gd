@@ -1,6 +1,8 @@
 extends Node3D
 ## Phase 1: native rendering, input and Android packaging baseline.
 
+var store_room: Node3D
+var main_canvas: CanvasLayer
 var plex: Node
 var plex_panel: PanelContainer
 var plex_text: Label
@@ -30,6 +32,7 @@ func _ready() -> void:
 	_build_scene()
 	_build_interface()
 	_build_plex_interface()
+	_build_store()
 	_update_diagnostics()
 	if "--smoke-test" in OS.get_cmdline_user_args():
 		_test_cache()
@@ -55,8 +58,18 @@ func _ready() -> void:
 		_show_libraries([{"key": "1", "title": "Movies", "type": "movie"}])
 		assert(plex_list.get_child_count() == 3, "Library choice, refresh, or logout missing")
 		current_title = "Movies"
-		_show_page([{"title": "Example", "year": 1995, "ratingKey": "42", "Genre": [{"tag": "Drama"}], "summary": "Test summary"}], 0, 21)
-		assert(plex_list.get_child_count() == 2, "Title or next page missing")
+		_show_page([{"title": "Example", "year": 1995, "ratingKey": "42", "Genre": [{"tag": "Drama"}], "summary": "Test summary"}, {"title": "Second", "ratingKey": "43"}], 0, 21)
+		assert(plex_list.get_child_count() == 4, "Shelf, titles, or next page missing")
+		_open_store()
+		assert(store_room.active and store_room.entries.size() == 2, "Store shelf did not open")
+		store_room.move_selection(1, 0)
+		assert(store_room.selected == 1, "Store selection did not move")
+		_store_inspect(1)
+		assert(plex_screen == "store_detail" and plex_text.text.contains("Second"), "Store detail did not open")
+		_plex_back()
+		assert(store_room.active and not plex_panel.visible, "Store detail did not return to shelf")
+		_store_exit()
+		assert(not store_room.active and plex_panel.visible, "Store did not return to list")
 		_show_details(page_items[0])
 		assert(plex_text.text.contains("Example"), "Title details missing")
 		_plex_back()
@@ -114,6 +127,7 @@ func _box(size: Vector3, location: Vector3, color: Color) -> void:
 
 func _build_interface() -> void:
 	var canvas := CanvasLayer.new()
+	main_canvas = canvas
 	add_child(canvas)
 	var margin := MarginContainer.new()
 	canvas.add_child(margin)
@@ -206,6 +220,8 @@ func _process(delta: float) -> void:
 
 func _update_diagnostics() -> void:
 	var viewport_size := get_viewport().get_visible_rect().size
+	if store_room != null and store_room.active:
+		store_room.diagnostics_label.text = diagnostics.text if diagnostics_visible else ""
 	diagnostics.text = "GPU: %s\nRenderer: %s | FPS: %d\nViewport: %d x %d | Window: %s\n%s" % [
 		RenderingServer.get_video_adapter_name(),
 		RenderingServer.get_current_rendering_method(),
@@ -400,6 +416,8 @@ func _render_page() -> void:
 	_clear_plex_list()
 	var end := current_offset + page_items.size()
 	plex_text.text = current_title + "  •  " + (str(current_offset + 1) + "–" + str(end) + (" of " + str(page_total) if page_total >= 0 else "") if not page_items.is_empty() else "No titles on this page")
+	if not page_items.is_empty():
+		_browse_button("Explore this page in the 3D shelf", _open_store).grab_focus()
 	for item in page_items:
 		if not item is Dictionary:
 			continue
@@ -421,7 +439,7 @@ func _render_page() -> void:
 	if plex_list.get_child_count() == 0:
 		_browse_button("Back to libraries", _load_libraries).grab_focus()
 
-func _show_details(item: Dictionary) -> void:
+func _show_details(item: Dictionary, from_store: bool = false) -> void:
 	plex_screen = "detail"
 	_clear_plex_list()
 	var genres := PackedStringArray()
@@ -432,7 +450,10 @@ func _show_details(item: Dictionary) -> void:
 				genres.append(str(genre["tag"]))
 	var year := str(item.get("year", "Unknown"))
 	plex_text.text = str(item.get("title", "Untitled")) + "  •  " + year
-	_browse_button("Back to titles", _render_page).grab_focus()
+	if from_store:
+		_browse_button("Back to shelf", _return_store).grab_focus()
+	else:
+		_browse_button("Back to titles", _render_page).grab_focus()
 	var kind := str(item.get("type", ""))
 	var key := str(item.get("ratingKey", ""))
 	if kind in ["show", "season"] and key.is_valid_int():
@@ -449,6 +470,8 @@ func _show_details(item: Dictionary) -> void:
 	var poster_path := str(item.get("thumb", ""))
 	if not poster_path.is_empty() and not ("--smoke-test" in OS.get_cmdline_user_args()):
 		plex.load_poster(poster_path, poster_request_id)
+	if from_store:
+		plex_screen = "store_detail"
 	var details := Label.new()
 	details.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	details.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -457,12 +480,17 @@ func _show_details(item: Dictionary) -> void:
 	plex_list.add_child(details)
 
 func _poster_ready(request_id: int, image: Image) -> void:
-	if request_id == poster_request_id and plex_screen == "detail" and is_instance_valid(poster_view) and image != null:
+	if request_id == poster_request_id and store_room.active and image != null:
+		store_room.set_cover(store_room.selected, image)
+		return
+	if request_id == poster_request_id and plex_screen in ["detail", "store_detail"] and is_instance_valid(poster_view) and image != null:
 		poster_view.texture = ImageTexture.create_from_image(image)
 		if is_instance_valid(poster_status):
 			poster_status.visible = false
 
 func _open_children(key: String, title: String) -> void:
+	if store_room.visible:
+		_hide_store()
 	browse_stack.append({"key": current_library, "title": current_title, "offset": current_offset, "items": page_items, "total": page_total, "children": browse_children})
 	current_library = key
 	current_title = title
@@ -494,6 +522,8 @@ func _browse_error(text: String) -> void:
 func _plex_back() -> void:
 	plex.invalidate_browse()
 	match plex_screen:
+		"store_detail":
+			_return_store()
 		"detail":
 			_render_page()
 		"page", "page_loading", "error":
@@ -523,3 +553,58 @@ func _test_cache() -> void:
 func _smoke_poster(request_id: int, image: Image) -> void:
 	if request_id == 77 and image != null and image.get_width() == 2 and image.get_height() == 2:
 		smoke_poster_seen = true
+
+func _build_store() -> void:
+	store_room = preload("res://scripts/store_shelf.gd").new()
+	add_child(store_room)
+	store_room.cover_requested.connect(_store_cover)
+	store_room.inspect_requested.connect(_store_inspect)
+	store_room.exit_requested.connect(_store_exit)
+
+func _set_original_scene_visible(value: bool) -> void:
+	for child in get_children():
+		if child is MeshInstance3D or child is Label3D:
+			child.visible = value
+
+func _open_store() -> void:
+	if page_items.is_empty():
+		return
+	_clear_plex_list()
+	plex_panel.visible = false
+	main_canvas.visible = false
+	_set_original_scene_visible(false)
+	get_viewport().gui_release_focus()
+	store_room.show_room(page_items)
+
+func _store_cover(index: int) -> void:
+	poster_request_id += 1
+	plex.cancel_poster()
+	if index >= 0 and index < page_items.size() and page_items[index] is Dictionary:
+		var path := str(page_items[index].get("thumb", ""))
+		if not path.is_empty() and not ("--smoke-test" in OS.get_cmdline_user_args()):
+			plex.load_poster(path, poster_request_id)
+
+func _store_inspect(index: int) -> void:
+	if index < 0 or index >= page_items.size() or not page_items[index] is Dictionary:
+		return
+	store_room.pause_room()
+	plex_panel.visible = true
+	_show_details(page_items[index], true)
+
+func _return_store() -> void:
+	_clear_plex_list()
+	plex_panel.visible = false
+	get_viewport().gui_release_focus()
+	store_room.resume_room()
+
+func _hide_store() -> void:
+	plex.cancel_poster()
+	store_room.hide_room()
+	_set_original_scene_visible(true)
+	main_canvas.visible = true
+	(get_node("Camera3D") as Camera3D).current = true
+
+func _store_exit() -> void:
+	_hide_store()
+	plex_panel.visible = true
+	_render_page()
