@@ -92,9 +92,12 @@ func _ready() -> void:
 		assert(store_room.selected == 1, "Store selection did not move")
 		assert((store_room.cover_meshes[0].material_override as StandardMaterial3D).albedo_texture != null, "Previously loaded cover was cleared")
 		store_room.move_selection(0, 1)
-		assert(store_room.back_selected, "Remote cannot reach Back to titles")
+		assert(store_room.back_selected, "Remote cannot reach Back to walking")
 		store_room._inspect()
-		assert(not store_room.active and plex_panel.visible, "Selecting Back did not return to titles")
+		assert(store_room.active and not store_room.browsing and not plex_panel.visible, "Selecting Back did not return to walking")
+		assert((store_room.cover_meshes[0].material_override as StandardMaterial3D).albedo_texture == cover_before, "Back to walking cleared artwork")
+		store_room.go_back()
+		assert(not store_room.active and plex_panel.visible, "Back while walking did not return to titles")
 		_open_store()
 		for step in range(4):
 			store_room.walk(1)
@@ -105,7 +108,9 @@ func _ready() -> void:
 		_plex_back()
 		assert(store_room.active and not plex_panel.visible, "Store detail did not return to shelf")
 		get_tree().root.propagate_notification(NOTIFICATION_WM_GO_BACK_REQUEST)
-		assert(not store_room.active and plex_panel.visible, "Android Back did not return to list")
+		assert(store_room.active and not store_room.browsing and not plex_panel.visible, "Android Back did not return to walking")
+		get_tree().root.propagate_notification(NOTIFICATION_WM_GO_BACK_REQUEST)
+		assert(not store_room.active and plex_panel.visible, "Android Back while walking did not return to list")
 		_show_details(page_items[0])
 		assert(plex_text.text.contains("Example"), "Title details missing")
 		_plex_back()
@@ -241,7 +246,7 @@ func _unhandled_input(event: InputEvent) -> void:
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_GO_BACK_REQUEST:
 		if store_room != null and store_room.active:
-			_store_exit()
+			store_room.go_back()
 		elif plex_panel != null and plex_panel.visible:
 			_plex_back()
 		else:

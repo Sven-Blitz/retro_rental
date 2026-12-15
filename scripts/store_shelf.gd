@@ -17,6 +17,7 @@ var store_camera: Camera3D
 var diagnostics_label: Label
 var back_button: Button
 var back_selected := false
+var walking_rotation := Vector3.ZERO
 
 func _ready() -> void:
 	store_camera = Camera3D.new()
@@ -76,7 +77,7 @@ func _ready() -> void:
 	_button(row, "↑", func(): _vertical(-1))
 	_button(row, "↓", func(): _vertical(1))
 	_button(row, "Select", _inspect)
-	back_button = _button(row, "Back to titles", func(): exit_requested.emit())
+	back_button = _button(row, "Back to titles", go_back)
 	hide_room()
 
 func _box(size: Vector3, position_value: Vector3, color: Color) -> MeshInstance3D:
@@ -193,6 +194,7 @@ func _update_selection() -> void:
 		body_material.albedo_color = Color("4cd3bf") if browsing and i == selected and not back_selected else Color("463850")
 		if i < entries.size():
 			case_meshes[i].scale = Vector3(1.08, 1.08, 1.0) if browsing and i == selected else Vector3.ONE
+	back_button.text = "Back to walking" if browsing else "Back to titles"
 	if entries.is_empty():
 		info.text = "This page has no titles."
 		return
@@ -201,7 +203,7 @@ func _update_selection() -> void:
 		back_button.modulate = Color.WHITE
 		return
 	var item: Dictionary = entries[selected]
-	info.text = "BACK TO TITLES — press Select" if back_selected else "SHELF  %d / %d    %s\nSelect: details  •  Down past cases: Back to titles" % [selected + 1, entries.size(), str(item.get("title", "Untitled"))]
+	info.text = "BACK TO WALKING — press Select" if back_selected else "SHELF  %d / %d    %s\nSelect: details  •  Back: walk  •  Down past cases: Back to walking" % [selected + 1, entries.size(), str(item.get("title", "Untitled"))]
 	back_button.modulate = Color("4cd3bf") if back_selected else Color.WHITE
 
 func set_cover(index: int, image: Image) -> void:
@@ -218,14 +220,26 @@ func set_cover(index: int, image: Image) -> void:
 func _inspect() -> void:
 	if active and not browsing:
 		if near_shelf():
+			walking_rotation = store_camera.rotation
 			browsing = true
 			store_camera.look_at(Vector3(0, 3.2, 0))
 			_update_selection()
 		return
 	if active and back_selected:
-		exit_requested.emit()
+		go_back()
 	elif active and not entries.is_empty():
 		inspect_requested.emit(selected)
+
+func go_back() -> void:
+	if not active:
+		return
+	if browsing:
+		browsing = false
+		back_selected = false
+		store_camera.rotation = walking_rotation
+		_update_selection()
+	else:
+		exit_requested.emit()
 
 func _input(event: InputEvent) -> void:
 	if not active or not event.is_pressed() or event.is_echo():
@@ -241,7 +255,7 @@ func _input(event: InputEvent) -> void:
 	elif event.is_action_pressed("ui_accept"):
 		_inspect()
 	elif event.is_action_pressed("ui_cancel"):
-		exit_requested.emit()
+		go_back()
 	else:
 		return
 	get_viewport().set_input_as_handled()
