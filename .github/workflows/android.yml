@@ -69,7 +69,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          godot --headless --path . --export-debug Android build/retro-rental-debug.apk 2>&1 | tee build/export.log
+          godot --headless --path . --install-android-build-template --export-debug Android build/retro-rental-debug.apk 2>&1 | tee build/export.log
           test -s build/retro-rental-debug.apk
           "$ANDROID_HOME/build-tools/35.0.1/apksigner" verify --verbose build/retro-rental-debug.apk
           "$ANDROID_HOME/build-tools/35.0.1/aapt" dump badging build/retro-rental-debug.apk | tee build/apk-info.txt
