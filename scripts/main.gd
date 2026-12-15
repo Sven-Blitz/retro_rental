@@ -63,15 +63,27 @@ func _ready() -> void:
 		assert(sections.size() >= 5, "Store catalog did not create movie, recent, genre and collection sections")
 		full_store.show_catalog(sections)
 		assert(full_store.active and full_store.bays.size() > 4, "Full catalog did not create the required racks")
-		assert(full_store.covers.size() == 60, "Poster pool is not bounded")
-		full_store.jump_rack(5)
-		assert(full_store.camera.position.x == 35.0, "Could not navigate to a later rack")
-		full_store.camera.position.z = 7.0
+		assert(full_store.covers.size() == 200 and full_store.rack_count >= 12, "Rack count or bounded poster pool is wrong")
+		for bay in [2, 3]:
+			var spot: Vector3 = full_store._bay_spot(bay)
+			full_store.camera.position = Vector3(spot.x, 3.4, spot.z)
+			full_store.camera.rotation = Vector3.ZERO if full_store.bays[bay]["side"] > 0 else Vector3(0, PI, 0)
+			full_store._refresh_window()
+			full_store._inspect()
+			assert(full_store.browsing and full_store.selected_bay == bay, "Could not select both sides of a rack")
+			full_store.go_back()
+		var later_spot: Vector3 = full_store._bay_spot(5)
+		full_store.camera.position = Vector3(later_spot.x, 3.4, later_spot.z)
+		full_store.camera.rotation = Vector3.ZERO if full_store.bays[5]["side"] > 0 else Vector3(0, PI, 0)
+		full_store._refresh_window()
 		full_store._inspect()
 		assert(full_store.browsing and full_store.selected_bay == 5, "Could not select a later rack")
-		full_store.selected_slot = 4
+		full_store.selected_slot = 3
 		full_store._horizontal(1)
-		assert(full_store.selected_bay == 6 and full_store.selected_slot == 0, "Remote cannot move to the next rack")
+		assert(full_store.selected_bay == 5 and full_store.selected_slot == 4, "Remote cannot move between cases")
+		full_store.selected_slot = mini(9, full_store.bays[5]["items"].size() - 1)
+		full_store._horizontal(1)
+		assert(full_store.selected_bay == 6, "Remote cannot move between rack sides")
 		full_store.go_back()
 		assert(not full_store.browsing and full_store.active, "Back did not return to walking in the full store")
 		full_store.hide_room()
@@ -621,6 +633,7 @@ func _apply_store_inventory() -> void:
 	full_store.camera.rotation = rotation
 	full_queue.clear()
 	full_store.pool_start = -1
+	full_store.nearby_bays.clear()
 	full_store._refresh_window()
 	full_store._update_info()
 	var seen: Dictionary = {}
@@ -902,6 +915,7 @@ func _full_exit() -> void:
 		full_store.camera.position = previous["position"]
 		full_store.camera.rotation = previous["rotation"]
 		full_store.pool_start = -1
+		full_store.nearby_bays.clear()
 		full_store._refresh_window()
 		full_store._update_info()
 		_full_next_poster.call_deferred()

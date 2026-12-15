@@ -1,20 +1,25 @@
 extends Node3D
-## Physical rack geometry covers every catalog section; nearby posters are pooled.
+## A walkable rental store with double-sided racks and a bounded cover pool.
 signal cover_requested(slot: int, item: Dictionary)
 signal inspect_requested(item: Dictionary)
 signal exit_requested
-const BAY_WIDTH := 7.0
-const WINDOW_BAYS := 6
+const SLOTS_PER_BAY := 50
+const WINDOW_BAYS := 4
 const WALK_STEP := 0.7
 const TURN_STEP := 15.0
+const RACK_X := 13.5
+const RACK_Z := 11.0
 var active := false
 var browsing := false
 var indexing_note := ""
 var back_selected := false
 var walking_rotation := Vector3.ZERO
 var bays: Array = []
+var rack_count := 12
+var rack_rows := 4
 var selected_bay := 0
 var selected_slot := 0
+var nearby_bays: Array = []
 var pool_start := -1
 var pool_keys: Array[int] = []
 var cases: Array[MeshInstance3D] = []
@@ -28,15 +33,15 @@ var geometry: Node3D
 func _ready() -> void:
 	camera = Camera3D.new()
 	add_child(camera)
-	camera.position = Vector3(0, 3.4, 10.8)
+	camera.position = Vector3(0, 3.4, 8.5)
 	camera.fov = 68.0
-	camera.far = 200.0
+	camera.far = 220.0
 	geometry = Node3D.new()
 	add_child(geometry)
-	for i in range(WINDOW_BAYS * 10):
+	for i in range(WINDOW_BAYS * SLOTS_PER_BAY):
 		var body := MeshInstance3D.new()
 		var box := BoxMesh.new()
-		box.size = Vector3(1.04, 1.24, 0.14)
+		box.size = Vector3(0.91, 1.04, 0.12)
 		body.mesh = box
 		var mat := StandardMaterial3D.new()
 		mat.albedo_color = Color("463850")
@@ -45,7 +50,7 @@ func _ready() -> void:
 		cases.append(body)
 		var front := MeshInstance3D.new()
 		var quad := QuadMesh.new()
-		quad.size = Vector2(0.92, 1.12)
+		quad.size = Vector2(0.81, 0.94)
 		front.mesh = quad
 		var front_mat := StandardMaterial3D.new()
 		front_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
@@ -65,7 +70,7 @@ func _ready() -> void:
 	var layout := VBoxContainer.new()
 	margin.add_child(layout)
 	info = Label.new()
-	info.add_theme_font_size_override("font_size", 23)
+	info.add_theme_font_size_override("font_size", 22)
 	info.add_theme_constant_override("outline_size", 5)
 	info.add_theme_color_override("font_outline_color", Color.BLACK)
 	layout.add_child(info)
@@ -76,16 +81,16 @@ func _ready() -> void:
 	var spacer := Control.new()
 	spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	layout.add_child(spacer)
-	var row := HBoxContainer.new()
-	layout.add_child(row)
-	_button(row, "←", func(): _horizontal(-1))
-	_button(row, "→", func(): _horizontal(1))
-	_button(row, "↑", func(): _vertical(-1))
-	_button(row, "↓", func(): _vertical(1))
-	_button(row, "Select", _inspect)
-	_button(row, "Previous rack", func(): jump_rack(-1))
-	_button(row, "Next rack", func(): jump_rack(1))
-	_button(row, "Back", go_back)
+	var controls := HBoxContainer.new()
+	layout.add_child(controls)
+	_button(controls, "←", func(): _horizontal(-1))
+	_button(controls, "→", func(): _horizontal(1))
+	_button(controls, "↑", func(): _vertical(-1))
+	_button(controls, "↓", func(): _vertical(1))
+	_button(controls, "Select", _inspect)
+	_button(controls, "Previous", func(): jump_rack(-1))
+	_button(controls, "Next", func(): jump_rack(1))
+	_button(controls, "Back", go_back)
 	hide_room()
 
 func _button(parent: HBoxContainer, title: String, callback: Callable) -> void:
@@ -107,67 +112,106 @@ func _box(size: Vector3, position_value: Vector3, color: Color) -> void:
 	instance.position = position_value
 	geometry.add_child(instance)
 
+func _rack_center(rack: int) -> Vector3:
+	return Vector3(float(rack % 3 - 1) * RACK_X, 0, -float(rack / 3) * RACK_Z)
+
 func _rack_meshes() -> void:
-	var count := bays.size()
 	for part in range(2):
 		var multi := MultiMesh.new()
 		multi.transform_format = MultiMesh.TRANSFORM_3D
 		var mesh := BoxMesh.new()
-		mesh.size = Vector3(6.3, 3.7, 0.12) if part == 0 else Vector3(6.4, 0.12, 0.7)
+		mesh.size = Vector3(10.7, 6.3, 0.12) if part == 0 else Vector3(10.8, 0.12, 0.68)
 		var material := StandardMaterial3D.new()
 		material.albedo_color = Color("513f4c") if part == 0 else Color("a46c4c")
 		mesh.material = material
 		multi.mesh = mesh
-		multi.instance_count = count if part == 0 else count * 2
-		for bay in range(count):
-			var x := float(bay) * BAY_WIDTH
-			if part == 0:
-				multi.set_instance_transform(bay, Transform3D(Basis.IDENTITY, Vector3(x, 2.25, -0.16)))
-			else:
-				for level in range(2):
-					multi.set_instance_transform(bay * 2 + level, Transform3D(Basis.IDENTITY, Vector3(x, 0.52 + level * 1.65, 0)))
+		multi.instance_count = rack_count * (2 if part == 0 else 10)
+		for rack in range(rack_count):
+			var center := _rack_center(rack)
+			for side_index in range(2):
+				var side := 1.0 if side_index == 0 else -1.0
+				if part == 0:
+					var panel_basis := Basis(Vector3.RIGHT, side * 0.075)
+					multi.set_instance_transform(rack * 2 + side_index, Transform3D(panel_basis, center + Vector3(0, 3.15, side * 0.62)))
+				else:
+					for level in range(5):
+						var y := 0.38 + float(level) * 1.2
+						var z := side * (0.87 + float(4 - level) * 0.09)
+						multi.set_instance_transform(rack * 10 + side_index * 5 + level, Transform3D(Basis.IDENTITY, center + Vector3(0, y, z)))
 		var instance := MultiMeshInstance3D.new()
 		instance.multimesh = multi
 		geometry.add_child(instance)
+
+func _add_bay(title: String, items: Array, first: bool, wall: bool) -> void:
+	bays.append({"title": title, "items": items, "first": first, "wall": wall})
 
 func show_catalog(sections: Array) -> void:
 	bays.clear()
 	for child in geometry.get_children():
 		geometry.remove_child(child)
 		child.queue_free()
+	# Feature real Plex items along the back wall, in addition to their regular aisle.
+	if not sections.is_empty() and sections[0] is Dictionary and sections[0].get("items") is Array:
+		var featured: Array = sections[0]["items"]
+		for wall in range(mini(3, int(ceil(float(featured.size()) / SLOTS_PER_BAY)))):
+			_add_bay("WALL: FEATURED MOVIES", featured.slice(wall * SLOTS_PER_BAY, (wall + 1) * SLOTS_PER_BAY), wall == 0, true)
+	var wall_count := bays.size()
 	for section in sections:
 		if not section is Dictionary or not section.get("items") is Array:
 			continue
 		var items: Array = section["items"]
 		var start := 0
 		while start < items.size():
-			bays.append({"title": str(section.get("title", "TITLES")), "items": items.slice(start, start + 10), "first": start == 0})
-			start += 10
+			_add_bay(str(section.get("title", "TITLES")), items.slice(start, start + SLOTS_PER_BAY), start == 0, false)
+			start += SLOTS_PER_BAY
 	if bays.is_empty():
 		return
-	var width := float(bays.size()) * BAY_WIDTH + 4.0
-	var center := (float(bays.size()) - 1.0) * BAY_WIDTH * 0.5
-	_box(Vector3(width, 0.2, 14), Vector3(center, -0.1, 5), Color("29233c"))
-	_box(Vector3(width, 7, 0.2), Vector3(center, 3.5, -0.4), Color("30243e"))
-	_box(Vector3(width, 0.16, 14), Vector3(center, 7, 5), Color("211d30"))
-	_box(Vector3(0.2, 7, 14), Vector3(-4.5, 3.5, 5), Color("282541"))
-	_box(Vector3(0.2, 7, 14), Vector3((bays.size() - 1) * BAY_WIDTH + 4.5, 3.5, 5), Color("282541"))
+	var rack_bays := bays.size() - wall_count
+	rack_count = maxi(12, int(ceil(float(rack_bays) / 2.0)))
+	rack_rows = maxi(4, int(ceil(float(rack_count) / 3.0)))
+	var back_z := -float(rack_rows - 1) * RACK_Z - 7.0
+	for i in range(bays.size()):
+		if bool(bays[i]["wall"]):
+			bays[i]["origin"] = Vector3(float(i - 1) * RACK_X, 0, back_z + 0.2)
+			bays[i]["side"] = 1.0
+		else:
+			var rack := (i - wall_count) / 2
+			bays[i]["origin"] = _rack_center(rack)
+			bays[i]["side"] = 1.0 if (i - wall_count) % 2 == 0 else -1.0
+	var depth := float(rack_rows - 1) * RACK_Z + 18.0
+	var center_z := (back_z + 10.0) * 0.5
+	_box(Vector3(44, 0.2, depth), Vector3(0, -0.1, center_z), Color("29233c"))
+	_box(Vector3(44, 8.2, 0.2), Vector3(0, 4.1, back_z), Color("30243e"))
+	_box(Vector3(0.2, 8.2, depth), Vector3(-22, 4.1, center_z), Color("282541"))
+	_box(Vector3(0.2, 8.2, depth), Vector3(22, 4.1, center_z), Color("282541"))
+	_box(Vector3(44, 0.16, depth), Vector3(0, 8.2, center_z), Color("211d30"))
 	_rack_meshes()
+	for wall in range(wall_count):
+		var origin: Vector3 = bays[wall]["origin"]
+		for level in range(5):
+			_box(Vector3(10.8, 0.12, 0.68), origin + Vector3(0, 0.38 + float(level) * 1.2, 1.05), Color("a46c4c"))
 	for i in range(bays.size()):
 		if not bays[i]["first"]:
 			continue
 		var label := Label3D.new()
 		label.text = str(bays[i]["title"])
-		label.font_size = 48
-		label.pixel_size = 0.007
-		label.position = Vector3(float(i) * BAY_WIDTH, 4.35, -0.2)
+		label.font_size = 40
+		label.pixel_size = 0.008
+		var origin: Vector3 = bays[i]["origin"]
+		var side: float = bays[i]["side"]
+		label.position = origin + Vector3(0, 7.2, side * 0.82)
+		label.rotation.y = 0.0 if side > 0 else PI
 		label.modulate = Color("6fffe4")
 		geometry.add_child(label)
-	camera.position = Vector3(0, 3.4, 10.8)
+	camera.position = Vector3(0, 3.4, 8.5)
 	camera.rotation = Vector3.ZERO
 	browsing = false
 	back_selected = false
+	nearby_bays.clear()
 	pool_start = -1
+	for n in range(pool_keys.size()):
+		pool_keys[n] = -1
+		(covers[n].material_override as StandardMaterial3D).albedo_texture = null
 	active = true
 	visible = true
 	overlay.visible = true
@@ -184,6 +228,7 @@ func resume_room() -> void:
 	visible = true
 	overlay.visible = true
 	camera.current = true
+	nearby_bays.clear()
 	pool_start = -1
 	_refresh_window()
 	_update_info()
@@ -194,32 +239,72 @@ func hide_room() -> void:
 	if overlay:
 		overlay.visible = false
 
-func _bay_for_x(x: float) -> int:
-	return clampi(int(floor((x + BAY_WIDTH * 0.5) / BAY_WIDTH)), 0, maxi(0, bays.size() - 1))
+func _bay_spot(bay: int) -> Vector3:
+	var origin: Vector3 = bays[bay]["origin"]
+	return origin + Vector3(0, 0, float(bays[bay]["side"]) * 3.0)
+
+func _nearest_bay() -> int:
+	var best := INF
+	var closest := 0
+	for i in range(bays.size()):
+		var spot := _bay_spot(i)
+		var d := Vector2(camera.position.x - spot.x, camera.position.z - spot.z).length_squared()
+		if d < best:
+			best = d
+			closest = i
+	return closest
+
+func _case_position(bay: int, slot: int) -> Vector3:
+	var origin: Vector3 = bays[bay]["origin"]
+	var side: float = bays[bay]["side"]
+	var row := slot / 10
+	var x := (float(slot % 10) - 4.5) * 1.05 * side
+	var y := 5.75 - float(row) * 1.2
+	var z := side * (0.82 + float(row) * 0.09)
+	return origin + Vector3(x, y, z)
 
 func _refresh_window() -> void:
 	if bays.is_empty():
 		return
-	var start := clampi(_bay_for_x(camera.position.x) - 2, 0, maxi(0, bays.size() - WINDOW_BAYS))
-	if start == pool_start:
+	var order: Array = []
+	for i in range(bays.size()):
+		order.append(i)
+	order.sort_custom(func(a, b):
+		var a_spot := _bay_spot(a)
+		var b_spot := _bay_spot(b)
+		return Vector2(camera.position.x - a_spot.x, camera.position.z - a_spot.z).length_squared() < Vector2(camera.position.x - b_spot.x, camera.position.z - b_spot.z).length_squared())
+	var wanted := order.slice(0, mini(WINDOW_BAYS, order.size()))
+	wanted.sort()
+	if wanted == nearby_bays:
 		return
-	pool_start = start
+	var retained: Dictionary = {}
+	for n in range(pool_keys.size()):
+		var old_material: StandardMaterial3D = covers[n].material_override
+		if pool_keys[n] >= 0 and old_material.albedo_texture != null:
+			retained[pool_keys[n]] = old_material.albedo_texture
+	nearby_bays = wanted
 	for n in range(cases.size()):
-		var bay_index := start + n / 10
-		var slot := n % 10
-		var valid: bool = bay_index < bays.size() and slot < bays[bay_index]["items"].size()
+		var pool_bay := n / SLOTS_PER_BAY
+		var slot := n % SLOTS_PER_BAY
+		var valid: bool = pool_bay < wanted.size() and slot < bays[wanted[pool_bay]]["items"].size()
 		cases[n].visible = valid
 		covers[n].visible = valid
-		pool_keys[n] = bay_index * 10 + slot if valid else -1
+		var bay: int = wanted[pool_bay] if pool_bay < wanted.size() else 0
+		pool_keys[n] = bay * SLOTS_PER_BAY + slot if valid else -1
 		var material: StandardMaterial3D = covers[n].material_override
 		material.albedo_texture = null
 		material.albedo_color = Color("725b80")
 		if valid:
-			var x := float(bay_index) * BAY_WIDTH + float(slot % 5 - 2) * 1.22
-			var y := 2.8 if slot < 5 else 1.15
-			cases[n].position = Vector3(x, y, 0)
-			covers[n].position = Vector3(x, y, 0.085)
-			cover_requested.emit(pool_keys[n], bays[bay_index]["items"][slot])
+			var pos := _case_position(bay, slot)
+			var side: float = bays[bay]["side"]
+			cases[n].position = pos
+			covers[n].position = pos + Vector3(0, 0, side * 0.075)
+			covers[n].rotation.y = 0.0 if side > 0 else PI
+			if retained.has(pool_keys[n]):
+				material.albedo_texture = retained[pool_keys[n]]
+				material.albedo_color = Color.WHITE
+			else:
+				cover_requested.emit(pool_keys[n], bays[bay]["items"][slot])
 
 func set_cover(key: int, image: Image) -> void:
 	if not active or image == null:
@@ -236,47 +321,54 @@ func set_cover(key: int, image: Image) -> void:
 	material.albedo_color = Color.WHITE
 
 func _aimed() -> Vector2i:
-	if camera.position.z > 8.1 or bays.is_empty():
+	if bays.is_empty():
 		return Vector2i(-1, -1)
 	var direction := -camera.global_transform.basis.z
-	if direction.z >= -0.1:
+	if absf(direction.z) < 0.1:
 		return Vector2i(-1, -1)
-	var distance := (0.085 - camera.global_position.z) / direction.z
-	var hit: Vector3 = camera.global_position + direction * distance
-	var bay := _bay_for_x(hit.x)
-	if absf(hit.x - float(bay) * BAY_WIDTH) > 3.3:
-		return Vector2i(-1, -1)
-	var items: Array = bays[bay]["items"]
-	var closest := -1
-	var best := INF
-	for i in range(items.size()):
-		var x := float(bay) * BAY_WIDTH + float(i % 5 - 2) * 1.22
-		var y := 2.8 if i < 5 else 1.15
-		var score := Vector2(hit.x - x, hit.y - y).length_squared()
-		if score < best:
-			best = score
-			closest = i
-	return Vector2i(bay, closest)
+	var closest_bay := -1
+	var closest_slot := -1
+	var best_distance := INF
+	for bay in range(bays.size()):
+		var origin: Vector3 = bays[bay]["origin"]
+		var side: float = bays[bay]["side"]
+		if direction.z * side >= -0.1:
+			continue
+		var distance := (origin.z + side - camera.position.z) / direction.z
+		if distance <= 0.0 or distance > 7.0 or distance >= best_distance:
+			continue
+		var hit: Vector3 = camera.position + direction * distance
+		if absf(hit.x - origin.x) > 5.5 or hit.y < 0.25 or hit.y > 7.0:
+			continue
+		var best_score := INF
+		var items: Array = bays[bay]["items"]
+		for slot in range(items.size()):
+			var pos := _case_position(bay, slot)
+			var score := Vector2(hit.x - pos.x, hit.y - pos.y).length_squared()
+			if score < best_score:
+				best_score = score
+				closest_slot = slot
+		if closest_slot >= 0:
+			closest_bay = bay
+			best_distance = distance
+	return Vector2i(closest_bay, closest_slot)
 
 func _horizontal(direction: int) -> void:
 	if browsing:
 		if back_selected:
 			return
 		var target := selected_slot + direction
-		if target >= 0 and target < bays[selected_bay]["items"].size() and target / 5 == selected_slot / 5:
+		if target >= 0 and target < bays[selected_bay]["items"].size() and target / 10 == selected_slot / 10:
 			selected_slot = target
-		elif (direction > 0 and selected_slot % 5 == 4) or (direction < 0 and selected_slot % 5 == 0):
+		elif (direction > 0 and (selected_slot % 10 == 9 or target >= bays[selected_bay]["items"].size())) or (direction < 0 and selected_slot % 10 == 0):
 			var next_bay := selected_bay + direction
 			if next_bay >= 0 and next_bay < bays.size():
-				var row_start := (selected_slot / 5) * 5
-				var next_slot := row_start if direction > 0 else row_start + 4
-				if next_slot >= bays[next_bay]["items"].size():
-					next_slot = bays[next_bay]["items"].size() - 1
 				selected_bay = next_bay
-				selected_slot = next_slot
-				camera.position.x = float(next_bay) * BAY_WIDTH
-				walking_rotation = Vector3.ZERO
-				camera.look_at(Vector3(float(selected_bay) * BAY_WIDTH + float(selected_slot % 5 - 2) * 1.22, 2.8 if selected_slot < 5 else 1.15, 0.085))
+				selected_slot = 0 if direction > 0 else mini(9, bays[next_bay]["items"].size() - 1)
+				var spot := _bay_spot(next_bay)
+				camera.position = Vector3(spot.x, 3.4, spot.z)
+				walking_rotation = Vector3.ZERO if float(bays[next_bay]["side"]) > 0 else Vector3(0, PI, 0)
+				camera.look_at(_case_position(selected_bay, selected_slot))
 				_refresh_window()
 	else:
 		camera.rotation_degrees.y -= direction * TURN_STEP
@@ -288,27 +380,36 @@ func _vertical(direction: int) -> void:
 			if direction < 0:
 				back_selected = false
 		elif direction > 0:
-			var target := selected_slot + 5
+			var target := selected_slot + 10
 			if target < bays[selected_bay]["items"].size():
 				selected_slot = target
 			else:
 				back_selected = true
-		elif selected_slot >= 5:
-			selected_slot -= 5
+		elif selected_slot >= 10:
+			selected_slot -= 10
 	else:
 		var heading := -camera.global_transform.basis.z
-		var next := camera.position - Vector3(heading.x, 0, heading.z).normalized() * WALK_STEP * direction
-		camera.position.x = clampf(next.x, -3.5, float(bays.size() - 1) * BAY_WIDTH + 3.5)
-		camera.position.z = clampf(next.z, 5.8, 11.5)
-		_refresh_window()
+		var destination := camera.position - Vector3(heading.x, 0, heading.z).normalized() * WALK_STEP * direction
+		destination.x = clampf(destination.x, -20.5, 20.5)
+		destination.z = clampf(destination.z, -float(rack_rows - 1) * RACK_Z - 5.2, 9.0)
+		var blocked := false
+		for rack in range(rack_count):
+			var center := _rack_center(rack)
+			if absf(destination.x - center.x) < 5.55 and absf(destination.z - center.z) < 1.35:
+				blocked = true
+				break
+		if not blocked:
+			camera.position = destination
+			_refresh_window()
 	_update_info()
 
 func jump_rack(direction: int) -> void:
 	if not active or bays.is_empty():
 		return
-	var target := clampi(_bay_for_x(camera.position.x) + direction, 0, bays.size() - 1)
-	camera.position.x = float(target) * BAY_WIDTH
-	camera.rotation = Vector3.ZERO
+	var target := clampi(_nearest_bay() + direction, 0, bays.size() - 1)
+	var spot := _bay_spot(target)
+	camera.position = Vector3(spot.x, 3.4, spot.z)
+	camera.rotation = Vector3.ZERO if float(bays[target]["side"]) > 0 else Vector3(0, PI, 0)
 	browsing = false
 	back_selected = false
 	_refresh_window()
@@ -316,19 +417,19 @@ func jump_rack(direction: int) -> void:
 
 func _update_info() -> void:
 	for n in range(cases.size()):
-		var key := selected_bay * 10 + selected_slot
+		var key := selected_bay * SLOTS_PER_BAY + selected_slot
 		var selected_now := browsing and not back_selected and pool_keys[n] == key
 		var mat: StandardMaterial3D = cases[n].material_override
 		mat.albedo_color = Color("4cd3bf") if selected_now else Color("463850")
 		cases[n].scale = Vector3(1.08, 1.08, 1) if selected_now else Vector3.ONE
 	if bays.is_empty():
 		return
-	var bay := selected_bay if browsing else _bay_for_x(camera.position.x)
+	var bay := selected_bay if browsing else _nearest_bay()
 	if browsing:
 		var item: Dictionary = bays[bay]["items"][selected_slot]
-		info.text = "BACK TO WALKING — press Select" if back_selected else str(bays[bay]["title"]) + "  •  " + str(item.get("title", "Untitled")) + "\nSelect: details  •  Back: walk  •  Left/Right: cases"
+		info.text = "BACK TO WALKING — press Select" if back_selected else str(bays[bay]["title"]) + "  •  " + str(item.get("title", "Untitled")) + "\nSelect: details  •  Back: walk  •  Arrows: cases"
 	else:
-		info.text = str(bays[bay]["title"]) + "  •  Rack " + str(bay + 1) + "/" + str(bays.size()) + ("  •  " + indexing_note if not indexing_note.is_empty() else "") + "\nUp/Down: walk  •  Left/Right: turn  •  Face a rack and press Select"
+		info.text = str(bays[bay]["title"]) + ("  •  " + indexing_note if not indexing_note.is_empty() else "") + "\nUp/Down: walk  •  Left/Right: turn  •  Face a rack and press Select"
 
 func _inspect() -> void:
 	if not active:
@@ -341,7 +442,7 @@ func _inspect() -> void:
 			walking_rotation = camera.rotation
 			browsing = true
 			back_selected = false
-			camera.look_at(Vector3(float(selected_bay) * BAY_WIDTH + float(selected_slot % 5 - 2) * 1.22, 2.8 if selected_slot < 5 else 1.15, 0.085))
+			camera.look_at(_case_position(selected_bay, selected_slot))
 	elif back_selected:
 		go_back()
 	else:
