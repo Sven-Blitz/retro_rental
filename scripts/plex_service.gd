@@ -440,7 +440,7 @@ func load_poster(path: String, request_id: int) -> void:
 	var poster_run := poster_generation
 	var cached := cache.get_entry(path, "poster", 604800)
 	if not cached.is_empty():
-		_decode_poster_async(cached, path, request_id, run, poster_run)
+		_decode_poster_async(cached, path, request_id, run, poster_run, false)
 		return
 	var req := HTTPRequest.new()
 	poster_request = req
@@ -464,19 +464,19 @@ func load_poster(path: String, request_id: int) -> void:
 	var bytes: PackedByteArray = result[3]
 	_decode_poster_async(bytes, path, request_id, run, poster_run)
 
-func _decode_poster_async(bytes: PackedByteArray, path: String, request_id: int, run: int, poster_run: int) -> void:
+func _decode_poster_async(bytes: PackedByteArray, path: String, request_id: int, run: int, poster_run: int, persist: bool = true) -> void:
 	if decode_active:
-		pending_poster = {"bytes": bytes, "path": path, "request_id": request_id, "run": run, "poster_run": poster_run}
+		pending_poster = {"bytes": bytes, "path": path, "request_id": request_id, "run": run, "poster_run": poster_run, "persist": persist}
 		return
 	decode_active = true
 	var thread := Thread.new()
 	decode_thread = thread
-	var result := thread.start(_decode_poster.bind(bytes, path, request_id, run, poster_run, thread))
+	var result := thread.start(_decode_poster.bind(bytes, path, request_id, run, poster_run, thread, persist))
 	if result != OK:
 		decode_active = false
 		poster_failed.emit(request_id)
 
-func _decode_poster(bytes: PackedByteArray, path: String, request_id: int, run: int, poster_run: int, thread: Thread) -> void:
+func _decode_poster(bytes: PackedByteArray, path: String, request_id: int, run: int, poster_run: int, thread: Thread, persist: bool) -> void:
 	var image := Image.new()
 	var decoded := image.load_png_from_buffer(bytes) if bytes.size() >= 8 and bytes[0] == 137 and bytes[1] == 80 else image.load_jpg_from_buffer(bytes)
 	if decoded == OK and image.get_width() <= 4096 and image.get_height() <= 4096:
@@ -484,18 +484,19 @@ func _decode_poster(bytes: PackedByteArray, path: String, request_id: int, run: 
 		if largest > 600:
 			var scale_factor := 600.0 / largest
 			image.resize(maxi(1, int(image.get_width() * scale_factor)), maxi(1, int(image.get_height() * scale_factor)), Image.INTERPOLATE_BILINEAR)
-		_finish_poster.call_deferred(request_id, run, poster_run, image, bytes, path, thread)
+		_finish_poster.call_deferred(request_id, run, poster_run, image, bytes, path, thread, persist)
 	else:
-		_finish_poster.call_deferred(request_id, run, poster_run, null, bytes, path, thread)
+		_finish_poster.call_deferred(request_id, run, poster_run, null, bytes, path, thread, persist)
 
-func _finish_poster(request_id: int, run: int, poster_run: int, image: Image, bytes: PackedByteArray, path: String, thread: Thread) -> void:
+func _finish_poster(request_id: int, run: int, poster_run: int, image: Image, bytes: PackedByteArray, path: String, thread: Thread, persist: bool) -> void:
 	if thread.is_started():
 		thread.wait_to_finish()
 	decode_thread = null
 	decode_active = false
 	if run == generation and poster_run == poster_generation:
 		if image != null:
-			cache.put_entry(path, "poster", bytes)
+			if persist:
+				cache.put_entry(path, "poster", bytes)
 			poster_ready.emit(request_id, image)
 		else:
 			cache.remove_entry(path, "poster")
@@ -504,7 +505,7 @@ func _finish_poster(request_id: int, run: int, poster_run: int, image: Image, by
 		var next := pending_poster.duplicate()
 		pending_poster.clear()
 		if next["run"] == generation and next["poster_run"] == poster_generation:
-			_decode_poster_async(next["bytes"], next["path"], next["request_id"], next["run"], next["poster_run"])
+			_decode_poster_async(next["bytes"], next["path"], next["request_id"], next["run"], next["poster_run"], next["persist"])
 
 func _exit_tree() -> void:
 	cancel_poster()

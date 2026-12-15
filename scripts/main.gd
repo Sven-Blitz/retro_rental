@@ -11,6 +11,10 @@ var full_stack: Array = []
 var full_queue: Array = []
 var full_request_id := -1
 var full_request_key := -1
+const FULL_POSTER_CONCURRENCY := 4
+var full_workers: Array = []
+var full_worker_jobs: Array = []
+var full_background: Array[String] = []
 var full_store_session := false
 var shelf_queue: Array[int] = []
 var page_preloading := false
@@ -64,6 +68,10 @@ func _ready() -> void:
 		full_store.show_catalog(sections)
 		assert(full_store.active and full_store.bays.size() > 4, "Full catalog did not create the required racks")
 		assert(full_store.covers.size() == 200 and full_store.rack_count >= 12, "Rack count or bounded poster pool is wrong")
+		var visible_key: int = full_store.pool_keys[0]
+		full_queue = [{"key": -99, "path": "stale"}, {"key": visible_key, "path": "same"}, {"key": visible_key, "path": "same"}]
+		var queued_poster := _take_full_poster_request()
+		assert(queued_poster.get("path", "") == "same" and queued_poster.get("keys", []).size() == 2 and full_queue.is_empty(), "Visible artwork priority or deduplication failed")
 		for bay in [2, 3]:
 			var spot: Vector3 = full_store._bay_spot(bay)
 			full_store.camera.position = Vector3(spot.x, 3.4, spot.z)
@@ -465,6 +473,8 @@ func _open_plex() -> void:
 	plex.resume_or_signin()
 
 func _close_plex() -> void:
+	_cancel_full_workers()
+	full_background.clear()
 	pending_store_update = false
 	pending_sections.clear()
 	pending_items.clear()
@@ -503,6 +513,8 @@ func _logout() -> void:
 	if not plex.forget_session():
 		_restore_problem("Could not remove the saved session. Please retry.")
 		return
+	_cancel_full_workers()
+	full_background.clear()
 	full_store_session = false
 	full_sections.clear()
 	full_queue.clear()
@@ -623,6 +635,8 @@ func _apply_store_inventory() -> void:
 		return
 	var position: Vector3 = full_store.camera.position
 	var rotation: Vector3 = full_store.camera.rotation
+	_cancel_full_workers()
+	full_background.clear()
 	plex.cancel_poster()
 	full_request_id = -1
 	full_queue.clear()
@@ -642,7 +656,7 @@ func _apply_store_inventory() -> void:
 			var path := str(item.get("thumb", ""))
 			if not path.is_empty() and not seen.has(path):
 				seen[path] = true
-				full_queue.append({"key": -1, "path": path})
+				full_background.append(path)
 	pending_sections = []
 	pending_items = []
 	pending_store_update = false
@@ -776,12 +790,6 @@ func _show_details(item: Dictionary, from_store: bool = false) -> void:
 	plex_list.add_child(details)
 
 func _poster_ready(request_id: int, image: Image) -> void:
-	if request_id == full_request_id:
-		if full_store.active and full_request_key >= 0:
-			full_store.set_cover(full_request_key, image)
-		full_request_id = -1
-		_full_next_poster.call_deferred()
-		return
 	if (store_room.active or page_preloading) and request_id == shelf_request_id:
 		if store_room.active:
 			store_room.set_cover(shelf_slot, image)
@@ -868,23 +876,110 @@ func _smoke_poster(request_id: int, image: Image) -> void:
 	if request_id == 77 and image != null and image.get_width() == 2 and image.get_height() == 2:
 		smoke_poster_seen = true
 
+func _ensure_full_workers() -> void:
+	while full_workers.size() < FULL_POSTER_CONCURRENCY:
+		var index := full_workers.size()
+		var worker = preload("res://scripts/plex_service.gd").new()
+		add_child(worker)
+		worker.client_id = plex.client_id
+		worker.cache = plex.cache
+		worker.poster_ready.connect(_full_worker_ready.bind(index))
+		worker.poster_failed.connect(_full_worker_failed.bind(index))
+		full_workers.append(worker)
+		full_worker_jobs.append({})
+	for worker in full_workers:
+		worker.server_url = plex.server_url
+		worker.server_token = plex.server_token
+
+func _cancel_full_workers() -> void:
+	for i in range(full_workers.size()):
+		full_workers[i].cancel_poster()
+		full_workers[i].server_token = ""
+		full_workers[i].server_url = ""
+		full_worker_jobs[i] = {}
+
 func _full_cover_requested(key: int, item: Dictionary) -> void:
 	var path := str(item.get("thumb", ""))
 	if not path.is_empty():
-		full_queue.push_front({"key": key, "path": path})
+		full_queue.append({"key": key, "path": path})
 		if not ("--smoke-test" in OS.get_cmdline_user_args()):
 			_full_next_poster.call_deferred()
 
+func _take_full_poster_request() -> Dictionary:
+	var best_path := ""
+	var best_score := INF
+	var heading: Vector3 = -full_store.camera.global_transform.basis.z
+	for i in range(full_queue.size() - 1, -1, -1):
+		var entry: Dictionary = full_queue[i]
+		var key := int(entry["key"])
+		if not full_store.pool_keys.has(key):
+			full_queue.remove_at(i)
+			continue
+		var bay: int = key / full_store.SLOTS_PER_BAY
+		var slot: int = key % full_store.SLOTS_PER_BAY
+		if bay < 0 or bay >= full_store.bays.size():
+			full_queue.remove_at(i)
+			continue
+		var position: Vector3 = full_store._case_position(bay, slot)
+		var delta := position - full_store.camera.position
+		var distance := delta.length()
+		var facing := heading.dot(delta.normalized()) if distance > 0.01 else 1.0
+		var score := distance + (1.0 - facing) * 20.0
+		if score < best_score:
+			best_score = score
+			best_path = str(entry["path"])
+	if not best_path.is_empty():
+		var path := best_path
+		var keys: Array[int] = []
+		for i in range(full_queue.size() - 1, -1, -1):
+			if str(full_queue[i]["path"]) == path:
+				var key := int(full_queue[i]["key"])
+				if full_store.pool_keys.has(key):
+					keys.append(key)
+				full_queue.remove_at(i)
+		return {"path": path, "keys": keys}
+	if not full_background.is_empty():
+		return {"path": full_background.pop_back(), "keys": []}
+	return {}
+
 func _full_next_poster() -> void:
-	if not full_store.active or full_request_id != -1 or full_queue.is_empty():
+	if not full_store.active or (full_queue.is_empty() and full_background.is_empty()):
 		return
-	var request: Dictionary = full_queue.pop_front()
-	poster_request_id += 1
-	full_request_id = poster_request_id
-	full_request_key = int(request["key"])
-	plex.load_poster(str(request["path"]), full_request_id)
+	_ensure_full_workers()
+	for i in range(full_workers.size()):
+		if not full_worker_jobs[i].is_empty():
+			continue
+		var request := _take_full_poster_request()
+		if request.is_empty():
+			return
+		poster_request_id += 1
+		request["id"] = poster_request_id
+		full_worker_jobs[i] = request
+		full_workers[i].load_poster(str(request["path"]), poster_request_id)
+
+func _full_worker_ready(request_id: int, image: Image, index: int) -> void:
+	if index < 0 or index >= full_worker_jobs.size():
+		return
+	var request: Dictionary = full_worker_jobs[index]
+	if request.is_empty() or int(request["id"]) != request_id:
+		return
+	full_worker_jobs[index] = {}
+	if full_store.active:
+		for key in request["keys"]:
+			full_store.set_cover(key, image)
+	_full_next_poster.call_deferred()
+
+func _full_worker_failed(request_id: int, index: int) -> void:
+	if index < 0 or index >= full_worker_jobs.size():
+		return
+	var request: Dictionary = full_worker_jobs[index]
+	if request.is_empty() or int(request["id"]) != request_id:
+		return
+	full_worker_jobs[index] = {}
+	_full_next_poster.call_deferred()
 
 func _full_inspect(item: Dictionary) -> void:
+	_cancel_full_workers()
 	full_store.pause_room()
 	full_request_id = -1
 	plex_panel.visible = true
@@ -905,6 +1000,7 @@ func _store_children_ready(items: Array, title: String) -> void:
 	_full_next_poster.call_deferred()
 
 func _full_exit() -> void:
+	_cancel_full_workers()
 	plex.cancel_poster()
 	full_request_id = -1
 	plex_panel.visible = false
@@ -922,6 +1018,7 @@ func _full_exit() -> void:
 		return
 	full_store.hide_room()
 	full_queue.clear()
+	full_background.clear()
 	if not is_instance_valid(full_logout_button):
 		full_logout_button = _button("Log out of Plex", _logout)
 	full_logout_button.visible = true
@@ -986,10 +1083,6 @@ func _next_shelf_poster() -> void:
 	plex.load_poster(str(page_items[shelf_slot].get("thumb", "")), shelf_request_id)
 
 func _poster_failed(request_id: int) -> void:
-	if request_id == full_request_id:
-		full_request_id = -1
-		_full_next_poster.call_deferred()
-		return
 	if (store_room.active or page_preloading) and request_id == shelf_request_id:
 		shelf_request_id = -1
 		_next_shelf_poster.call_deferred()
