@@ -4,10 +4,17 @@ signal message(text: String)
 signal pin_ready(code: String)
 signal servers_ready(servers: Array)
 signal connected(name: String)
+signal libraries_ready(items: Array)
+signal page_ready(items: Array, offset: int, total: int)
+signal browse_error(text: String)
 var client_id := ""
 var token := ""
 var servers: Array = []
 var generation := 0
+var browse_generation := 0
+var server_url := ""
+var server_token := ""
+const PAGE_SIZE := 20
 
 func _ready() -> void:
 	var file := FileAccess.open("user://plex_client_id.txt", FileAccess.READ)
@@ -22,6 +29,9 @@ func _ready() -> void:
 func cancel() -> void:
 	generation += 1
 	token = ""
+	server_url = ""
+	server_token = ""
+	browse_generation += 1
 	servers.clear()
 
 func _headers(auth: String = "") -> PackedStringArray:
@@ -117,6 +127,54 @@ func select_server(index: int) -> void:
 		if run != generation:
 			return
 		if reply[0]:
+			server_url = str(connection["uri"]).trim_suffix("/")
+			server_token = str(server["token"])
 			connected.emit(server["name"])
 			return
 	message.emit("No secure connection succeeded. Check server and network, then retry.")
+
+func invalidate_browse() -> void:
+	browse_generation += 1
+
+func load_libraries() -> void:
+	browse_generation += 1
+	var request_id := browse_generation
+	var run := generation
+	if server_url.is_empty():
+		browse_error.emit("No server is connected. Reconnect Plex.")
+		return
+	var reply := await _request(server_url + "/library/sections", HTTPClient.METHOD_GET, server_token)
+	if run != generation or request_id != browse_generation:
+		return
+	if not reply[0] or not reply[1] is Dictionary or not reply[1].get("MediaContainer") is Dictionary:
+		browse_error.emit("Could not load libraries. Check the server connection and retry.")
+		return
+	var result: Array = []
+	var directories = reply[1]["MediaContainer"].get("Directory", [])
+	if directories is Array:
+		for item in directories:
+			if item is Dictionary and str(item.get("type", "")) in ["movie", "show"] and str(item.get("key", "")).is_valid_int():
+				result.append({"key": str(item["key"]), "title": str(item.get("title", "Library")), "type": str(item["type"])})
+	libraries_ready.emit(result)
+
+func load_page(key: String, offset: int) -> void:
+	browse_generation += 1
+	var request_id := browse_generation
+	var run := generation
+	if server_url.is_empty() or not key.is_valid_int() or offset < 0:
+		browse_error.emit("Library is unavailable. Reconnect Plex.")
+		return
+	var url := server_url + "/library/sections/" + key + "/all?X-Plex-Container-Start=" + str(offset) + "&X-Plex-Container-Size=" + str(PAGE_SIZE)
+	var reply := await _request(url, HTTPClient.METHOD_GET, server_token)
+	if run != generation or request_id != browse_generation:
+		return
+	if not reply[0] or not reply[1] is Dictionary or not reply[1].get("MediaContainer") is Dictionary:
+		browse_error.emit("Could not load titles. Check the server connection and retry.")
+		return
+	var container: Dictionary = reply[1]["MediaContainer"]
+	var items = container.get("Metadata", [])
+	if not items is Array:
+		browse_error.emit("The server returned an invalid library response.")
+		return
+	var total := int(container.get("totalSize", offset + items.size() + (1 if items.size() == PAGE_SIZE else 0)))
+	page_ready.emit(items, offset, total)

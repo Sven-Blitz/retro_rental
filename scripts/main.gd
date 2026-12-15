@@ -5,6 +5,12 @@ var plex: Node
 var plex_panel: PanelContainer
 var plex_text: Label
 var plex_list: VBoxContainer
+var plex_screen := "connect"
+var current_library := ""
+var current_title := ""
+var current_offset := 0
+var page_items: Array = []
+var page_total := 0
 var diagnostics: Label
 var status: Label
 var diagnostics_button: Button
@@ -26,6 +32,15 @@ func _ready() -> void:
 		(menu.get_child(1) as Button).pressed.emit()
 		assert(plex_panel.visible, "Connect Plex did not open the interface")
 		assert(plex_text.text == "Requesting a Plex PIN…", "Plex status was not displayed")
+		_show_libraries([{"key": "1", "title": "Movies", "type": "movie"}])
+		assert(plex_list.get_child_count() == 1, "Library choice missing")
+		current_title = "Movies"
+		_show_page([{"title": "Example", "year": 1995, "ratingKey": "42", "Genre": [{"tag": "Drama"}], "summary": "Test summary"}], 0, 21)
+		assert(plex_list.get_child_count() == 2, "Title or next page missing")
+		_show_details(page_items[0])
+		assert(plex_text.text.contains("Example"), "Title details missing")
+		_plex_back()
+		assert(plex_screen == "page", "Back did not return to titles")
 		_close_plex()
 		assert(not plex_panel.visible, "Plex interface did not close")
 		print("RETRO_RENTAL_SMOKE_OK")
@@ -81,7 +96,7 @@ func _build_interface() -> void:
 	var layout := VBoxContainer.new()
 	margin.add_child(layout)
 	var heading := Label.new()
-	heading.text = "RETRO RENTAL  |  Phase 2A"
+	heading.text = "RETRO RENTAL  |  Phase 2B"
 	heading.add_theme_font_size_override("font_size", 32)
 	layout.add_child(heading)
 	status = Label.new()
@@ -138,7 +153,7 @@ func _input(event: InputEvent) -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed("ui_cancel"):
 		if plex_panel != null and plex_panel.visible:
-			_close_plex()
+			_plex_back()
 		else:
 			_focus_exit()
 		get_viewport().set_input_as_handled()
@@ -179,6 +194,9 @@ func _build_plex_interface() -> void:
 	plex.pin_ready.connect(_plex_pin)
 	plex.servers_ready.connect(_plex_servers)
 	plex.connected.connect(_plex_connected)
+	plex.libraries_ready.connect(_show_libraries)
+	plex.page_ready.connect(_show_page)
+	plex.browse_error.connect(_browse_error)
 	var layer := CanvasLayer.new()
 	layer.layer = 2
 	add_child(layer)
@@ -206,17 +224,19 @@ func _build_plex_interface() -> void:
 	plex_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	scroll.add_child(plex_list)
 	var close := Button.new()
-	close.text = "Cancel / Back"
+	close.text = "Back"
 	close.custom_minimum_size = Vector2(320, 56)
-	close.pressed.connect(_close_plex)
+	close.pressed.connect(_plex_back)
 	layout.add_child(close)
 	plex_panel.visible = false
 
 func _clear_plex_list() -> void:
 	for child in plex_list.get_children():
+		plex_list.remove_child(child)
 		child.queue_free()
 
 func _open_plex() -> void:
+	plex_screen = "connect"
 	plex_panel.visible = true
 	_clear_plex_list()
 	plex.start()
@@ -259,4 +279,116 @@ func _plex_servers(items: Array) -> void:
 			button.grab_focus()
 
 func _plex_connected(server_name: String) -> void:
-	_plex_message("Connected securely to " + server_name + ". Library browsing comes in Phase 2B.")
+	_load_libraries()
+
+func _browse_button(text: String, action: Callable) -> Button:
+	var button := Button.new()
+	button.text = text
+	button.custom_minimum_size.y = 52
+	button.add_theme_font_size_override("font_size", 22)
+	button.pressed.connect(action)
+	plex_list.add_child(button)
+	return button
+
+func _load_libraries() -> void:
+	plex_screen = "libraries_loading"
+	plex_text.text = "Loading movie and TV libraries…"
+	_clear_plex_list()
+	plex.load_libraries()
+
+func _show_libraries(items: Array) -> void:
+	plex_screen = "libraries"
+	_clear_plex_list()
+	plex_text.text = "Choose a movie or TV library:"
+	if items.is_empty():
+		plex_text.text = "No movie or TV libraries were found."
+		_browse_button("Retry", _load_libraries).grab_focus()
+		return
+	for item in items:
+		var button := _browse_button(str(item["title"]) + ("  •  Movies" if item["type"] == "movie" else "  •  TV"), _choose_library.bind(str(item["key"]), str(item["title"])))
+		if plex_list.get_child_count() == 1:
+			button.grab_focus()
+
+func _choose_library(key: String, title: String) -> void:
+	current_library = key
+	current_title = title
+	_load_page(0)
+
+func _load_page(offset: int) -> void:
+	plex_screen = "page_loading"
+	current_offset = offset
+	plex_text.text = "Loading " + current_title + "…"
+	_clear_plex_list()
+	plex.load_page(current_library, current_offset)
+
+func _show_page(items: Array, offset: int, total: int) -> void:
+	plex_screen = "page"
+	current_offset = offset
+	page_items = items
+	page_total = total
+	_render_page()
+
+func _render_page() -> void:
+	plex_screen = "page"
+	_clear_plex_list()
+	var end := current_offset + page_items.size()
+	plex_text.text = current_title + "  •  " + (str(current_offset + 1) + "–" + str(end) + " of " + str(page_total) if not page_items.is_empty() else "No titles on this page")
+	for item in page_items:
+		if not item is Dictionary:
+			continue
+		var year := str(item.get("year", ""))
+		var label := str(item.get("title", "Untitled"))
+		if not year.is_empty():
+			label += " (" + year + ")"
+		var button := _browse_button(label, _show_details.bind(item))
+		if plex_list.get_child_count() == 1:
+			button.grab_focus()
+	if current_offset > 0:
+		var previous := _browse_button("← Previous page", _load_page.bind(maxi(0, current_offset - plex.PAGE_SIZE)))
+		if plex_list.get_child_count() == 1:
+			previous.grab_focus()
+	if end < page_total and not page_items.is_empty():
+		var next := _browse_button("Next page →", _load_page.bind(end))
+		if plex_list.get_child_count() == 1:
+			next.grab_focus()
+	if plex_list.get_child_count() == 0:
+		_browse_button("Back to libraries", _load_libraries).grab_focus()
+
+func _show_details(item: Dictionary) -> void:
+	plex_screen = "detail"
+	_clear_plex_list()
+	var genres := PackedStringArray()
+	var values = item.get("Genre", [])
+	if values is Array:
+		for genre in values:
+			if genre is Dictionary and genre.has("tag"):
+				genres.append(str(genre["tag"]))
+	var year := str(item.get("year", "Unknown"))
+	plex_text.text = str(item.get("title", "Untitled")) + "  •  " + year
+	_browse_button("Back to titles", _render_page).grab_focus()
+	var details := Label.new()
+	details.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	details.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	details.add_theme_font_size_override("font_size", 22)
+	details.text = ("Genres: " + ", ".join(genres) if not genres.is_empty() else "Genres: Not available") + "\nID: " + str(item.get("ratingKey", "Not available")) + "\n\n" + str(item.get("summary", "No summary available."))
+	plex_list.add_child(details)
+
+func _browse_error(text: String) -> void:
+	var failed_screen := plex_screen
+	plex_screen = "error"
+	plex_text.text = text
+	_clear_plex_list()
+	var action: Callable = _load_libraries if failed_screen == "libraries_loading" else _load_page.bind(current_offset)
+	_browse_button("Retry", action).grab_focus()
+	_browse_button("Back to libraries", _load_libraries)
+
+func _plex_back() -> void:
+	plex.invalidate_browse()
+	match plex_screen:
+		"detail":
+			_render_page()
+		"page", "page_loading", "error":
+			_load_libraries()
+		_:
+			_close_plex()
+
