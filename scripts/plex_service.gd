@@ -176,5 +176,5 @@ func load_page(key: String, offset: int) -> void:
 	if not items is Array:
 		browse_error.emit("The server returned an invalid library response.")
 		return
-	var total := int(container.get("totalSize", offset + items.size() + (1 if items.size() == PAGE_SIZE else 0)))
+	var total := int(container.get("totalSize", -1))
 	page_ready.emit(items, offset, total)

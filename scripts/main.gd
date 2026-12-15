@@ -218,6 +218,7 @@ func _build_plex_interface() -> void:
 	plex_text.add_theme_font_size_override("font_size", 28)
 	layout.add_child(plex_text)
 	var scroll := ScrollContainer.new()
+	scroll.follow_focus = true
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	layout.add_child(scroll)
 	plex_list = VBoxContainer.new()
@@ -332,7 +333,7 @@ func _render_page() -> void:
 	plex_screen = "page"
 	_clear_plex_list()
 	var end := current_offset + page_items.size()
-	plex_text.text = current_title + "  •  " + (str(current_offset + 1) + "–" + str(end) + " of " + str(page_total) if not page_items.is_empty() else "No titles on this page")
+	plex_text.text = current_title + "  •  " + (str(current_offset + 1) + "–" + str(end) + (" of " + str(page_total) if page_total >= 0 else "") if not page_items.is_empty() else "No titles on this page")
 	for item in page_items:
 		if not item is Dictionary:
 			continue
@@ -347,7 +348,7 @@ func _render_page() -> void:
 		var previous := _browse_button("← Previous page", _load_page.bind(maxi(0, current_offset - plex.PAGE_SIZE)))
 		if plex_list.get_child_count() == 1:
 			previous.grab_focus()
-	if end < page_total and not page_items.is_empty():
+	if (page_total < 0 and page_items.size() == plex.PAGE_SIZE) or (page_total >= 0 and end < page_total and not page_items.is_empty()):
 		var next := _browse_button("Next page →", _load_page.bind(end))
 		if plex_list.get_child_count() == 1:
 			next.grab_focus()
