@@ -206,7 +206,7 @@ func _refresh_window() -> void:
 	for n in range(cases.size()):
 		var bay_index := start + n / 10
 		var slot := n % 10
-		var valid := bay_index < bays.size() and slot < bays[bay_index]["items"].size()
+		var valid: bool = bay_index < bays.size() and slot < bays[bay_index]["items"].size()
 		cases[n].visible = valid
 		covers[n].visible = valid
 		pool_keys[n] = bay_index * 10 + slot if valid else -1
