@@ -8,6 +8,7 @@ signal libraries_ready(items: Array)
 signal page_ready(items: Array, offset: int, total: int)
 signal browse_error(text: String)
 signal poster_ready(request_id: int, image: Image)
+signal poster_failed(request_id: int)
 signal restore_started
 signal restore_problem(text: String)
 var client_id := ""
@@ -292,6 +293,7 @@ func cancel_poster() -> void:
 func load_poster(path: String, request_id: int) -> void:
 	cancel_poster()
 	if server_url.is_empty() or not path.begins_with("/library/metadata/") or ".." in path or "\r" in path or "\n" in path:
+		poster_failed.emit(request_id)
 		return
 	var run := generation
 	var poster_run := poster_generation
@@ -308,6 +310,7 @@ func load_poster(path: String, request_id: int) -> void:
 	var error := req.request(server_url + path, _headers(server_token), HTTPClient.METHOD_GET)
 	if error != OK:
 		cancel_poster()
+		poster_failed.emit(request_id)
 		return
 	var result: Array = await req.request_completed
 	if not is_instance_valid(req) or req != poster_request or run != generation:
@@ -315,6 +318,7 @@ func load_poster(path: String, request_id: int) -> void:
 	poster_request = null
 	req.queue_free()
 	if result[0] != HTTPRequest.RESULT_SUCCESS or result[1] < 200 or result[1] >= 300:
+		poster_failed.emit(request_id)
 		return
 	var bytes: PackedByteArray = result[3]
 	_decode_poster_async(bytes, path, request_id, run, poster_run)
@@ -329,6 +333,7 @@ func _decode_poster_async(bytes: PackedByteArray, path: String, request_id: int,
 	var result := thread.start(_decode_poster.bind(bytes, path, request_id, run, poster_run, thread))
 	if result != OK:
 		decode_active = false
+		poster_failed.emit(request_id)
 
 func _decode_poster(bytes: PackedByteArray, path: String, request_id: int, run: int, poster_run: int, thread: Thread) -> void:
 	var image := Image.new()
@@ -353,6 +358,7 @@ func _finish_poster(request_id: int, run: int, poster_run: int, image: Image, by
 			poster_ready.emit(request_id, image)
 		else:
 			cache.remove_entry(path, "poster")
+			poster_failed.emit(request_id)
 	if not pending_poster.is_empty():
 		var next := pending_poster.duplicate()
 		pending_poster.clear()

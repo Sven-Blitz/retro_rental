@@ -1,5 +1,5 @@
 extends Node3D
-## A bounded shelf for one Plex page. Only the selected cover is loaded.
+## A bounded shelf for one Plex page with remote and touch navigation.
 signal cover_requested(index: int)
 signal inspect_requested(index: int)
 signal exit_requested
@@ -12,6 +12,8 @@ var info: Label
 var overlay: CanvasLayer
 var store_camera: Camera3D
 var diagnostics_label: Label
+var back_button: Button
+var back_selected := false
 
 func _ready() -> void:
 	store_camera = Camera3D.new()
@@ -69,7 +71,7 @@ func _ready() -> void:
 	_button(row, "↑", func(): move_selection(0, -1))
 	_button(row, "↓", func(): move_selection(0, 1))
 	_button(row, "Details", _inspect)
-	_button(row, "Back to titles", func(): exit_requested.emit())
+	back_button = _button(row, "Back to titles", func(): exit_requested.emit())
 	hide_room()
 
 func _box(size: Vector3, position_value: Vector3, color: Color) -> MeshInstance3D:
@@ -84,17 +86,22 @@ func _box(size: Vector3, position_value: Vector3, color: Color) -> MeshInstance3
 	add_child(instance)
 	return instance
 
-func _button(parent: HBoxContainer, label: String, action: Callable) -> void:
+func _button(parent: HBoxContainer, label: String, action: Callable) -> Button:
 	var button := Button.new()
 	button.text = label
 	button.custom_minimum_size = Vector2(85, 52)
 	button.focus_mode = Control.FOCUS_NONE
 	button.pressed.connect(action)
 	parent.add_child(button)
+	return button
 
 func show_room(items: Array) -> void:
 	entries = items.slice(0, 20)
 	selected = 0
+	back_selected = false
+	for mesh in cover_meshes:
+		var material: StandardMaterial3D = mesh.material_override
+		material.albedo_texture = null
 	visible = true
 	overlay.visible = true
 	active = true
@@ -120,11 +127,20 @@ func hide_room() -> void:
 func move_selection(dx: int, dy: int) -> void:
 	if not active or entries.is_empty():
 		return
+	if back_selected:
+		if dy < 0:
+			back_selected = false
+			_update_selection()
+		return
 	var col := selected % 5
 	var row := selected / 5
 	var new_col := clampi(col + dx, 0, 4)
 	var new_row := clampi(row + dy, 0, 3)
 	var target := new_row * 5 + new_col
+	if dy > 0 and (row == 3 or target >= entries.size()):
+		back_selected = true
+		_update_selection()
+		return
 	if target < entries.size() and target != selected:
 		selected = target
 		_update_selection()
@@ -134,26 +150,33 @@ func _update_selection() -> void:
 		case_meshes[i].visible = i < entries.size()
 		cover_meshes[i].visible = i < entries.size()
 		var mat: StandardMaterial3D = cover_meshes[i].material_override
-		mat.albedo_texture = null
-		mat.albedo_color = Color("4cd3bf") if i == selected else Color("725b80")
+		mat.albedo_color = Color.WHITE if mat.albedo_texture != null else Color("725b80")
+		var body_material: StandardMaterial3D = case_meshes[i].get_active_material(0)
+		body_material.albedo_color = Color("4cd3bf") if i == selected and not back_selected else Color("463850")
 		if i < entries.size():
 			case_meshes[i].scale = Vector3(1.08, 1.08, 1.0) if i == selected else Vector3.ONE
 	if entries.is_empty():
 		info.text = "This page has no titles."
 		return
 	var item: Dictionary = entries[selected]
-	info.text = "SHELF  %d / %d    %s\nSelect: details  •  Arrows: move between cases" % [selected + 1, entries.size(), str(item.get("title", "Untitled"))]
-	cover_requested.emit(selected)
+	info.text = "BACK TO TITLES — press Select" if back_selected else "SHELF  %d / %d    %s\nSelect: details  •  Down past cases: Back to titles" % [selected + 1, entries.size(), str(item.get("title", "Untitled"))]
+	back_button.modulate = Color("4cd3bf") if back_selected else Color.WHITE
 
 func set_cover(index: int, image: Image) -> void:
-	if not active or index != selected or image == null:
+	if not active or index < 0 or index >= entries.size() or image == null:
 		return
+	var longest := maxi(image.get_width(), image.get_height())
+	if longest > 256:
+		var factor := 256.0 / longest
+		image.resize(maxi(1, int(image.get_width() * factor)), maxi(1, int(image.get_height() * factor)), Image.INTERPOLATE_BILINEAR)
 	var material: StandardMaterial3D = cover_meshes[index].material_override
 	material.albedo_texture = ImageTexture.create_from_image(image)
 	material.albedo_color = Color.WHITE
 
 func _inspect() -> void:
-	if active and not entries.is_empty():
+	if active and back_selected:
+		exit_requested.emit()
+	elif active and not entries.is_empty():
 		inspect_requested.emit(selected)
 
 func _input(event: InputEvent) -> void:

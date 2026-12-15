@@ -1,6 +1,9 @@
 extends Node3D
 ## Phase 1: native rendering, input and Android packaging baseline.
 
+var shelf_queue: Array[int] = []
+var shelf_slot := -1
+var shelf_request_id := -1
 var store_room: Node3D
 var main_canvas: CanvasLayer
 var plex: Node
@@ -63,14 +66,19 @@ func _ready() -> void:
 		_open_store()
 		assert(store_room.active and store_room.entries.size() == 2, "Store shelf did not open")
 		assert(store_room.info.text.contains("Example") and not store_room.info.text.contains("raw_file_name"), "Shelf must use Plex title metadata")
+		store_room.set_cover(0, fixture)
 		store_room.move_selection(1, 0)
 		assert(store_room.selected == 1, "Store selection did not move")
+		assert((store_room.cover_meshes[0].material_override as StandardMaterial3D).albedo_texture != null, "Previously loaded cover was cleared")
+		store_room.move_selection(0, 1)
+		assert(store_room.back_selected, "Remote cannot reach Back to titles")
+		store_room.move_selection(0, -1)
 		_store_inspect(1)
 		assert(plex_screen == "store_detail" and plex_text.text.contains("Second"), "Store detail did not open")
 		_plex_back()
 		assert(store_room.active and not plex_panel.visible, "Store detail did not return to shelf")
-		_store_exit()
-		assert(not store_room.active and plex_panel.visible, "Store did not return to list")
+		_notification(NOTIFICATION_WM_GO_BACK_REQUEST)
+		assert(not store_room.active and plex_panel.visible, "Android Back did not return to list")
 		_show_details(page_items[0])
 		assert(plex_text.text.contains("Example"), "Title details missing")
 		_plex_back()
@@ -202,8 +210,10 @@ func _unhandled_input(event: InputEvent) -> void:
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_GO_BACK_REQUEST:
-		if plex_panel != null and plex_panel.visible:
-			_close_plex()
+		if store_room != null and store_room.active:
+			_store_exit()
+		elif plex_panel != null and plex_panel.visible:
+			_plex_back()
 		else:
 			_focus_exit()
 	elif what == NOTIFICATION_WM_CLOSE_REQUEST:
@@ -242,6 +252,7 @@ func _build_plex_interface() -> void:
 	plex.page_ready.connect(_show_page)
 	plex.browse_error.connect(_browse_error)
 	plex.poster_ready.connect(_poster_ready)
+	plex.poster_failed.connect(_poster_failed)
 	plex.restore_started.connect(_restore_started)
 	plex.restore_problem.connect(_restore_problem)
 	var layer := CanvasLayer.new()
@@ -481,8 +492,10 @@ func _show_details(item: Dictionary, from_store: bool = false) -> void:
 	plex_list.add_child(details)
 
 func _poster_ready(request_id: int, image: Image) -> void:
-	if request_id == poster_request_id and store_room.active and image != null:
-		store_room.set_cover(store_room.selected, image)
+	if store_room.active and request_id == shelf_request_id:
+		store_room.set_cover(shelf_slot, image)
+		shelf_request_id = -1
+		_next_shelf_poster.call_deferred()
 		return
 	if request_id == poster_request_id and plex_screen in ["detail", "store_detail"] and is_instance_valid(poster_view) and image != null:
 		poster_view.texture = ImageTexture.create_from_image(image)
@@ -558,7 +571,6 @@ func _smoke_poster(request_id: int, image: Image) -> void:
 func _build_store() -> void:
 	store_room = preload("res://scripts/store_shelf.gd").new()
 	add_child(store_room)
-	store_room.cover_requested.connect(_store_cover)
 	store_room.inspect_requested.connect(_store_inspect)
 	store_room.exit_requested.connect(_store_exit)
 
@@ -576,19 +588,36 @@ func _open_store() -> void:
 	_set_original_scene_visible(false)
 	get_viewport().gui_release_focus()
 	store_room.show_room(page_items)
+	_start_shelf_posters()
 
-func _store_cover(index: int) -> void:
+func _start_shelf_posters() -> void:
+	shelf_queue.clear()
+	shelf_request_id = -1
+	for i in range(mini(page_items.size(), 20)):
+		if page_items[i] is Dictionary and not str(page_items[i].get("thumb", "")).is_empty() and (store_room.cover_meshes[i].material_override as StandardMaterial3D).albedo_texture == null:
+			shelf_queue.append(i)
+	if not ("--smoke-test" in OS.get_cmdline_user_args()):
+		_next_shelf_poster()
+
+func _next_shelf_poster() -> void:
+	if not store_room.active or shelf_request_id != -1 or shelf_queue.is_empty():
+		return
+	shelf_slot = shelf_queue.pop_front()
 	poster_request_id += 1
-	plex.cancel_poster()
-	if index >= 0 and index < page_items.size() and page_items[index] is Dictionary:
-		var path := str(page_items[index].get("thumb", ""))
-		if not path.is_empty() and not ("--smoke-test" in OS.get_cmdline_user_args()):
-			plex.load_poster(path, poster_request_id)
+	shelf_request_id = poster_request_id
+	plex.load_poster(str(page_items[shelf_slot].get("thumb", "")), shelf_request_id)
+
+func _poster_failed(request_id: int) -> void:
+	if store_room.active and request_id == shelf_request_id:
+		shelf_request_id = -1
+		_next_shelf_poster.call_deferred()
 
 func _store_inspect(index: int) -> void:
 	if index < 0 or index >= page_items.size() or not page_items[index] is Dictionary:
 		return
 	store_room.pause_room()
+	shelf_request_id = -1
+	shelf_queue.clear()
 	plex_panel.visible = true
 	_show_details(page_items[index], true)
 
@@ -597,8 +626,11 @@ func _return_store() -> void:
 	plex_panel.visible = false
 	get_viewport().gui_release_focus()
 	store_room.resume_room()
+	_start_shelf_posters()
 
 func _hide_store() -> void:
+	shelf_request_id = -1
+	shelf_queue.clear()
 	plex.cancel_poster()
 	store_room.hide_room()
 	_set_original_scene_visible(true)
