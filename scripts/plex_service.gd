@@ -5,7 +5,7 @@ signal pin_ready(code: String)
 signal servers_ready(servers: Array)
 signal connected(name: String)
 signal libraries_ready(items: Array)
-signal store_inventory_ready(items: Array, collections: Array)
+signal store_inventory_ready(items: Array, collections: Array, tv_artwork: Array)
 signal store_inventory_preview(items: Array)
 signal store_inventory_error(text: String)
 signal store_inventory_progress(text: String)
@@ -331,7 +331,8 @@ func load_store_inventory(libraries: Array) -> void:
 			if run != generation or request_id != inventory_generation:
 				return
 			if not list_reply[0] or not list_reply[1] is Dictionary or not list_reply[1].get("MediaContainer") is Dictionary:
-				break
+				store_inventory_error.emit("Could not load Plex collections. Check the connection and retry.")
+				return
 			var listed: Dictionary = list_reply[1]["MediaContainer"]
 			var batch = listed.get("Metadata", [])
 			if not batch is Array or batch.is_empty():
@@ -347,7 +348,8 @@ func load_store_inventory(libraries: Array) -> void:
 					if run != generation or request_id != inventory_generation:
 						return
 					if not group_reply[0] or not group_reply[1] is Dictionary or not group_reply[1].get("MediaContainer") is Dictionary:
-						break
+						store_inventory_error.emit("Could not load every collection. Check the connection and retry.")
+						return
 					var group_container: Dictionary = group_reply[1]["MediaContainer"]
 					var group_batch = group_container.get("Metadata", [])
 					if not group_batch is Array or group_batch.is_empty():
@@ -363,7 +365,39 @@ func load_store_inventory(libraries: Array) -> void:
 			var collection_total := int(listed.get("totalSize", -1))
 			if (collection_total >= 0 and collection_offset >= collection_total) or (collection_total < 0 and batch.size() < PAGE_SIZE):
 				break
-	store_inventory_ready.emit(inventory, collections)
+	# Include every season and episode so the loading screen warms their covers too.
+	var tv_artwork: Array = []
+	for show in inventory:
+		if not show is Dictionary or str(show.get("_library_type", "")) != "show" or not str(show.get("ratingKey", "")).is_valid_int():
+			continue
+		var parents: Array = [{"key": str(show["ratingKey"]), "level": 0}]
+		while not parents.is_empty():
+			var parent: Dictionary = parents.pop_front()
+			var child_offset := 0
+			while true:
+				store_inventory_progress.emit("Loading TV details: " + str(show.get("title", "show")) + "…")
+				var child_path := "/library/metadata/" + str(parent["key"]) + "/children?X-Plex-Container-Start=" + str(child_offset) + "&X-Plex-Container-Size=" + str(PAGE_SIZE)
+				var child_reply := await _store_cached_metadata(child_path)
+				if run != generation or request_id != inventory_generation:
+					return
+				if not child_reply[0] or not child_reply[1] is Dictionary or not child_reply[1].get("MediaContainer") is Dictionary:
+					store_inventory_error.emit("Could not load every TV season and episode. Check the connection and retry.")
+					return
+				var child_container: Dictionary = child_reply[1]["MediaContainer"]
+				var children = child_container.get("Metadata", [])
+				if not children is Array:
+					store_inventory_error.emit("Plex returned invalid TV metadata.")
+					return
+				for child in children:
+					if child is Dictionary:
+						tv_artwork.append(child)
+						if int(parent["level"]) == 0 and str(child.get("type", "")) == "season" and str(child.get("ratingKey", "")).is_valid_int():
+							parents.append({"key": str(child["ratingKey"]), "level": 1})
+				child_offset += children.size()
+				var child_total := int(child_container.get("totalSize", -1))
+				if children.is_empty() or (child_total >= 0 and child_offset >= child_total) or (child_total < 0 and children.size() < PAGE_SIZE):
+					break
+	store_inventory_ready.emit(inventory, collections, tv_artwork)
 
 func load_store_children(key: String, title: String) -> void:
 	browse_generation += 1
@@ -438,7 +472,7 @@ func load_poster(path: String, request_id: int) -> void:
 		return
 	var run := generation
 	var poster_run := poster_generation
-	var cached := cache.get_entry(path, "poster", 604800)
+	var cached := cache.get_entry(path, "poster", 2147483647)
 	if not cached.is_empty():
 		_decode_poster_async(cached, path, request_id, run, poster_run, false)
 		return
@@ -495,9 +529,10 @@ func _finish_poster(request_id: int, run: int, poster_run: int, image: Image, by
 	decode_active = false
 	if run == generation and poster_run == poster_generation:
 		if image != null:
-			if persist:
-				cache.put_entry(path, "poster", bytes)
-			poster_ready.emit(request_id, image)
+			if persist and not cache.put_entry(path, "poster", bytes):
+				poster_failed.emit(request_id)
+			else:
+				poster_ready.emit(request_id, image)
 		else:
 			cache.remove_entry(path, "poster")
 			poster_failed.emit(request_id)

@@ -15,6 +15,12 @@ const FULL_POSTER_CONCURRENCY := 4
 var full_workers: Array = []
 var full_worker_jobs: Array = []
 var full_background: Array[String] = []
+var load_phase := ""
+var preload_total := 0
+var preload_done := 0
+var preload_failed: Array[String] = []
+var fallback_paths: Dictionary = {}
+var loading_bar: ProgressBar
 var full_store_session := false
 var shelf_queue: Array[int] = []
 var page_preloading := false
@@ -98,11 +104,14 @@ func _ready() -> void:
 		full_queue.clear()
 		plex_screen = "store_loading"
 		_store_inventory_preview(fixture_items.slice(0, 20))
-		assert(full_store.active and full_store.indexing_note != "", "Store did not open while indexing")
-		_store_inventory_ready(fixture_items, [])
-		assert(pending_store_update, "Full catalog update was not queued")
-		_apply_store_inventory()
-		assert(not pending_store_update and full_store.bays.size() > 4, "Full catalog did not replace the preview")
+		assert(not full_store.active, "Store opened before artwork completed")
+		_store_inventory_ready(fixture_items, [], [])
+		assert(load_phase == "artwork" and not full_store.active, "Loading screen did not wait for artwork")
+		_full_next_poster()
+		assert(load_phase == "building", "Empty artwork preload did not finish")
+		_prepare_store_display()
+		_full_next_poster()
+		assert(load_phase == "" and full_store.active and full_store.bays.size() > 4, "Store did not open after preload")
 		full_store.hide_room()
 		full_store_session = false
 		full_queue.clear()
@@ -431,6 +440,11 @@ func _build_plex_interface() -> void:
 	plex_text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	plex_text.add_theme_font_size_override("font_size", 28)
 	layout.add_child(plex_text)
+	loading_bar = ProgressBar.new()
+	loading_bar.custom_minimum_size.y = 26
+	loading_bar.show_percentage = true
+	loading_bar.visible = false
+	layout.add_child(loading_bar)
 	var scroll := ScrollContainer.new()
 	scroll.follow_focus = true
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -473,6 +487,9 @@ func _open_plex() -> void:
 	plex.resume_or_signin()
 
 func _close_plex() -> void:
+	load_phase = ""
+	if loading_bar:
+		loading_bar.visible = false
 	_cancel_full_workers()
 	full_background.clear()
 	pending_store_update = false
@@ -488,6 +505,9 @@ func _close_plex() -> void:
 	shelf_request_id = -1
 	plex.cancel()
 	plex_panel.visible = false
+	main_canvas.visible = true
+	_set_original_scene_visible(true)
+	(get_node("Camera3D") as Camera3D).current = true
 	(menu.get_child(1) as Button).grab_focus()
 
 func _restore_started() -> void:
@@ -507,6 +527,9 @@ func _clear_and_signin() -> void:
 	plex.start()
 
 func _logout() -> void:
+	load_phase = ""
+	if loading_bar:
+		loading_bar.visible = false
 	pending_store_update = false
 	pending_sections.clear()
 	pending_items.clear()
@@ -583,7 +606,9 @@ func _libraries_for_store(items: Array) -> void:
 		return
 	plex_screen = "store_loading"
 	_clear_plex_list()
-	plex_text.text = "Preparing your Plex store…"
+	load_phase = "catalog"
+	loading_bar.visible = false
+	plex_text.text = "Loading your Plex libraries and collections…"
 	_browse_button("Cancel", _close_plex).grab_focus()
 	plex.load_store_inventory(items)
 
@@ -591,76 +616,135 @@ func _store_inventory_progress(message: String) -> void:
 	if plex_screen == "store_loading":
 		plex_text.text = message
 
-func _store_inventory_preview(items: Array) -> void:
-	if plex_screen != "store_loading" or items.is_empty():
+func _store_inventory_preview(_items: Array) -> void:
+	# Wait for the complete catalog and artwork before opening the store.
+	pass
+
+func _store_inventory_error(message: String) -> void:
+	load_phase = "failed"
+	loading_bar.visible = false
+	_clear_plex_list()
+	plex_text.text = message
+	_browse_button("Retry", _load_libraries).grab_focus()
+	_browse_button("Cancel", _close_plex)
+
+func _store_inventory_ready(items: Array, collections: Array, tv_artwork: Array = []) -> void:
+	if plex_screen != "store_loading":
 		return
-	full_sections = preload("res://scripts/store_catalog.gd").new().build(items, [])
+	full_sections = preload("res://scripts/store_catalog.gd").new().build(items, collections)
 	if full_sections.is_empty():
+		plex_text.text = "No movies or TV shows were found in these libraries."
 		return
 	full_stack.clear()
 	full_queue.clear()
-	full_request_id = -1
-	full_store_session = true
-	_clear_plex_list()
-	plex_panel.visible = false
-	main_canvas.visible = false
-	_set_original_scene_visible(false)
-	get_viewport().gui_release_focus()
-	plex_screen = "store_active"
-	full_store.indexing_note = "Loading library…"
-	full_store.show_catalog(full_sections)
-	_full_next_poster.call_deferred()
-
-func _store_inventory_error(message: String) -> void:
-	if full_store_session:
-		full_store.indexing_note = "Library loading interrupted"
-		full_store._update_info()
-	else:
-		_browse_error(message)
-
-func _store_inventory_ready(items: Array, collections: Array) -> void:
-	var sections: Array = preload("res://scripts/store_catalog.gd").new().build(items, collections)
-	if sections.is_empty():
-		if plex_screen == "store_loading":
-			plex_text.text = "No movies or TV shows were found in these libraries."
-		return
-	if not full_store_session:
-		_store_inventory_preview(items)
-	pending_sections = sections
-	pending_items = items
-	pending_store_update = true
-
-func _apply_store_inventory() -> void:
-	if not pending_store_update or not full_store.active or full_store.browsing or not full_stack.is_empty():
-		return
-	var position: Vector3 = full_store.camera.position
-	var rotation: Vector3 = full_store.camera.rotation
-	_cancel_full_workers()
 	full_background.clear()
-	plex.cancel_poster()
-	full_request_id = -1
-	full_queue.clear()
-	full_sections = pending_sections
-	full_store.indexing_note = ""
-	full_store.show_catalog(full_sections)
-	full_store.camera.position = position
-	full_store.camera.rotation = rotation
-	full_queue.clear()
-	full_store.pool_start = -1
-	full_store.nearby_bays.clear()
-	full_store._refresh_window()
-	full_store._update_info()
+	preload_failed.clear()
+	fallback_paths.clear()
 	var seen: Dictionary = {}
-	for item in pending_items:
+	var artwork_items := items.duplicate()
+	artwork_items.append_array(tv_artwork)
+	for collection in collections:
+		if collection is Dictionary and collection.get("items") is Array:
+			artwork_items.append_array(collection["items"])
+	for item in artwork_items:
 		if item is Dictionary:
 			var path := str(item.get("thumb", ""))
 			if not path.is_empty() and not seen.has(path):
 				seen[path] = true
 				full_background.append(path)
-	pending_sections = []
-	pending_items = []
-	pending_store_update = false
+	preload_total = full_background.size()
+	preload_done = 0
+	load_phase = "artwork"
+	_clear_plex_list()
+	_browse_button("Cancel loading", _close_plex).grab_focus()
+	loading_bar.visible = true
+	_update_loading_progress()
 	_full_next_poster.call_deferred()
+
+func _update_loading_progress() -> void:
+	if load_phase == "artwork":
+		loading_bar.value = 100.0 * float(preload_done) / float(preload_total) if preload_total > 0 else 100.0
+		plex_text.text = "Loading artwork… " + str(preload_done) + " / " + str(preload_total)
+	elif load_phase == "display":
+		loading_bar.value = 100.0
+		plex_text.text = "Building the store and preparing nearby covers…"
+
+func _loading_failed() -> void:
+	load_phase = "failed"
+	loading_bar.visible = false
+	_clear_plex_list()
+	plex_text.text = str(preload_failed.size()) + " artwork downloads could not be saved or loaded. Check your connection and available device storage."
+	_browse_button("Retry failed artwork", _retry_failed_artwork).grab_focus()
+	_browse_button("Enter with missing-cover placeholders", _enter_with_fallback)
+	_browse_button("Cancel", _close_plex)
+
+func _retry_failed_artwork() -> void:
+	_cancel_full_workers()
+	full_queue.clear()
+	full_background.clear()
+	for path in preload_failed:
+		full_background.append(path)
+	preload_total = full_background.size()
+	preload_done = 0
+	preload_failed.clear()
+	load_phase = "artwork"
+	_clear_plex_list()
+	_browse_button("Cancel loading", _close_plex).grab_focus()
+	loading_bar.visible = true
+	_update_loading_progress()
+	_full_next_poster.call_deferred()
+
+func _enter_with_fallback() -> void:
+	for path in preload_failed:
+		fallback_paths[path] = true
+	preload_failed.clear()
+	load_phase = "building"
+	_prepare_store_display.call_deferred()
+
+func _prepare_store_display() -> void:
+	if load_phase != "building":
+		return
+	_clear_plex_list()
+	_browse_button("Cancel loading", _close_plex).grab_focus()
+	loading_bar.visible = true
+	load_phase = "display"
+	_update_loading_progress()
+	full_queue.clear()
+	full_background.clear()
+	full_request_id = -1
+	full_store_session = true
+	main_canvas.visible = false
+	_set_original_scene_visible(false)
+	full_store.indexing_note = ""
+	full_store.interaction_enabled = false
+	full_store.show_catalog(full_sections)
+	_full_next_poster.call_deferred()
+
+func _check_loading_complete() -> void:
+	if load_phase not in ["artwork", "display"] or not full_queue.is_empty() or not full_background.is_empty():
+		return
+	for job in full_worker_jobs:
+		if not job.is_empty():
+			return
+	if not preload_failed.is_empty():
+		_loading_failed()
+		return
+	if load_phase == "artwork":
+		load_phase = "building"
+		plex_text.text = "Building the store…"
+		_prepare_store_display.call_deferred()
+	else:
+		load_phase = ""
+		loading_bar.visible = false
+		_clear_plex_list()
+		plex_screen = "store_active"
+		full_store.interaction_enabled = true
+		plex_panel.visible = false
+		get_viewport().gui_release_focus()
+
+func _apply_store_inventory() -> void:
+	# Retained for compatibility with older navigation state.
+	pending_store_update = false
 
 func _show_libraries(items: Array) -> void:
 	plex_screen = "libraries"
@@ -857,11 +941,15 @@ func _plex_back() -> void:
 func _test_cache() -> void:
 	var test_cache = preload("res://scripts/plex_cache.gd").new()
 	test_cache.directory = "user://plex_cache_smoke"
+	test_cache.poster_directory = "user://plex_cache_smoke_posters"
 	test_cache.configure("account-a:server")
 	test_cache.clear_scope()
 	var data := "cache fixture".to_utf8_buffer()
 	test_cache.put_entry("page", "metadata", data)
 	assert(test_cache.get_entry("page", "metadata", 300) == data, "Cache read failed")
+	assert(test_cache.put_entry("poster", "poster", data), "Persistent artwork write failed")
+	test_cache._trim()
+	assert(test_cache.get_entry("poster", "poster", 300) == data, "Artwork was lost during metadata trimming")
 	test_cache.configure("account-b:server")
 	assert(test_cache.get_entry("page", "metadata", 300).is_empty(), "Cache scope isolation failed")
 	test_cache.configure("account-a:server")
@@ -869,6 +957,7 @@ func _test_cache() -> void:
 	test_cache.put_entry("page", "metadata", data)
 	test_cache.clear_scope()
 	assert(test_cache.get_entry("page", "metadata", 300).is_empty(), "Cache refresh did not clear entry")
+	assert(test_cache.get_entry("poster", "poster", 300).is_empty(), "Refresh did not clear persistent artwork")
 	var filtered: Dictionary = plex._sanitize_container({"Metadata": [{"title": "Example", "authToken": "secret", "Genre": [{"tag": "Drama"}]}]})
 	assert(not filtered["Metadata"][0].has("authToken") and filtered["Metadata"][0]["Genre"][0]["tag"] == "Drama", "Metadata sanitization failed")
 
@@ -900,7 +989,7 @@ func _cancel_full_workers() -> void:
 
 func _full_cover_requested(key: int, item: Dictionary) -> void:
 	var path := str(item.get("thumb", ""))
-	if not path.is_empty():
+	if not path.is_empty() and not fallback_paths.has(path):
 		full_queue.append({"key": key, "path": path})
 		if not ("--smoke-test" in OS.get_cmdline_user_args()):
 			_full_next_poster.call_deferred()
@@ -921,10 +1010,10 @@ func _take_full_poster_request() -> Dictionary:
 			full_queue.remove_at(i)
 			continue
 		var position: Vector3 = full_store._case_position(bay, slot)
-		var delta := position - full_store.camera.position
-		var distance := delta.length()
-		var facing := heading.dot(delta.normalized()) if distance > 0.01 else 1.0
-		var score := distance + (1.0 - facing) * 20.0
+		var delta: Vector3 = position - full_store.camera.position
+		var distance: float = delta.length()
+		var facing: float = heading.dot(delta.normalized()) if distance > 0.01 else 1.0
+		var score: float = distance + (1.0 - facing) * 20.0
 		if score < best_score:
 			best_score = score
 			best_path = str(entry["path"])
@@ -943,7 +1032,10 @@ func _take_full_poster_request() -> Dictionary:
 	return {}
 
 func _full_next_poster() -> void:
-	if not full_store.active or (full_queue.is_empty() and full_background.is_empty()):
+	if not full_store.active and load_phase != "artwork":
+		return
+	if full_queue.is_empty() and full_background.is_empty():
+		_check_loading_complete()
 		return
 	_ensure_full_workers()
 	for i in range(full_workers.size()):
@@ -951,6 +1043,7 @@ func _full_next_poster() -> void:
 			continue
 		var request := _take_full_poster_request()
 		if request.is_empty():
+			_check_loading_complete()
 			return
 		poster_request_id += 1
 		request["id"] = poster_request_id
@@ -964,6 +1057,9 @@ func _full_worker_ready(request_id: int, image: Image, index: int) -> void:
 	if request.is_empty() or int(request["id"]) != request_id:
 		return
 	full_worker_jobs[index] = {}
+	if load_phase == "artwork":
+		preload_done += 1
+		_update_loading_progress()
 	if full_store.active:
 		for key in request["keys"]:
 			full_store.set_cover(key, image)
@@ -976,6 +1072,13 @@ func _full_worker_failed(request_id: int, index: int) -> void:
 	if request.is_empty() or int(request["id"]) != request_id:
 		return
 	full_worker_jobs[index] = {}
+	if load_phase in ["artwork", "display"]:
+		var path := str(request["path"])
+		if not preload_failed.has(path):
+			preload_failed.append(path)
+		if load_phase == "artwork":
+			preload_done += 1
+			_update_loading_progress()
 	_full_next_poster.call_deferred()
 
 func _full_inspect(item: Dictionary) -> void:

@@ -10,6 +10,7 @@ const TURN_STEP := 15.0
 const RACK_X := 13.5
 const RACK_Z := 11.0
 var active := false
+var interaction_enabled := true
 var browsing := false
 var indexing_note := ""
 var back_selected := false
@@ -44,7 +45,7 @@ func _ready() -> void:
 		box.size = Vector3(0.91, 1.04, 0.12)
 		body.mesh = box
 		var mat := StandardMaterial3D.new()
-		mat.albedo_color = Color("463850")
+		mat.albedo_color = Color("263d78")
 		body.material_override = mat
 		add_child(body)
 		cases.append(body)
@@ -54,7 +55,7 @@ func _ready() -> void:
 		front.mesh = quad
 		var front_mat := StandardMaterial3D.new()
 		front_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		front_mat.albedo_color = Color("725b80")
+		front_mat.albedo_color = Color("b9c5dc")
 		front.material_override = front_mat
 		add_child(front)
 		covers.append(front)
@@ -101,12 +102,14 @@ func _button(parent: HBoxContainer, title: String, callback: Callable) -> void:
 	button.pressed.connect(callback)
 	parent.add_child(button)
 
-func _box(size: Vector3, position_value: Vector3, color: Color) -> void:
+func _box(size: Vector3, position_value: Vector3, color: Color, unlit: bool = false) -> void:
 	var instance := MeshInstance3D.new()
 	var mesh := BoxMesh.new()
 	mesh.size = size
 	var material := StandardMaterial3D.new()
 	material.albedo_color = color
+	if unlit:
+		material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	mesh.material = material
 	instance.mesh = mesh
 	instance.position = position_value
@@ -122,7 +125,7 @@ func _rack_meshes() -> void:
 		var mesh := BoxMesh.new()
 		mesh.size = Vector3(10.7, 6.3, 0.12) if part == 0 else Vector3(10.8, 0.12, 0.68)
 		var material := StandardMaterial3D.new()
-		material.albedo_color = Color("513f4c") if part == 0 else Color("a46c4c")
+		material.albedo_color = Color("edf1f5") if part == 0 else Color("f5f5f0")
 		mesh.material = material
 		multi.mesh = mesh
 		multi.instance_count = rack_count * (2 if part == 0 else 10)
@@ -180,16 +183,45 @@ func show_catalog(sections: Array) -> void:
 			bays[i]["side"] = 1.0 if (i - wall_count) % 2 == 0 else -1.0
 	var depth := float(rack_rows - 1) * RACK_Z + 18.0
 	var center_z := (back_z + 10.0) * 0.5
-	_box(Vector3(44, 0.2, depth), Vector3(0, -0.1, center_z), Color("29233c"))
-	_box(Vector3(44, 8.2, 0.2), Vector3(0, 4.1, back_z), Color("30243e"))
-	_box(Vector3(0.2, 8.2, depth), Vector3(-22, 4.1, center_z), Color("282541"))
-	_box(Vector3(0.2, 8.2, depth), Vector3(22, 4.1, center_z), Color("282541"))
-	_box(Vector3(44, 0.16, depth), Vector3(0, 8.2, center_z), Color("211d30"))
+	_box(Vector3(44, 0.2, depth), Vector3(0, -0.1, center_z), Color("344b7d"))
+	_box(Vector3(44, 8.2, 0.2), Vector3(0, 4.1, back_z), Color("e1e6ee"))
+	_box(Vector3(0.2, 8.2, depth), Vector3(-22, 4.1, center_z), Color("e1e6ee"))
+	_box(Vector3(0.2, 8.2, depth), Vector3(22, 4.1, center_z), Color("e1e6ee"))
+	_box(Vector3(44, 0.16, depth), Vector3(0, 8.2, center_z), Color("e8eaf0"))
+	# Blue wall bands and luminous ceiling panels establish the store interior.
+	_box(Vector3(43.8, 0.42, 0.24), Vector3(0, 6.8, back_z + 0.16), Color("254caa"))
+	_box(Vector3(0.24, 0.42, depth), Vector3(-21.88, 6.8, center_z), Color("254caa"))
+	_box(Vector3(0.24, 0.42, depth), Vector3(21.88, 6.8, center_z), Color("254caa"))
+	for row in range(rack_rows + 1):
+		for x in [-14.0, 0.0, 14.0]:
+			_box(Vector3(4.8, 0.06, 2.2), Vector3(x, 8.08, 5.0 - float(row) * RACK_Z), Color("fafcff"), true)
+	# A simple checkout counter near the entrance.
+	_box(Vector3(6.5, 2.0, 2.2), Vector3(16.5, 1.0, 7.5), Color("edf1f7"))
+	_box(Vector3(6.7, 0.18, 2.4), Vector3(16.5, 2.05, 7.5), Color("234fc1"))
+	_box(Vector3(6.5, 0.48, 0.12), Vector3(16.5, 1.3, 6.35), Color("234fc1"))
 	_rack_meshes()
+	# Blue end panels on both ends of every freestanding rack.
+	var endcaps := MultiMesh.new()
+	endcaps.transform_format = MultiMesh.TRANSFORM_3D
+	var end_mesh := BoxMesh.new()
+	end_mesh.size = Vector3(0.22, 5.9, 2.0)
+	var end_material := StandardMaterial3D.new()
+	end_material.albedo_color = Color("234fc1")
+	end_mesh.material = end_material
+	endcaps.mesh = end_mesh
+	endcaps.instance_count = rack_count * 2
+	for rack in range(rack_count):
+		for end in range(2):
+			var center := _rack_center(rack)
+			var offset := -5.48 if end == 0 else 5.48
+			endcaps.set_instance_transform(rack * 2 + end, Transform3D(Basis.IDENTITY, center + Vector3(offset, 3.0, 0)))
+	var endcaps_instance := MultiMeshInstance3D.new()
+	endcaps_instance.multimesh = endcaps
+	geometry.add_child(endcaps_instance)
 	for wall in range(wall_count):
 		var origin: Vector3 = bays[wall]["origin"]
 		for level in range(5):
-			_box(Vector3(10.8, 0.12, 0.68), origin + Vector3(0, 0.38 + float(level) * 1.2, 1.05), Color("a46c4c"))
+			_box(Vector3(10.8, 0.12, 0.68), origin + Vector3(0, 0.38 + float(level) * 1.2, 1.05), Color("f5f5f0"))
 	for i in range(bays.size()):
 		if not bays[i]["first"]:
 			continue
@@ -199,9 +231,10 @@ func show_catalog(sections: Array) -> void:
 		label.pixel_size = 0.008
 		var origin: Vector3 = bays[i]["origin"]
 		var side: float = bays[i]["side"]
+		_box(Vector3(5.6, 0.62, 0.12), origin + Vector3(0, 7.2, side * 0.72), Color("234fc1"))
 		label.position = origin + Vector3(0, 7.2, side * 0.82)
 		label.rotation.y = 0.0 if side > 0 else PI
-		label.modulate = Color("6fffe4")
+		label.modulate = Color("ffffff")
 		geometry.add_child(label)
 	camera.position = Vector3(0, 3.4, 8.5)
 	camera.rotation = Vector3.ZERO
@@ -293,7 +326,7 @@ func _refresh_window() -> void:
 		pool_keys[n] = bay * SLOTS_PER_BAY + slot if valid else -1
 		var material: StandardMaterial3D = covers[n].material_override
 		material.albedo_texture = null
-		material.albedo_color = Color("725b80")
+		material.albedo_color = Color("b9c5dc")
 		if valid:
 			var pos := _case_position(bay, slot)
 			var side: float = bays[bay]["side"]
@@ -420,7 +453,7 @@ func _update_info() -> void:
 		var key := selected_bay * SLOTS_PER_BAY + selected_slot
 		var selected_now := browsing and not back_selected and pool_keys[n] == key
 		var mat: StandardMaterial3D = cases[n].material_override
-		mat.albedo_color = Color("4cd3bf") if selected_now else Color("463850")
+		mat.albedo_color = Color("4cd3bf") if selected_now else Color("263d78")
 		cases[n].scale = Vector3(1.08, 1.08, 1) if selected_now else Vector3.ONE
 	if bays.is_empty():
 		return
@@ -461,7 +494,7 @@ func go_back() -> void:
 		exit_requested.emit()
 
 func _input(event: InputEvent) -> void:
-	if not active or not event.is_pressed() or event.is_echo():
+	if not active or not interaction_enabled or not event.is_pressed() or event.is_echo():
 		return
 	if event.is_action_pressed("ui_left"):
 		_horizontal(-1)
