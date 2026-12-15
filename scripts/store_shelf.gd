@@ -1,9 +1,12 @@
 extends Node3D
-## A bounded shelf for one Plex page with remote and touch navigation.
+## One walkable room and in-place Plex shelf for the current library page.
 signal cover_requested(index: int)
 signal inspect_requested(index: int)
 signal exit_requested
 var active := false
+var browsing := false
+const WALK_STEP := 0.7
+const TURN_STEP := 15.0
 var entries: Array = []
 var selected := 0
 var cover_meshes: Array[MeshInstance3D] = []
@@ -19,9 +22,11 @@ func _ready() -> void:
 	store_camera = Camera3D.new()
 	add_child(store_camera)
 	store_camera.position = Vector3(0, 3.4, 10.8)
-	store_camera.look_at(Vector3(0, 2.4, 0))
+	store_camera.rotation = Vector3.ZERO
 	store_camera.fov = 55.0
-	_box(Vector3(11, 0.2, 4), Vector3(0, -0.1, 0), Color("29233c"))
+	_box(Vector3(11, 0.2, 14), Vector3(0, -0.1, 5), Color("29233c"))
+	_box(Vector3(0.2, 7, 14), Vector3(-5.5, 3.5, 5), Color("282541"))
+	_box(Vector3(0.2, 7, 14), Vector3(5.5, 3.5, 5), Color("282541"))
 	_box(Vector3(11, 7, 0.2), Vector3(0, 3.5, -0.4), Color("30243e"))
 	for row in range(4):
 		_box(Vector3(9.0, 0.12, 0.7), Vector3(0, 0.52 + row * 1.42, 0), Color("a46c4c"))
@@ -66,11 +71,11 @@ func _ready() -> void:
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 8)
 	layout.add_child(row)
-	_button(row, "←", func(): move_selection(-1, 0))
-	_button(row, "→", func(): move_selection(1, 0))
-	_button(row, "↑", func(): move_selection(0, -1))
-	_button(row, "↓", func(): move_selection(0, 1))
-	_button(row, "Details", _inspect)
+	_button(row, "←", func(): _horizontal(-1))
+	_button(row, "→", func(): _horizontal(1))
+	_button(row, "↑", func(): _vertical(-1))
+	_button(row, "↓", func(): _vertical(1))
+	_button(row, "Select", _inspect)
 	back_button = _button(row, "Back to titles", func(): exit_requested.emit())
 	hide_room()
 
@@ -98,7 +103,10 @@ func _button(parent: HBoxContainer, label: String, action: Callable) -> Button:
 func show_room(items: Array) -> void:
 	entries = items.slice(0, 20)
 	selected = 0
+	browsing = false
 	back_selected = false
+	store_camera.position = Vector3(0, 3.4, 10.8)
+	store_camera.rotation = Vector3.ZERO
 	for mesh in cover_meshes:
 		var material: StandardMaterial3D = mesh.material_override
 		material.albedo_texture = null
@@ -125,7 +133,7 @@ func hide_room() -> void:
 		overlay.visible = false
 
 func move_selection(dx: int, dy: int) -> void:
-	if not active or entries.is_empty():
+	if not active or not browsing or entries.is_empty():
 		return
 	if back_selected:
 		if dy < 0:
@@ -145,6 +153,36 @@ func move_selection(dx: int, dy: int) -> void:
 		selected = target
 		_update_selection()
 
+func near_shelf() -> bool:
+	return store_camera.position.z <= 8.1 and absf(store_camera.position.x) <= 4.5
+
+func walk(direction: int) -> void:
+	if not active or browsing:
+		return
+	var heading := -store_camera.global_transform.basis.z
+	var destination := store_camera.position + Vector3(heading.x, 0.0, heading.z).normalized() * WALK_STEP * direction
+	store_camera.position.x = clampf(destination.x, -4.8, 4.8)
+	store_camera.position.z = clampf(destination.z, 5.8, 11.5)
+	_update_selection()
+
+func turn(direction: int) -> void:
+	if not active or browsing:
+		return
+	store_camera.rotation_degrees.y += direction * TURN_STEP
+	_update_selection()
+
+func _horizontal(direction: int) -> void:
+	if browsing:
+		move_selection(direction, 0)
+	else:
+		turn(-direction)
+
+func _vertical(direction: int) -> void:
+	if browsing:
+		move_selection(0, direction)
+	else:
+		walk(-direction)
+
 func _update_selection() -> void:
 	for i in range(case_meshes.size()):
 		case_meshes[i].visible = i < entries.size()
@@ -152,11 +190,15 @@ func _update_selection() -> void:
 		var mat: StandardMaterial3D = cover_meshes[i].material_override
 		mat.albedo_color = Color.WHITE if mat.albedo_texture != null else Color("725b80")
 		var body_material: StandardMaterial3D = case_meshes[i].get_active_material(0)
-		body_material.albedo_color = Color("4cd3bf") if i == selected and not back_selected else Color("463850")
+		body_material.albedo_color = Color("4cd3bf") if browsing and i == selected and not back_selected else Color("463850")
 		if i < entries.size():
-			case_meshes[i].scale = Vector3(1.08, 1.08, 1.0) if i == selected else Vector3.ONE
+			case_meshes[i].scale = Vector3(1.08, 1.08, 1.0) if browsing and i == selected else Vector3.ONE
 	if entries.is_empty():
 		info.text = "This page has no titles."
+		return
+	if not browsing:
+		info.text = "Select: browse these cases  •  Back: titles" if near_shelf() else "Up/Down: walk  •  Left/Right: turn\nApproach the shelf and press Select. Back: titles"
+		back_button.modulate = Color.WHITE
 		return
 	var item: Dictionary = entries[selected]
 	info.text = "BACK TO TITLES — press Select" if back_selected else "SHELF  %d / %d    %s\nSelect: details  •  Down past cases: Back to titles" % [selected + 1, entries.size(), str(item.get("title", "Untitled"))]
@@ -174,6 +216,12 @@ func set_cover(index: int, image: Image) -> void:
 	material.albedo_color = Color.WHITE
 
 func _inspect() -> void:
+	if active and not browsing:
+		if near_shelf():
+			browsing = true
+			store_camera.look_at(Vector3(0, 3.2, 0))
+			_update_selection()
+		return
 	if active and back_selected:
 		exit_requested.emit()
 	elif active and not entries.is_empty():
@@ -183,13 +231,13 @@ func _input(event: InputEvent) -> void:
 	if not active or not event.is_pressed() or event.is_echo():
 		return
 	if event.is_action_pressed("ui_left"):
-		move_selection(-1, 0)
+		_horizontal(-1)
 	elif event.is_action_pressed("ui_right"):
-		move_selection(1, 0)
+		_horizontal(1)
 	elif event.is_action_pressed("ui_up"):
-		move_selection(0, -1)
+		_vertical(-1)
 	elif event.is_action_pressed("ui_down"):
-		move_selection(0, 1)
+		_vertical(1)
 	elif event.is_action_pressed("ui_accept"):
 		_inspect()
 	elif event.is_action_pressed("ui_cancel"):
