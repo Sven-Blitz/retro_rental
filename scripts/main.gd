@@ -31,6 +31,7 @@ func _ready() -> void:
 	_build_plex_interface()
 	_update_diagnostics()
 	if "--smoke-test" in OS.get_cmdline_user_args():
+		_test_cache()
 		assert(menu.get_child_count() == 4, "Expected four menu buttons")
 		assert(get_node_or_null("Camera3D") != null, "Missing camera")
 		assert(plex_panel != null and plex != null, "Plex interface not initialized")
@@ -38,7 +39,7 @@ func _ready() -> void:
 		assert(plex_panel.visible, "Connect Plex did not open the interface")
 		assert(plex_text.text == "Requesting a Plex PIN…", "Plex status was not displayed")
 		_show_libraries([{"key": "1", "title": "Movies", "type": "movie"}])
-		assert(plex_list.get_child_count() == 1, "Library choice missing")
+		assert(plex_list.get_child_count() == 2, "Library choice or refresh missing")
 		current_title = "Movies"
 		_show_page([{"title": "Example", "year": 1995, "ratingKey": "42", "Genre": [{"tag": "Drama"}], "summary": "Test summary"}], 0, 21)
 		assert(plex_list.get_child_count() == 2, "Title or next page missing")
@@ -316,14 +317,17 @@ func _show_libraries(items: Array) -> void:
 	plex_screen = "libraries"
 	_clear_plex_list()
 	plex_text.text = "Choose a movie or TV library:"
+	_browse_button("Refresh library and artwork cache", _refresh_library).grab_focus()
 	if items.is_empty():
 		plex_text.text = "No movie or TV libraries were found."
 		_browse_button("Retry", _load_libraries).grab_focus()
 		return
 	for item in items:
 		var button := _browse_button(str(item["title"]) + ("  •  Movies" if item["type"] == "movie" else "  •  TV"), _choose_library.bind(str(item["key"]), str(item["title"])))
-		if plex_list.get_child_count() == 1:
-			button.grab_focus()
+
+func _refresh_library() -> void:
+	plex.refresh_cache()
+	_load_libraries()
 
 func _choose_library(key: String, title: String) -> void:
 	current_library = key
@@ -452,3 +456,21 @@ func _plex_back() -> void:
 		_:
 			_close_plex()
 
+
+func _test_cache() -> void:
+	var test_cache = preload("res://scripts/plex_cache.gd").new()
+	test_cache.directory = "user://plex_cache_smoke"
+	test_cache.configure("account-a:server")
+	test_cache.clear_scope()
+	var data := "cache fixture".to_utf8_buffer()
+	test_cache.put_entry("page", "metadata", data)
+	assert(test_cache.get_entry("page", "metadata", 300) == data, "Cache read failed")
+	test_cache.configure("account-b:server")
+	assert(test_cache.get_entry("page", "metadata", 300).is_empty(), "Cache scope isolation failed")
+	test_cache.configure("account-a:server")
+	assert(test_cache.get_entry("page", "metadata", -1).is_empty(), "Expired cache was returned")
+	test_cache.put_entry("page", "metadata", data)
+	test_cache.clear_scope()
+	assert(test_cache.get_entry("page", "metadata", 300).is_empty(), "Cache refresh did not clear entry")
+	var filtered: Dictionary = plex._sanitize_container({"Metadata": [{"title": "Example", "authToken": "secret", "Genre": [{"tag": "Drama"}]}]})
+	assert(not filtered["Metadata"][0].has("authToken") and filtered["Metadata"][0]["Genre"][0]["tag"] == "Drama", "Metadata sanitization failed")

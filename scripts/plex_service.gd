@@ -16,6 +16,12 @@ var browse_generation := 0
 var server_url := ""
 var server_token := ""
 var poster_request: HTTPRequest
+var poster_generation := 0
+var decode_active := false
+var decode_thread: Thread
+var pending_poster: Dictionary = {}
+var cache = preload("res://scripts/plex_cache.gd").new()
+var account_id := ""
 const PAGE_SIZE := 20
 
 func _ready() -> void:
@@ -31,6 +37,7 @@ func _ready() -> void:
 func cancel() -> void:
 	generation += 1
 	token = ""
+	account_id = ""
 	server_url = ""
 	server_token = ""
 	cancel_poster()
@@ -87,6 +94,11 @@ func start() -> void:
 		var value = reply[1].get("authToken")
 		if value is String and not value.is_empty():
 			token = value
+			var user_reply := await _request("https://plex.tv/api/v2/user", HTTPClient.METHOD_GET, token)
+			if run != generation:
+				return
+			if user_reply[0] and user_reply[1] is Dictionary:
+				account_id = str(user_reply[1].get("id", ""))
 			await discover(run)
 			return
 	message.emit("PIN expired. Select Connect Plex to retry.")
@@ -108,7 +120,7 @@ func discover(run: int) -> void:
 			if connection is Dictionary and str(connection.get("uri", "")).begins_with("https://"):
 				candidates.append(connection)
 		candidates.sort_custom(func(a, b): return _rank(a) < _rank(b))
-		servers.append({"name": str(resource.get("name", "Plex server")), "token": str(resource.get("accessToken", "")), "connections": candidates})
+		servers.append({"id": str(resource.get("clientIdentifier", "")), "name": str(resource.get("name", "Plex server")), "token": str(resource.get("accessToken", "")), "connections": candidates})
 	if servers.is_empty():
 		message.emit("No Plex servers found. Connect Plex to retry.")
 	else:
@@ -132,6 +144,9 @@ func select_server(index: int) -> void:
 		if reply[0]:
 			server_url = str(connection["uri"]).trim_suffix("/")
 			server_token = str(server["token"])
+			var account_scope := account_id if not account_id.is_empty() else token.sha256_text()
+			var server_scope := str(server["id"]) if not str(server["id"]).is_empty() else server_url
+			cache.configure(account_scope + ":" + server_scope)
 			connected.emit(server["name"])
 			return
 	message.emit("No secure connection succeeded. Check server and network, then retry.")
@@ -146,7 +161,7 @@ func load_libraries() -> void:
 	if server_url.is_empty():
 		browse_error.emit("No server is connected. Reconnect Plex.")
 		return
-	var reply := await _request(server_url + "/library/sections", HTTPClient.METHOD_GET, server_token)
+	var reply := await _cached_metadata("/library/sections")
 	if run != generation or request_id != browse_generation:
 		return
 	if not reply[0] or not reply[1] is Dictionary or not reply[1].get("MediaContainer") is Dictionary:
@@ -169,7 +184,7 @@ func load_page(key: String, offset: int, children: bool = false) -> void:
 		return
 	var path := ("/library/metadata/" + key + "/children") if children else ("/library/sections/" + key + "/all")
 	var url := server_url + path + "?X-Plex-Container-Start=" + str(offset) + "&X-Plex-Container-Size=" + str(PAGE_SIZE)
-	var reply := await _request(url, HTTPClient.METHOD_GET, server_token)
+	var reply := await _cached_metadata(url.trim_prefix(server_url))
 	if run != generation or request_id != browse_generation:
 		return
 	if not reply[0] or not reply[1] is Dictionary or not reply[1].get("MediaContainer") is Dictionary:
@@ -184,6 +199,8 @@ func load_page(key: String, offset: int, children: bool = false) -> void:
 	page_ready.emit(items, offset, total)
 
 func cancel_poster() -> void:
+	poster_generation += 1
+	pending_poster.clear()
 	if is_instance_valid(poster_request):
 		poster_request.cancel_request()
 		poster_request.queue_free()
@@ -194,6 +211,11 @@ func load_poster(path: String, request_id: int) -> void:
 	if server_url.is_empty() or not path.begins_with("/library/metadata/") or ".." in path or "\r" in path or "\n" in path:
 		return
 	var run := generation
+	var poster_run := poster_generation
+	var cached := cache.get_entry(path, "poster", 604800)
+	if not cached.is_empty():
+		_decode_poster_async(cached, path, request_id, run, poster_run)
+		return
 	var req := HTTPRequest.new()
 	poster_request = req
 	req.timeout = 10.0
@@ -212,12 +234,97 @@ func load_poster(path: String, request_id: int) -> void:
 	if result[0] != HTTPRequest.RESULT_SUCCESS or result[1] < 200 or result[1] >= 300:
 		return
 	var bytes: PackedByteArray = result[3]
-	var image := Image.new()
-	var decoded := image.load_jpg_from_buffer(bytes)
-	if decoded != OK:
-		decoded = image.load_png_from_buffer(bytes)
-	if decoded != OK or image.get_width() > 4096 or image.get_height() > 4096:
+	_decode_poster_async(bytes, path, request_id, run, poster_run)
+
+func _decode_poster_async(bytes: PackedByteArray, path: String, request_id: int, run: int, poster_run: int) -> void:
+	if decode_active:
+		pending_poster = {"bytes": bytes, "path": path, "request_id": request_id, "run": run, "poster_run": poster_run}
 		return
-	if image.get_width() > 600:
-		image.resize(600, maxi(1, int(600.0 * image.get_height() / image.get_width())), Image.INTERPOLATE_BILINEAR)
-	poster_ready.emit(request_id, image)
+	decode_active = true
+	var thread := Thread.new()
+	decode_thread = thread
+	var result := thread.start(_decode_poster.bind(bytes, path, request_id, run, poster_run, thread))
+	if result != OK:
+		decode_active = false
+
+func _decode_poster(bytes: PackedByteArray, path: String, request_id: int, run: int, poster_run: int, thread: Thread) -> void:
+	var image := Image.new()
+	var decoded := image.load_png_from_buffer(bytes) if bytes.size() >= 8 and bytes[0] == 137 and bytes[1] == 80 else image.load_jpg_from_buffer(bytes)
+	if decoded == OK and image.get_width() <= 4096 and image.get_height() <= 4096:
+		var largest := maxi(image.get_width(), image.get_height())
+		if largest > 600:
+			var scale_factor := 600.0 / largest
+			image.resize(maxi(1, int(image.get_width() * scale_factor)), maxi(1, int(image.get_height() * scale_factor)), Image.INTERPOLATE_BILINEAR)
+		_finish_poster.call_deferred(request_id, run, poster_run, image, bytes, path, thread)
+	else:
+		_finish_poster.call_deferred(request_id, run, poster_run, null, bytes, path, thread)
+
+func _finish_poster(request_id: int, run: int, poster_run: int, image: Image, bytes: PackedByteArray, path: String, thread: Thread) -> void:
+	if thread.is_started():
+		thread.wait_to_finish()
+	decode_thread = null
+	decode_active = false
+	if run == generation and poster_run == poster_generation:
+		if image != null:
+			cache.put_entry(path, "poster", bytes)
+			poster_ready.emit(request_id, image)
+		else:
+			cache.remove_entry(path, "poster")
+	if not pending_poster.is_empty():
+		var next := pending_poster.duplicate()
+		pending_poster.clear()
+		if next["run"] == generation and next["poster_run"] == poster_generation:
+			_decode_poster_async(next["bytes"], next["path"], next["request_id"], next["run"], next["poster_run"])
+
+func _exit_tree() -> void:
+	cancel_poster()
+	if is_instance_valid(decode_thread) and decode_thread.is_started():
+		decode_thread.wait_to_finish()
+
+func refresh_cache() -> void:
+	invalidate_browse()
+	cancel_poster()
+	cache.clear_scope()
+
+func _cached_metadata(path: String) -> Array:
+	var cached := cache.get_entry(path, "metadata", 300)
+	if not cached.is_empty():
+		var saved = JSON.parse_string(cached.get_string_from_utf8())
+		if saved is Dictionary and saved.get("MediaContainer") is Dictionary:
+			return [true, saved]
+	var run := generation
+	var request_id := browse_generation
+	var reply := await _request(server_url + path, HTTPClient.METHOD_GET, server_token)
+	if run != generation or request_id != browse_generation:
+		return [false, null]
+	if reply[0] and reply[1] is Dictionary and reply[1].get("MediaContainer") is Dictionary:
+		var sanitized := _sanitize_container(reply[1]["MediaContainer"])
+		cache.put_entry(path, "metadata", JSON.stringify({"MediaContainer": sanitized}).to_utf8_buffer())
+		return [true, {"MediaContainer": sanitized}]
+	return reply
+
+func _sanitize_container(source: Dictionary) -> Dictionary:
+	var clean := {}
+	for key in ["size", "totalSize", "offset"]:
+		if source.has(key):
+			clean[key] = source[key]
+	for collection in ["Directory", "Metadata"]:
+		if not source.get(collection) is Array:
+			continue
+		var items: Array = []
+		for item in source[collection]:
+			if not item is Dictionary:
+				continue
+			var filtered := {}
+			for key in ["key", "title", "type", "ratingKey", "year", "summary", "thumb", "index", "parentIndex", "grandparentTitle"]:
+				if item.has(key):
+					filtered[key] = str(item[key]).split("?")[0] if key == "thumb" else item[key]
+			var genres: Array = []
+			if item.get("Genre") is Array:
+				for genre in item["Genre"]:
+					if genre is Dictionary and genre.has("tag"):
+						genres.append({"tag": str(genre["tag"])})
+			filtered["Genre"] = genres
+			items.append(filtered)
+		clean[collection] = items
+	return clean
