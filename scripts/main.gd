@@ -32,6 +32,7 @@ var last_input: String = "Waiting for input"
 
 func _ready() -> void:
 	get_tree().auto_accept_quit = false
+	get_tree().quit_on_go_back = false
 	_build_scene()
 	_build_interface()
 	_build_plex_interface()
@@ -52,6 +53,7 @@ func _ready() -> void:
 			await get_tree().create_timer(0.01).timeout
 		assert(smoke_poster_seen, "Poster background decode failed")
 		plex.cache.clear_scope()
+		assert(not get_tree().quit_on_go_back, "Android Back must not quit automatically")
 		assert(menu.get_child_count() == 4, "Expected four menu buttons")
 		assert(get_node_or_null("Camera3D") != null, "Missing camera")
 		assert(plex_panel != null and plex != null, "Plex interface not initialized")
@@ -80,7 +82,7 @@ func _ready() -> void:
 		assert(plex_screen == "store_detail" and plex_text.text.contains("Second"), "Store detail did not open")
 		_plex_back()
 		assert(store_room.active and not plex_panel.visible, "Store detail did not return to shelf")
-		_notification(NOTIFICATION_WM_GO_BACK_REQUEST)
+		get_tree().root.propagate_notification(NOTIFICATION_WM_GO_BACK_REQUEST)
 		assert(not store_room.active and plex_panel.visible, "Android Back did not return to list")
 		_show_details(page_items[0])
 		assert(plex_text.text.contains("Example"), "Title details missing")
