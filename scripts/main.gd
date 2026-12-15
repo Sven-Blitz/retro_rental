@@ -53,7 +53,7 @@ func _ready() -> void:
 		assert(plex_panel.visible, "Connect Plex did not open the interface")
 		assert(plex_text.text == "Requesting a Plex PIN…", "Plex status was not displayed")
 		_show_libraries([{"key": "1", "title": "Movies", "type": "movie"}])
-		assert(plex_list.get_child_count() == 2, "Library choice or refresh missing")
+		assert(plex_list.get_child_count() == 3, "Library choice, refresh, or logout missing")
 		current_title = "Movies"
 		_show_page([{"title": "Example", "year": 1995, "ratingKey": "42", "Genre": [{"tag": "Drama"}], "summary": "Test summary"}], 0, 21)
 		assert(plex_list.get_child_count() == 2, "Title or next page missing")
@@ -70,6 +70,8 @@ func _ready() -> void:
 		assert(not plex_panel.visible, "Plex interface did not close")
 		print("RETRO_RENTAL_SMOKE_OK")
 		get_tree().quit(0)
+	else:
+		plex.restore_session.call_deferred()
 
 func _build_scene() -> void:
 	var camera := Camera3D.new()
@@ -121,7 +123,7 @@ func _build_interface() -> void:
 	var layout := VBoxContainer.new()
 	margin.add_child(layout)
 	var heading := Label.new()
-	heading.text = "RETRO RENTAL  |  Phase 2B"
+	heading.text = "RETRO RENTAL  |  Phase 2D"
 	heading.add_theme_font_size_override("font_size", 32)
 	layout.add_child(heading)
 	status = Label.new()
@@ -223,6 +225,8 @@ func _build_plex_interface() -> void:
 	plex.page_ready.connect(_show_page)
 	plex.browse_error.connect(_browse_error)
 	plex.poster_ready.connect(_poster_ready)
+	plex.restore_started.connect(_restore_started)
+	plex.restore_problem.connect(_restore_problem)
 	var layer := CanvasLayer.new()
 	layer.layer = 2
 	add_child(layer)
@@ -270,11 +274,35 @@ func _open_plex() -> void:
 	plex_screen = "connect"
 	plex_panel.visible = true
 	_clear_plex_list()
-	plex.start()
+	plex.resume_or_signin()
 
 func _close_plex() -> void:
 	plex.cancel()
 	plex_panel.visible = false
+	(menu.get_child(1) as Button).grab_focus()
+
+func _restore_started() -> void:
+	plex_screen = "connect"
+	plex_panel.visible = true
+
+func _restore_problem(text: String) -> void:
+	plex_text.text = text
+	_clear_plex_list()
+	_browse_button("Retry saved session", plex.restore_session).grab_focus()
+	_browse_button("Clear saved session and sign in", _clear_and_signin)
+
+func _clear_and_signin() -> void:
+	if not plex.forget_session():
+		_restore_problem("Could not remove the saved session. Please retry.")
+		return
+	plex.start()
+
+func _logout() -> void:
+	if not plex.forget_session():
+		_restore_problem("Could not remove the saved session. Please retry.")
+		return
+	plex_panel.visible = false
+	status.text = "Signed out. Select Connect Plex to sign in again."
 	(menu.get_child(1) as Button).grab_focus()
 
 func _plex_message(text: String) -> void:
@@ -331,7 +359,10 @@ func _show_libraries(items: Array) -> void:
 	plex_screen = "libraries"
 	_clear_plex_list()
 	plex_text.text = "Choose a movie or TV library:"
+	if not plex.storage_warning.is_empty():
+		plex_text.text += "\n" + plex.storage_warning
 	_browse_button("Refresh library and artwork cache", _refresh_library).grab_focus()
+	_browse_button("Log out", _logout)
 	if items.is_empty():
 		plex_text.text = "No movie or TV libraries were found."
 		_browse_button("Retry", _load_libraries).grab_focus()

@@ -1,5 +1,5 @@
 extends Node
-## Phase 2A. Credentials are deliberately kept in memory only.
+## Session secrets are kept in memory and optionally in Android Keystore.
 signal message(text: String)
 signal pin_ready(code: String)
 signal servers_ready(servers: Array)
@@ -8,6 +8,8 @@ signal libraries_ready(items: Array)
 signal page_ready(items: Array, offset: int, total: int)
 signal browse_error(text: String)
 signal poster_ready(request_id: int, image: Image)
+signal restore_started
+signal restore_problem(text: String)
 var client_id := ""
 var token := ""
 var servers: Array = []
@@ -22,6 +24,8 @@ var decode_thread: Thread
 var pending_poster: Dictionary = {}
 var cache = preload("res://scripts/plex_cache.gd").new()
 var account_id := ""
+var preferred_server := ""
+var storage_warning := ""
 const PAGE_SIZE := 20
 
 func _ready() -> void:
@@ -38,6 +42,7 @@ func cancel() -> void:
 	generation += 1
 	token = ""
 	account_id = ""
+	preferred_server = ""
 	server_url = ""
 	server_token = ""
 	cancel_poster()
@@ -58,12 +63,76 @@ func _request(url: String, method: HTTPClient.Method, auth: String = "") -> Arra
 	var err := req.request(url, _headers(auth), method)
 	if err != OK:
 		req.queue_free()
-		return [false, null]
+		return [false, null, 0]
 	var result: Array = await req.request_completed
 	req.queue_free()
 	if result[0] != HTTPRequest.RESULT_SUCCESS or result[1] < 200 or result[1] >= 300:
-		return [false, null]
-	return [true, JSON.parse_string((result[3] as PackedByteArray).get_string_from_utf8())]
+		return [false, null, int(result[1]) if result[0] == HTTPRequest.RESULT_SUCCESS else 0]
+	return [true, JSON.parse_string((result[3] as PackedByteArray).get_string_from_utf8()), int(result[1])]
+
+func _vault():
+	if OS.get_name() == "Android" and Engine.has_singleton("RetroRentalVault"):
+		return Engine.get_singleton("RetroRentalVault")
+	return null
+
+func resume_or_signin() -> void:
+	var vault = _vault()
+	if vault == null:
+		start()
+		return
+	var saved = JSON.parse_string(str(vault.loadSession()))
+	if saved is Dictionary and saved.get("state") == "ok":
+		restore_session()
+	elif saved is Dictionary and saved.get("state") == "missing":
+		start()
+	else:
+		restore_started.emit()
+		restore_problem.emit("Stored session cannot be unlocked. Clear it and sign in again.")
+
+func restore_session() -> void:
+	var vault = _vault()
+	if vault == null:
+		return
+	var saved = JSON.parse_string(str(vault.loadSession()))
+	if saved is Dictionary and saved.get("state") == "missing":
+		return
+	restore_started.emit()
+	if not saved is Dictionary or saved.get("state") != "ok":
+		restore_problem.emit("Stored session cannot be unlocked. Clear it and sign in again.")
+		return
+	cancel()
+	token = str(saved.get("token", ""))
+	preferred_server = str(saved.get("serverId", ""))
+	if token.is_empty() or preferred_server.is_empty():
+		restore_problem.emit("Stored session is incomplete. Clear it and sign in again.")
+		return
+	var run := generation
+	message.emit("Restoring your Plex session…")
+	var reply := await _request("https://plex.tv/api/v2/user", HTTPClient.METHOD_GET, token)
+	if run != generation:
+		return
+	if not reply[0]:
+		if reply.size() > 2 and reply[2] == 401:
+			if vault.clearSession():
+				token = ""
+				preferred_server = ""
+				restore_problem.emit("Plex rejected the saved session. Sign in again.")
+			else:
+				restore_problem.emit("Plex rejected the saved session, but the device could not remove it.")
+		else:
+			restore_problem.emit("Cannot reach Plex. Your saved session is retained; retry when connected.")
+		return
+	if reply[1] is Dictionary:
+		account_id = str(reply[1].get("id", ""))
+	await discover(run)
+
+func forget_session() -> bool:
+	var vault = _vault()
+	if vault != null and not vault.clearSession():
+		return false
+	cache.clear_scope()
+	cancel()
+	return true
 
 func start() -> void:
 	cancel()
@@ -124,6 +193,11 @@ func discover(run: int) -> void:
 	if servers.is_empty():
 		message.emit("No Plex servers found. Connect Plex to retry.")
 	else:
+		if not preferred_server.is_empty():
+			for i in range(servers.size()):
+				if str(servers[i]["id"]) == preferred_server:
+					select_server(i)
+					return
 		servers_ready.emit(servers)
 
 func _rank(connection: Dictionary) -> int:
@@ -147,9 +221,18 @@ func select_server(index: int) -> void:
 			var account_scope := account_id if not account_id.is_empty() else token.sha256_text()
 			var server_scope := str(server["id"]) if not str(server["id"]).is_empty() else server_url
 			cache.configure(account_scope + ":" + server_scope)
+			var vault = _vault()
+			storage_warning = ""
+			if vault == null or str(server["id"]).is_empty() or not vault.saveSession(token, str(server["id"])):
+				storage_warning = "Secure session storage unavailable; sign-in will be needed next time."
+			preferred_server = ""
 			connected.emit(server["name"])
 			return
-	message.emit("No secure connection succeeded. Check server and network, then retry.")
+	if not preferred_server.is_empty():
+		preferred_server = ""
+		servers_ready.emit(servers)
+	else:
+		message.emit("No secure connection succeeded. Check server and network, then retry.")
 
 func invalidate_browse() -> void:
 	browse_generation += 1

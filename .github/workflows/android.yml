@@ -75,6 +75,9 @@ jobs:
           printf '%s\n' "${GODOT_VERSION}.stable" > android/.build_version
           chmod +x android/build/gradlew
           test -f android/build/build.gradle
+          mkdir -p android/build/src/main/java/com/shawnmcdonald/retrorental
+          cp android-plugin/RetroRentalVault.java android/build/src/main/java/com/shawnmcdonald/retrorental/
+          python3 android-plugin/install_manifest.py android/build/src/main/AndroidManifest.xml
           godot --headless --verbose --path . --export-debug Android build/retro-rental-debug.apk 2>&1 | tee build/export.log
           test -s build/retro-rental-debug.apk
           "$ANDROID_HOME/build-tools/35.0.1/apksigner" verify --verbose build/retro-rental-debug.apk
@@ -83,6 +86,7 @@ jobs:
           grep -q 'android.intent.category.LEANBACK_LAUNCHER' build/manifest-info.txt
           grep -q 'arm64-v8a' build/apk-info.txt
           grep -q 'x86_64' build/apk-info.txt
+          grep -q 'org.godotengine.plugin.v2.RetroRentalVault' build/manifest-info.txt
           sha256sum build/retro-rental-debug.apk > build/SHA256SUMS.txt
       - name: Upload APK and logs
         if: always()
