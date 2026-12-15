@@ -13,6 +13,8 @@ var plex_text: Label
 var plex_list: VBoxContainer
 var plex_screen := "connect"
 var current_library := ""
+var current_library_type := ""
+var current_sort := ""
 var current_title := ""
 var current_offset := 0
 var page_items: Array = []
@@ -43,6 +45,9 @@ func _ready() -> void:
 	_update_diagnostics()
 	if "--smoke-test" in OS.get_cmdline_user_args():
 		_test_cache()
+		assert(plex._page_sort_query(false, "addedAt:desc") == "&sort=addedAt%3Adesc", "Date added sorting failed")
+		assert(plex._page_sort_query(false, "originallyAvailableAt:desc") == "&sort=originallyAvailableAt%3Adesc", "Release sorting failed")
+		assert(plex._page_sort_query(true, "addedAt:desc").is_empty() and plex._page_sort_query(false, "invalid").is_empty(), "Invalid sorting was accepted")
 		assert(_format_year(1996.0) == "1996", "Year formatting failed")
 		assert(_format_year(null) == "Unknown", "Missing year formatting failed")
 		plex.cache.directory = "user://plex_cache_smoke"
@@ -472,13 +477,15 @@ func _show_libraries(items: Array) -> void:
 		_browse_button("Retry", _load_libraries).grab_focus()
 		return
 	for item in items:
-		var button := _browse_button(str(item["title"]) + ("  •  Movies" if item["type"] == "movie" else "  •  TV"), _choose_library.bind(str(item["key"]), str(item["title"])))
+		var button := _browse_button(str(item["title"]) + ("  •  Movies" if item["type"] == "movie" else "  •  TV"), _choose_library.bind(str(item["key"]), str(item["title"]), str(item["type"])))
 
 func _refresh_library() -> void:
 	plex.refresh_cache()
 	_load_libraries()
 
-func _choose_library(key: String, title: String) -> void:
+func _choose_library(key: String, title: String, library_type: String = "") -> void:
+	current_library_type = library_type
+	current_sort = ""
 	current_library = key
 	current_title = title
 	browse_children = false
@@ -490,7 +497,7 @@ func _load_page(offset: int) -> void:
 	current_offset = offset
 	plex_text.text = "Loading " + current_title + "…"
 	_clear_plex_list()
-	plex.load_page(current_library, current_offset, browse_children)
+	plex.load_page(current_library, current_offset, browse_children, current_sort)
 
 func _show_page(items: Array, offset: int, total: int) -> void:
 	plex_screen = "page"
@@ -499,13 +506,22 @@ func _show_page(items: Array, offset: int, total: int) -> void:
 	page_total = total
 	_render_page()
 
+func _choose_sort(sort_key: String) -> void:
+	current_sort = sort_key
+	_load_page(0)
+
 func _render_page() -> void:
 	plex_screen = "page"
 	_clear_plex_list()
 	var end := current_offset + page_items.size()
-	plex_text.text = current_title + "  •  " + (str(current_offset + 1) + "–" + str(end) + (" of " + str(page_total) if page_total >= 0 else "") if not page_items.is_empty() else "No titles on this page")
+	var sort_label := "Recently added" if current_sort == "addedAt:desc" else ("Newest releases" if current_sort == "originallyAvailableAt:desc" else "")
+	plex_text.text = current_title + ("  •  " + sort_label if not sort_label.is_empty() and not browse_children else "") + "  •  " + (str(current_offset + 1) + "–" + str(end) + (" of " + str(page_total) if page_total >= 0 else "") if not page_items.is_empty() else "No titles on this page")
 	if not page_items.is_empty():
 		_browse_button("Enter the 3D store", _open_store).grab_focus()
+	if current_library_type == "movie" and not browse_children:
+		_browse_button("All movies", _choose_sort.bind(""))
+		_browse_button("Recently added", _choose_sort.bind("addedAt:desc"))
+		_browse_button("Newest releases", _choose_sort.bind("originallyAvailableAt:desc"))
 	for item in page_items:
 		if not item is Dictionary:
 			continue

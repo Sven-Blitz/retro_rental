@@ -260,7 +260,12 @@ func load_libraries() -> void:
 				result.append({"key": str(item["key"]), "title": str(item.get("title", "Library")), "type": str(item["type"])})
 	libraries_ready.emit(result)
 
-func load_page(key: String, offset: int, children: bool = false) -> void:
+func _page_sort_query(children: bool, sort_key: String) -> String:
+	if not children and sort_key in ["addedAt:desc", "originallyAvailableAt:desc"]:
+		return "&sort=" + sort_key.uri_encode()
+	return ""
+
+func load_page(key: String, offset: int, children: bool = false, sort_key: String = "") -> void:
 	browse_generation += 1
 	var request_id := browse_generation
 	var run := generation
@@ -268,7 +273,8 @@ func load_page(key: String, offset: int, children: bool = false) -> void:
 		browse_error.emit("Library is unavailable. Reconnect Plex.")
 		return
 	var path := ("/library/metadata/" + key + "/children") if children else ("/library/sections/" + key + "/all")
-	var url := server_url + path + "?X-Plex-Container-Start=" + str(offset) + "&X-Plex-Container-Size=" + str(PAGE_SIZE)
+	var sort_query := _page_sort_query(children, sort_key)
+	var url := server_url + path + "?X-Plex-Container-Start=" + str(offset) + "&X-Plex-Container-Size=" + str(PAGE_SIZE) + sort_query
 	var reply := await _cached_metadata(url.trim_prefix(server_url))
 	if run != generation or request_id != browse_generation:
 		return
