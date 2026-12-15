@@ -2,6 +2,7 @@ extends Node3D
 ## Phase 1: native rendering, input and Android packaging baseline.
 
 var shelf_queue: Array[int] = []
+var page_preloading := false
 var shelf_slot := -1
 var shelf_request_id := -1
 var store_room: Node3D
@@ -67,9 +68,11 @@ func _ready() -> void:
 		_show_libraries([{"key": "1", "title": "Movies", "type": "movie"}])
 		assert(plex_list.get_child_count() == 3, "Library choice, refresh, or logout missing")
 		current_title = "Movies"
-		_show_page([{"title": "Example", "year": 1995, "ratingKey": "42", "Media": [{"Part": [{"file": "raw_file_name.mkv"}]}], "Genre": [{"tag": "Drama"}], "summary": "Test summary"}, {"title": "Second", "ratingKey": "43"}], 0, 21)
+		_show_page([{"title": "Example", "year": 1995, "ratingKey": "42", "thumb": "/library/metadata/42/thumb/1", "Media": [{"Part": [{"file": "raw_file_name.mkv"}]}], "Genre": [{"tag": "Drama"}], "summary": "Test summary"}, {"title": "Second", "ratingKey": "43"}], 0, 21)
 		assert(plex_list.get_child_count() == 4, "Shelf, titles, or next page missing")
+		assert(page_preloading and shelf_queue == [0], "Current library page was not queued for preload")
 		_open_store()
+		assert(not page_preloading and store_room.active, "Preloading did not hand off to the store")
 		assert(store_room.active and not store_room.near_shelf(), "Store room did not open")
 		store_room._inspect()
 		assert(store_room.active and not store_room.browsing, "Shelf opened from too far away")
@@ -356,6 +359,9 @@ func _build_plex_interface() -> void:
 	plex_panel.visible = false
 
 func _clear_plex_list() -> void:
+	page_preloading = false
+	shelf_queue.clear()
+	shelf_request_id = -1
 	poster_request_id += 1
 	plex.cancel_poster()
 	poster_view = null
@@ -372,6 +378,9 @@ func _open_plex() -> void:
 	plex.resume_or_signin()
 
 func _close_plex() -> void:
+	page_preloading = false
+	shelf_queue.clear()
+	shelf_request_id = -1
 	plex.cancel()
 	plex_panel.visible = false
 	(menu.get_child(1) as Button).grab_focus()
@@ -517,6 +526,7 @@ func _render_page() -> void:
 			next.grab_focus()
 	if plex_list.get_child_count() == 0:
 		_browse_button("Back to libraries", _load_libraries).grab_focus()
+	_start_page_preload()
 
 func _show_details(item: Dictionary, from_store: bool = false) -> void:
 	plex_screen = "detail"
@@ -566,8 +576,9 @@ func _show_details(item: Dictionary, from_store: bool = false) -> void:
 	plex_list.add_child(details)
 
 func _poster_ready(request_id: int, image: Image) -> void:
-	if store_room.active and request_id == shelf_request_id:
-		store_room.set_cover(shelf_slot, image)
+	if (store_room.active or page_preloading) and request_id == shelf_request_id:
+		if store_room.active:
+			store_room.set_cover(shelf_slot, image)
 		shelf_request_id = -1
 		_next_shelf_poster.call_deferred()
 		return
@@ -664,6 +675,16 @@ func _open_store() -> void:
 	store_room.show_room(page_items)
 	_start_shelf_posters()
 
+func _start_page_preload() -> void:
+	page_preloading = true
+	shelf_queue.clear()
+	shelf_request_id = -1
+	for i in range(mini(page_items.size(), 20)):
+		if page_items[i] is Dictionary and not str(page_items[i].get("thumb", "")).is_empty():
+			shelf_queue.append(i)
+	if not ("--smoke-test" in OS.get_cmdline_user_args()):
+		_next_shelf_poster()
+
 func _start_shelf_posters() -> void:
 	shelf_queue.clear()
 	shelf_request_id = -1
@@ -674,7 +695,7 @@ func _start_shelf_posters() -> void:
 		_next_shelf_poster()
 
 func _next_shelf_poster() -> void:
-	if not store_room.active or shelf_request_id != -1 or shelf_queue.is_empty():
+	if (not store_room.active and not page_preloading) or shelf_request_id != -1 or shelf_queue.is_empty():
 		return
 	shelf_slot = shelf_queue.pop_front()
 	poster_request_id += 1
@@ -682,7 +703,7 @@ func _next_shelf_poster() -> void:
 	plex.load_poster(str(page_items[shelf_slot].get("thumb", "")), shelf_request_id)
 
 func _poster_failed(request_id: int) -> void:
-	if store_room.active and request_id == shelf_request_id:
+	if (store_room.active or page_preloading) and request_id == shelf_request_id:
 		shelf_request_id = -1
 		_next_shelf_poster.call_deferred()
 
