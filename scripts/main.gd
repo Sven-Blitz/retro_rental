@@ -11,6 +11,11 @@ var current_title := ""
 var current_offset := 0
 var page_items: Array = []
 var page_total := 0
+var browse_children := false
+var browse_stack: Array = []
+var poster_view: TextureRect
+var poster_status: Label
+var poster_request_id := 0
 var diagnostics: Label
 var status: Label
 var diagnostics_button: Button
@@ -41,6 +46,11 @@ func _ready() -> void:
 		assert(plex_text.text.contains("Example"), "Title details missing")
 		_plex_back()
 		assert(plex_screen == "page", "Back did not return to titles")
+		_show_details({"type": "show", "ratingKey": "9", "title": "Example show"})
+		assert(plex_list.get_child_count() >= 3, "Show details or season navigation missing")
+		browse_stack.append({"key": "1", "title": "Movies", "offset": 0, "items": page_items, "total": page_total, "children": false})
+		_back_from_page()
+		assert(plex_screen == "page" and current_library == "1", "Parent page restoration failed")
 		_close_plex()
 		assert(not plex_panel.visible, "Plex interface did not close")
 		print("RETRO_RENTAL_SMOKE_OK")
@@ -197,6 +207,7 @@ func _build_plex_interface() -> void:
 	plex.libraries_ready.connect(_show_libraries)
 	plex.page_ready.connect(_show_page)
 	plex.browse_error.connect(_browse_error)
+	plex.poster_ready.connect(_poster_ready)
 	var layer := CanvasLayer.new()
 	layer.layer = 2
 	add_child(layer)
@@ -232,6 +243,10 @@ func _build_plex_interface() -> void:
 	plex_panel.visible = false
 
 func _clear_plex_list() -> void:
+	poster_request_id += 1
+	plex.cancel_poster()
+	poster_view = null
+	poster_status = null
 	for child in plex_list.get_children():
 		plex_list.remove_child(child)
 		child.queue_free()
@@ -313,6 +328,8 @@ func _show_libraries(items: Array) -> void:
 func _choose_library(key: String, title: String) -> void:
 	current_library = key
 	current_title = title
+	browse_children = false
+	browse_stack.clear()
 	_load_page(0)
 
 func _load_page(offset: int) -> void:
@@ -320,7 +337,7 @@ func _load_page(offset: int) -> void:
 	current_offset = offset
 	plex_text.text = "Loading " + current_title + "…"
 	_clear_plex_list()
-	plex.load_page(current_library, current_offset)
+	plex.load_page(current_library, current_offset, browse_children)
 
 func _show_page(items: Array, offset: int, total: int) -> void:
 	plex_screen = "page"
@@ -367,12 +384,54 @@ func _show_details(item: Dictionary) -> void:
 	var year := str(item.get("year", "Unknown"))
 	plex_text.text = str(item.get("title", "Untitled")) + "  •  " + year
 	_browse_button("Back to titles", _render_page).grab_focus()
+	var kind := str(item.get("type", ""))
+	var key := str(item.get("ratingKey", ""))
+	if kind in ["show", "season"] and key.is_valid_int():
+		_browse_button("Browse seasons" if kind == "show" else "Browse episodes", _open_children.bind(key, str(item.get("title", "TV"))))
+	poster_view = TextureRect.new()
+	poster_view.custom_minimum_size = Vector2(180, 260)
+	poster_view.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	poster_view.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	poster_view.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	plex_list.add_child(poster_view)
+	poster_status = Label.new()
+	poster_status.text = "Cover unavailable"
+	plex_list.add_child(poster_status)
+	var poster_path := str(item.get("thumb", ""))
+	if not poster_path.is_empty() and not ("--smoke-test" in OS.get_cmdline_user_args()):
+		plex.load_poster(poster_path, poster_request_id)
 	var details := Label.new()
 	details.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	details.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	details.add_theme_font_size_override("font_size", 22)
 	details.text = ("Genres: " + ", ".join(genres) if not genres.is_empty() else "Genres: Not available") + "\nID: " + str(item.get("ratingKey", "Not available")) + "\n\n" + str(item.get("summary", "No summary available."))
 	plex_list.add_child(details)
+
+func _poster_ready(request_id: int, image: Image) -> void:
+	if request_id == poster_request_id and plex_screen == "detail" and is_instance_valid(poster_view) and image != null:
+		poster_view.texture = ImageTexture.create_from_image(image)
+		if is_instance_valid(poster_status):
+			poster_status.visible = false
+
+func _open_children(key: String, title: String) -> void:
+	browse_stack.append({"key": current_library, "title": current_title, "offset": current_offset, "items": page_items, "total": page_total, "children": browse_children})
+	current_library = key
+	current_title = title
+	browse_children = true
+	_load_page(0)
+
+func _back_from_page() -> void:
+	if browse_stack.is_empty():
+		_load_libraries()
+		return
+	var previous: Dictionary = browse_stack.pop_back()
+	current_library = previous["key"]
+	current_title = previous["title"]
+	current_offset = previous["offset"]
+	page_items = previous["items"]
+	page_total = previous["total"]
+	browse_children = previous["children"]
+	_render_page()
 
 func _browse_error(text: String) -> void:
 	var failed_screen := plex_screen
@@ -389,7 +448,7 @@ func _plex_back() -> void:
 		"detail":
 			_render_page()
 		"page", "page_loading", "error":
-			_load_libraries()
+			_back_from_page()
 		_:
 			_close_plex()
 

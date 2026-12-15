@@ -7,6 +7,7 @@ signal connected(name: String)
 signal libraries_ready(items: Array)
 signal page_ready(items: Array, offset: int, total: int)
 signal browse_error(text: String)
+signal poster_ready(request_id: int, image: Image)
 var client_id := ""
 var token := ""
 var servers: Array = []
@@ -14,6 +15,7 @@ var generation := 0
 var browse_generation := 0
 var server_url := ""
 var server_token := ""
+var poster_request: HTTPRequest
 const PAGE_SIZE := 20
 
 func _ready() -> void:
@@ -31,6 +33,7 @@ func cancel() -> void:
 	token = ""
 	server_url = ""
 	server_token = ""
+	cancel_poster()
 	browse_generation += 1
 	servers.clear()
 
@@ -157,14 +160,15 @@ func load_libraries() -> void:
 				result.append({"key": str(item["key"]), "title": str(item.get("title", "Library")), "type": str(item["type"])})
 	libraries_ready.emit(result)
 
-func load_page(key: String, offset: int) -> void:
+func load_page(key: String, offset: int, children: bool = false) -> void:
 	browse_generation += 1
 	var request_id := browse_generation
 	var run := generation
 	if server_url.is_empty() or not key.is_valid_int() or offset < 0:
 		browse_error.emit("Library is unavailable. Reconnect Plex.")
 		return
-	var url := server_url + "/library/sections/" + key + "/all?X-Plex-Container-Start=" + str(offset) + "&X-Plex-Container-Size=" + str(PAGE_SIZE)
+	var path := ("/library/metadata/" + key + "/children") if children else ("/library/sections/" + key + "/all")
+	var url := server_url + path + "?X-Plex-Container-Start=" + str(offset) + "&X-Plex-Container-Size=" + str(PAGE_SIZE)
 	var reply := await _request(url, HTTPClient.METHOD_GET, server_token)
 	if run != generation or request_id != browse_generation:
 		return
@@ -178,3 +182,42 @@ func load_page(key: String, offset: int) -> void:
 		return
 	var total := int(container.get("totalSize", -1))
 	page_ready.emit(items, offset, total)
+
+func cancel_poster() -> void:
+	if is_instance_valid(poster_request):
+		poster_request.cancel_request()
+		poster_request.queue_free()
+		poster_request = null
+
+func load_poster(path: String, request_id: int) -> void:
+	cancel_poster()
+	if server_url.is_empty() or not path.begins_with("/library/metadata/") or ".." in path or "\r" in path or "\n" in path:
+		return
+	var run := generation
+	var req := HTTPRequest.new()
+	poster_request = req
+	req.timeout = 10.0
+	req.max_redirects = 0
+	req.body_size_limit = 5242880
+	add_child(req)
+	var error := req.request(server_url + path, _headers(server_token), HTTPClient.METHOD_GET)
+	if error != OK:
+		cancel_poster()
+		return
+	var result: Array = await req.request_completed
+	if not is_instance_valid(req) or req != poster_request or run != generation:
+		return
+	poster_request = null
+	req.queue_free()
+	if result[0] != HTTPRequest.RESULT_SUCCESS or result[1] < 200 or result[1] >= 300:
+		return
+	var bytes: PackedByteArray = result[3]
+	var image := Image.new()
+	var decoded := image.load_jpg_from_buffer(bytes)
+	if decoded != OK:
+		decoded = image.load_png_from_buffer(bytes)
+	if decoded != OK or image.get_width() > 4096 or image.get_height() > 4096:
+		return
+	if image.get_width() > 600:
+		image.resize(600, maxi(1, int(600.0 * image.get_height() / image.get_width())), Image.INTERPOLATE_BILINEAR)
+	poster_ready.emit(request_id, image)
