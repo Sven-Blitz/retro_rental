@@ -4,6 +4,7 @@ extends Node3D
 var shelf_queue: Array[int] = []
 var shelf_slot := -1
 var shelf_request_id := -1
+var store_lobby: Node3D
 var store_room: Node3D
 var main_canvas: CanvasLayer
 var plex: Node
@@ -70,6 +71,19 @@ func _ready() -> void:
 		_show_page([{"title": "Example", "year": 1995, "ratingKey": "42", "Media": [{"Part": [{"file": "raw_file_name.mkv"}]}], "Genre": [{"tag": "Drama"}], "summary": "Test summary"}, {"title": "Second", "ratingKey": "43"}], 0, 21)
 		assert(plex_list.get_child_count() == 4, "Shelf, titles, or next page missing")
 		_open_store()
+		assert(store_lobby.active and not store_lobby.near_shelf(), "Store room did not open")
+		store_lobby._interact()
+		assert(store_lobby.active and not store_room.active, "Shelf opened from too far away")
+		var start_z: float = store_lobby.camera.position.z
+		store_lobby.walk(1)
+		assert(store_lobby.camera.position.z < start_z, "Walking forward failed")
+		store_lobby.turn(1)
+		assert(store_lobby.camera.rotation_degrees.y > 0.0, "Turning failed")
+		store_lobby.turn(-1)
+		for step in range(3):
+			store_lobby.walk(1)
+		assert(store_lobby.near_shelf(), "Could not walk to the shelf")
+		store_lobby._interact()
 		assert(store_room.active and store_room.entries.size() == 2, "Store shelf did not open")
 		assert(store_room.info.text.contains("Example") and not store_room.info.text.contains("raw_file_name"), "Shelf must use Plex title metadata")
 		store_room.set_cover(0, fixture)
@@ -81,6 +95,9 @@ func _ready() -> void:
 		store_room._inspect()
 		assert(not store_room.active and plex_panel.visible, "Selecting Back did not return to titles")
 		_open_store()
+		for step in range(4):
+			store_lobby.walk(1)
+		store_lobby._interact()
 		store_room.move_selection(1, 0)
 		_store_inspect(1)
 		assert(plex_screen == "store_detail" and plex_text.text.contains("Second"), "Store detail did not open")
@@ -222,7 +239,7 @@ func _unhandled_input(event: InputEvent) -> void:
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_GO_BACK_REQUEST:
-		if store_room != null and store_room.active:
+		if (store_room != null and store_room.active) or (store_lobby != null and store_lobby.active):
 			_store_exit()
 		elif plex_panel != null and plex_panel.visible:
 			_plex_back()
@@ -245,6 +262,8 @@ func _update_diagnostics() -> void:
 	var viewport_size := get_viewport().get_visible_rect().size
 	if store_room != null and store_room.active:
 		store_room.diagnostics_label.text = diagnostics.text if diagnostics_visible else ""
+	if store_lobby != null and store_lobby.active:
+		store_lobby.diagnostics_label.text = diagnostics.text if diagnostics_visible else ""
 	diagnostics.text = "GPU: %s\nRenderer: %s | FPS: %d\nViewport: %d x %d | Window: %s\n%s" % [
 		RenderingServer.get_video_adapter_name(),
 		RenderingServer.get_current_rendering_method(),
@@ -443,7 +462,7 @@ func _render_page() -> void:
 	var end := current_offset + page_items.size()
 	plex_text.text = current_title + "  •  " + (str(current_offset + 1) + "–" + str(end) + (" of " + str(page_total) if page_total >= 0 else "") if not page_items.is_empty() else "No titles on this page")
 	if not page_items.is_empty():
-		_browse_button("Explore this page in the 3D shelf", _open_store).grab_focus()
+		_browse_button("Enter the 3D store", _open_store).grab_focus()
 	for item in page_items:
 		if not item is Dictionary:
 			continue
@@ -594,6 +613,10 @@ func _build_store() -> void:
 	add_child(store_room)
 	store_room.inspect_requested.connect(_store_inspect)
 	store_room.exit_requested.connect(_store_exit)
+	store_lobby = preload("res://scripts/store_lobby.gd").new()
+	add_child(store_lobby)
+	store_lobby.shelf_requested.connect(_enter_shelf)
+	store_lobby.exit_requested.connect(_store_exit)
 
 func _set_original_scene_visible(value: bool) -> void:
 	for child in get_children():
@@ -608,6 +631,10 @@ func _open_store() -> void:
 	main_canvas.visible = false
 	_set_original_scene_visible(false)
 	get_viewport().gui_release_focus()
+	store_lobby.show_room()
+
+func _enter_shelf() -> void:
+	store_lobby.hide_room()
 	store_room.show_room(page_items)
 	_start_shelf_posters()
 
@@ -654,6 +681,7 @@ func _hide_store() -> void:
 	shelf_queue.clear()
 	plex.cancel_poster()
 	store_room.hide_room()
+	store_lobby.hide_room()
 	_set_original_scene_visible(true)
 	main_canvas.visible = true
 	(get_node("Camera3D") as Camera3D).current = true
