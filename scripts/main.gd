@@ -58,10 +58,11 @@ func _ready() -> void:
 		_show_libraries([{"key": "1", "title": "Movies", "type": "movie"}])
 		assert(plex_list.get_child_count() == 3, "Library choice, refresh, or logout missing")
 		current_title = "Movies"
-		_show_page([{"title": "Example", "year": 1995, "ratingKey": "42", "Genre": [{"tag": "Drama"}], "summary": "Test summary"}, {"title": "Second", "ratingKey": "43"}], 0, 21)
+		_show_page([{"title": "Example", "year": 1995, "ratingKey": "42", "Media": [{"Part": [{"file": "raw_file_name.mkv"}]}], "Genre": [{"tag": "Drama"}], "summary": "Test summary"}, {"title": "Second", "ratingKey": "43"}], 0, 21)
 		assert(plex_list.get_child_count() == 4, "Shelf, titles, or next page missing")
 		_open_store()
 		assert(store_room.active and store_room.entries.size() == 2, "Store shelf did not open")
+		assert(store_room.info.text.contains("Example") and not store_room.info.text.contains("raw_file_name"), "Shelf must use Plex title metadata")
 		store_room.move_selection(1, 0)
 		assert(store_room.selected == 1, "Store selection did not move")
 		_store_inspect(1)
