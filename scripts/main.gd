@@ -91,6 +91,17 @@ func _ready() -> void:
 		store_room.move_selection(1, 0)
 		assert(store_room.selected == 1, "Store selection did not move")
 		assert((store_room.cover_meshes[0].material_override as StandardMaterial3D).albedo_texture != null, "Previously loaded cover was cleared")
+		var original_entries: Array = store_room.entries.duplicate()
+		while store_room.entries.size() < 12:
+			store_room.entries.append({"title": "Fixture"})
+		store_room.selected = 4
+		store_room.move_selection(1, 0)
+		assert(store_room.selected == 5, "Remote cannot move between shelf bays")
+		store_room.selected = 0
+		store_room.move_selection(0, 1)
+		assert(store_room.selected == 10, "Remote cannot move between shelf rows")
+		store_room.entries = original_entries
+		store_room.selected = 1
 		store_room.move_selection(0, 1)
 		assert(store_room.back_selected, "Remote cannot reach Back to walking")
 		store_room._inspect()
