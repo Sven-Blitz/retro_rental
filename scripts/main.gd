@@ -20,6 +20,8 @@ var browse_children := false
 var browse_stack: Array = []
 var poster_view: TextureRect
 var poster_status: Label
+var title_check_label: Label
+var displayed_movie_title := ""
 var poster_request_id := 0
 var smoke_poster_seen := false
 var diagnostics: Label
@@ -40,6 +42,8 @@ func _ready() -> void:
 	_update_diagnostics()
 	if "--smoke-test" in OS.get_cmdline_user_args():
 		_test_cache()
+		assert(_format_year(1996.0) == "1996", "Year formatting failed")
+		assert(_format_year(null) == "Unknown", "Missing year formatting failed")
 		plex.cache.directory = "user://plex_cache_smoke"
 		plex.cache.configure("poster-test")
 		plex.cache.clear_scope()
@@ -258,6 +262,7 @@ func _build_plex_interface() -> void:
 	plex.browse_error.connect(_browse_error)
 	plex.poster_ready.connect(_poster_ready)
 	plex.poster_failed.connect(_poster_failed)
+	plex.title_check_ready.connect(_show_title_check)
 	plex.restore_started.connect(_restore_started)
 	plex.restore_problem.connect(_restore_problem)
 	var layer := CanvasLayer.new()
@@ -299,6 +304,7 @@ func _clear_plex_list() -> void:
 	plex.cancel_poster()
 	poster_view = null
 	poster_status = null
+	title_check_label = null
 	for child in plex_list.get_children():
 		plex_list.remove_child(child)
 		child.queue_free()
@@ -438,9 +444,9 @@ func _render_page() -> void:
 	for item in page_items:
 		if not item is Dictionary:
 			continue
-		var year := str(item.get("year", ""))
+		var year := _format_year(item.get("year", null))
 		var label := str(item.get("title", "Untitled"))
-		if not year.is_empty():
+		if year != "Unknown":
 			label += " (" + year + ")"
 		var button := _browse_button(label, _show_details.bind(item))
 		if plex_list.get_child_count() == 1:
@@ -465,7 +471,7 @@ func _show_details(item: Dictionary, from_store: bool = false) -> void:
 		for genre in values:
 			if genre is Dictionary and genre.has("tag"):
 				genres.append(str(genre["tag"]))
-	var year := str(item.get("year", "Unknown"))
+	var year := _format_year(item.get("year", null))
 	plex_text.text = str(item.get("title", "Untitled")) + "  •  " + year
 	if from_store:
 		_browse_button("Back to shelf", _return_store).grab_focus()
@@ -473,6 +479,13 @@ func _show_details(item: Dictionary, from_store: bool = false) -> void:
 		_browse_button("Back to titles", _render_page).grab_focus()
 	var kind := str(item.get("type", ""))
 	var key := str(item.get("ratingKey", ""))
+	if kind == "movie" and key.is_valid_int():
+		displayed_movie_title = str(item.get("title", ""))
+		_browse_button("Compare Plex title", _check_live_title.bind(key))
+		title_check_label = Label.new()
+		title_check_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		title_check_label.add_theme_font_size_override("font_size", 20)
+		plex_list.add_child(title_check_label)
 	if kind in ["show", "season"] and key.is_valid_int():
 		_browse_button("Browse seasons" if kind == "show" else "Browse episodes", _open_children.bind(key, str(item.get("title", "TV"))))
 	poster_view = TextureRect.new()
@@ -646,3 +659,27 @@ func _store_exit() -> void:
 	_hide_store()
 	plex_panel.visible = true
 	_render_page()
+
+func _format_year(value) -> String:
+	if value == null:
+		return "Unknown"
+	if value is int or value is float:
+		return str(int(value)) if int(value) > 0 else "Unknown"
+	var year := str(value).strip_edges()
+	if year.is_valid_float() and float(year) > 0.0:
+		return str(int(float(year)))
+	return "Unknown"
+
+func _check_live_title(key: String) -> void:
+	if is_instance_valid(title_check_label):
+		title_check_label.text = "Checking Plex directly…"
+	plex.check_live_title(key)
+
+func _show_title_check(info: Dictionary) -> void:
+	if not is_instance_valid(title_check_label) or plex_screen not in ["detail", "store_detail"]:
+		return
+	if info.has("error"):
+		title_check_label.text = str(info["error"])
+		return
+	title_check_label.text = "App list title: %s\nLive Plex title: %s\nOriginal title: %s\nSort title: %s" % [
+		displayed_movie_title, str(info.get("title", "")), str(info.get("originalTitle", "")), str(info.get("titleSort", ""))]

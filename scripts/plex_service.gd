@@ -7,6 +7,7 @@ signal connected(name: String)
 signal libraries_ready(items: Array)
 signal page_ready(items: Array, offset: int, total: int)
 signal browse_error(text: String)
+signal title_check_ready(info: Dictionary)
 signal poster_ready(request_id: int, image: Image)
 signal poster_failed(request_id: int)
 signal restore_started
@@ -417,3 +418,23 @@ func _sanitize_container(source: Dictionary) -> Dictionary:
 			items.append(filtered)
 		clean[collection] = items
 	return clean
+
+func check_live_title(key: String) -> void:
+	browse_generation += 1
+	var request_id := browse_generation
+	var run := generation
+	if server_url.is_empty() or not key.is_valid_int():
+		title_check_ready.emit({"error": "Connect to the server and select a movie to check."})
+		return
+	var reply := await _request(server_url + "/library/metadata/" + key, HTTPClient.METHOD_GET, server_token)
+	if run != generation or request_id != browse_generation:
+		return
+	if not reply[0] or not reply[1] is Dictionary or not reply[1].get("MediaContainer") is Dictionary:
+		title_check_ready.emit({"error": "Could not retrieve this title from Plex."})
+		return
+	var items = reply[1]["MediaContainer"].get("Metadata", [])
+	if not items is Array or items.is_empty() or not items[0] is Dictionary:
+		title_check_ready.emit({"error": "Plex returned no metadata for this item."})
+		return
+	var item: Dictionary = items[0]
+	title_check_ready.emit({"title": str(item.get("title", "")), "originalTitle": str(item.get("originalTitle", "")), "titleSort": str(item.get("titleSort", ""))})
