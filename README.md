@@ -1,0 +1,141 @@
+# Retro Rental — Phase 1
+
+A standalone Godot Android/Android TV starter. Native Compatibility rendering,
+GDScript, original procedural 3D geometry, remote/touch UI, diagnostic overlay,
+and automated debug APK export. No WebView, application server, Plex credentials,
+or Halcyon dependency. This is a startup/input test, not the full rental store.
+
+## 1. Create a separate GitHub repository
+
+1. Extract this archive to a new folder, for example `D:\Projects\retro-rental`.
+   Enable Windows Explorer **View > Show > Hidden items** so `.github` is visible.
+2. On GitHub choose **New repository**, name it `retro-rental`, and choose Private.
+   Do not initialize a README, license, or .gitignore; these files are supplied.
+3. Open PowerShell in the extracted folder containing `project.godot`:
+
+```powershell
+git init -b main
+git add .
+git commit -m "Add Retro Rental Phase 1 Godot Android baseline"
+git remote add origin https://github.com/YOUR_USERNAME/retro-rental.git
+git push -u origin main
+```
+
+Replace YOUR_USERNAME. Authenticate to GitHub when prompted. These commands target
+the new repository only. If `git` is unavailable, install Git for Windows first.
+Alternatively upload all files through GitHub, preserving `.github/workflows/android.yml`.
+
+## 2. Build the first APK (no local Android toolchain required)
+
+1. Open the repository **Actions** tab; enable Actions if GitHub requests it.
+2. Select **Android debug APK**, then the run for your commit. You can also use
+   **Run workflow** on main.
+3. Wait for all steps to pass. Download the artifact at the bottom of the run.
+4. Extract it; the APK is `retro-rental-debug.apk`. Also retain the logs,
+   SHA256SUMS.txt and apk-info.txt for diagnosis.
+5. If anything fails, inspect the first failing step and share its log.
+
+CI pins Godot **4.6 stable**, its matching templates, Java 17, API 35 and build-tools
+35.0.1. This is a reproducible starting version, not a claim that it is the newest
+Godot patch. Change editor and templates together when upgrading. The built-in
+Android APK template is used in Phase 1, so Gradle/NDK compilation is not required.
+Later Kotlin/Media3 integration will switch to a Gradle build with a Godot Android
+plugin; no replacement MainActivity.java is needed now.
+
+## 3. Install on the Shield TV Pro (2019)
+
+1. Install Android SDK Platform-Tools on Windows and open PowerShell in its folder.
+2. On Shield: **Settings > Device Preferences > About**, select **Build** seven
+   times. Open **Developer options**, enable **Network debugging**. Menu wording
+   can vary by Shield software version. Note the Shield IP address shown there.
+3. On the same home network, use the address below, replacing SHIELD_IP:
+
+```powershell
+.\adb.exe connect SHIELD_IP:5555
+.\adb.exe devices
+.\adb.exe install -r "C:\path\to\retro-rental-debug.apk"
+.\adb.exe shell monkey -p com.shawnmcdonald.retrorental -c android.intent.category.LEANBACK_LAUNCHER 1
+```
+
+Accept the debugging authorization on the TV. Confirm the Shield is listed as
+`device`, rather than `unauthorized`, before installing. If network debugging
+shows a different port, use the displayed port. Launch Retro Rental from Apps too.
+Disable network debugging when finished.
+
+## 4. Install on an Android phone
+
+The supplied APK targets ARM64 phones and the Shield; it does not support x86
+emulators or 32-bit phones. Enable developer options and USB debugging, connect
+by USB, authorize your PC, then run:
+
+```powershell
+.\adb.exe devices
+.\adb.exe -s PHONE_SERIAL install -r "C:\path\to\retro-rental-debug.apk"
+```
+
+Use the serial shown by `adb devices`. When multiple devices are connected, also
+add `-s SHIELD_SERIAL` to Shield install and shell commands. On the phone, open
+Retro Rental from the app drawer. It should stay in landscape.
+
+## 5. Phase 1 acceptance checklist
+
+- [ ] GitHub Actions passes import, startup, APK export, signature and TV checks.
+- [ ] Shield launches from its TV Apps screen, showing a 3D room and colored cases.
+- [ ] Diagnostics reports `gl_compatibility`, a GPU name, FPS and viewport size.
+- [ ] Remote Up/Down moves button focus; Select activates the focused button.
+- [ ] Test selection changes the message; diagnostics can be hidden and shown.
+- [ ] Back focuses Exit; Select on Exit closes the application.
+- [ ] Phone renders in landscape and all three buttons respond to taps.
+- [ ] Home then reopen works; repeated launch/exit does not crash.
+- [ ] Run on Shield for five minutes; record typical FPS and display resolution.
+
+Viewport/window diagnostics are the current render surface sizes, not a promise
+of HDMI output resolution or movie decode resolution. FPS is a sampled engine
+value; this tiny scene is not a performance prediction for the finished store.
+4K Media3 playback will have its own surface and capability checks in Phase 5.
+
+## 6. Edit locally on Windows (optional for first APK)
+
+1. Download the **standard, non-.NET Godot 4.6 stable Windows x86_64** editor from
+   https://godotengine.org/download/archive/4.6-stable/ .
+2. In Project Manager choose **Import**, select `project.godot`, open, press F6/F5.
+3. Use arrows, Enter and Esc to check the menu. No Android SDK is needed for this.
+4. For local Android export, install matching **4.6 stable export templates** via
+   **Editor > Manage Export Templates**, OpenJDK 17 and Android SDK. Follow
+   https://docs.godotengine.org/en/4.6/tutorials/export/exporting_for_android.html .
+5. In **Editor Settings > Export > Android**, set Java SDK Path and Android SDK
+   Path. In **Project > Export**, use the supplied Android preset; export with
+   **Export With Debug** checked. Leave Compatibility selected in project settings.
+6. Commit/push edits to main to build another APK automatically.
+
+Each CI run generates a fresh disposable debug signing key. Updating an installed
+APK from a later run can therefore produce INSTALL_FAILED_UPDATE_INCOMPATIBLE.
+For Phase 1 uninstall `com.shawnmcdonald.retrorental` first, then reinstall:
+
+```powershell
+.\adb.exe -s DEVICE_SERIAL uninstall com.shawnmcdonald.retrorental
+```
+
+Uninstalling deletes this app's local data. Before Phase 2 stores account state,
+configure a persistent private signing key through GitHub Actions secrets. Never
+commit keys or Plex tokens. This APK is for sideload testing, not Play Store release.
+
+## Troubleshooting evidence
+
+```powershell
+.\adb.exe -s DEVICE_SERIAL logcat -c
+# Launch the app and reproduce the issue, then capture:
+.\adb.exe -s DEVICE_SERIAL logcat -d > retro-rental-logcat.txt
+```
+
+Share the failing workflow log or logcat and a photo of diagnostics. Logs can
+contain device information; review before sharing.
+
+## Next milestone
+
+After both devices pass the checklist: implement native Plex PIN sign-in, server
+discovery and a paginated movie list. Then build the explorable store, cover cache,
+and Kotlin Media3 playback plugin. CRT effects, quality presets and 2.5D mode are
+later milestones. The Raspberry Pi is not involved in this app, but keep your
+existing Halcyon install until the replacement meets your needs.
+
