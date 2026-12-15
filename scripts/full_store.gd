@@ -264,6 +264,19 @@ func _horizontal(direction: int) -> void:
 		var target := selected_slot + direction
 		if target >= 0 and target < bays[selected_bay]["items"].size() and target / 5 == selected_slot / 5:
 			selected_slot = target
+		elif (direction > 0 and selected_slot % 5 == 4) or (direction < 0 and selected_slot % 5 == 0):
+			var next_bay := selected_bay + direction
+			if next_bay >= 0 and next_bay < bays.size():
+				var row_start := (selected_slot / 5) * 5
+				var next_slot := row_start if direction > 0 else row_start + 4
+				if next_slot >= bays[next_bay]["items"].size():
+					next_slot = bays[next_bay]["items"].size() - 1
+				selected_bay = next_bay
+				selected_slot = next_slot
+				camera.position.x = float(next_bay) * BAY_WIDTH
+				walking_rotation = Vector3.ZERO
+				camera.look_at(Vector3(float(selected_bay) * BAY_WIDTH + float(selected_slot % 5 - 2) * 1.22, 2.8 if selected_slot < 5 else 1.15, 0.085))
+				_refresh_window()
 	else:
 		camera.rotation_degrees.y -= direction * TURN_STEP
 	_update_info()

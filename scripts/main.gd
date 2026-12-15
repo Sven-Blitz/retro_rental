@@ -2,6 +2,7 @@ extends Node3D
 ## Phase 1: native rendering, input and Android packaging baseline.
 
 var full_store: Node3D
+var full_logout_button: Button
 var full_sections: Array = []
 var full_stack: Array = []
 var full_queue: Array = []
@@ -65,6 +66,9 @@ func _ready() -> void:
 		full_store.camera.position.z = 7.0
 		full_store._inspect()
 		assert(full_store.browsing and full_store.selected_bay == 5, "Could not select a later rack")
+		full_store.selected_slot = 4
+		full_store._horizontal(1)
+		assert(full_store.selected_bay == 6 and full_store.selected_slot == 0, "Remote cannot move to the next rack")
 		full_store.go_back()
 		assert(not full_store.browsing and full_store.active, "Back did not return to walking in the full store")
 		full_store.hide_room()
@@ -416,6 +420,14 @@ func _clear_plex_list() -> void:
 		child.queue_free()
 
 func _open_plex() -> void:
+	if full_store_session and not full_sections.is_empty() and not plex.server_url.is_empty():
+		plex_panel.visible = false
+		main_canvas.visible = false
+		_set_original_scene_visible(false)
+		full_request_id = -1
+		full_store.show_catalog(full_sections)
+		_full_next_poster.call_deferred()
+		return
 	plex_screen = "connect"
 	plex_panel.visible = true
 	_clear_plex_list()
@@ -454,6 +466,11 @@ func _logout() -> void:
 	if not plex.forget_session():
 		_restore_problem("Could not remove the saved session. Please retry.")
 		return
+	full_store_session = false
+	full_sections.clear()
+	full_queue.clear()
+	if is_instance_valid(full_logout_button):
+		full_logout_button.visible = false
 	plex_panel.visible = false
 	status.text = "Signed out. Select Connect Plex to sign in again."
 	(menu.get_child(1) as Button).grab_focus()
@@ -823,8 +840,10 @@ func _full_exit() -> void:
 		_full_next_poster.call_deferred()
 		return
 	full_store.hide_room()
-	full_store_session = false
 	full_queue.clear()
+	if not is_instance_valid(full_logout_button):
+		full_logout_button = _button("Log out of Plex", _logout)
+	full_logout_button.visible = true
 	_set_original_scene_visible(true)
 	main_canvas.visible = true
 	(get_node("Camera3D") as Camera3D).current = true
