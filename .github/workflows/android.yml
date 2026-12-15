@@ -69,7 +69,13 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          godot --headless --path . --install-android-build-template --export-debug Android build/retro-rental-debug.apk 2>&1 | tee build/export.log
+          mkdir -p android/build
+          touch android/build/.gdignore
+          unzip -q "$HOME/.local/share/godot/export_templates/${GODOT_VERSION}.stable/android_source.zip" -d android/build
+          printf '%s\n' "${GODOT_VERSION}.stable" > android/.build_version
+          chmod +x android/build/gradlew
+          test -f android/build/build.gradle
+          godot --headless --verbose --path . --export-debug Android build/retro-rental-debug.apk 2>&1 | tee build/export.log
           test -s build/retro-rental-debug.apk
           "$ANDROID_HOME/build-tools/35.0.1/apksigner" verify --verbose build/retro-rental-debug.apk
           "$ANDROID_HOME/build-tools/35.0.1/aapt" dump badging build/retro-rental-debug.apk | tee build/apk-info.txt
