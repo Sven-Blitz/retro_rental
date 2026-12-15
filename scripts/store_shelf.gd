@@ -175,6 +175,31 @@ func move_selection(dx: int, dy: int) -> void:
 func near_shelf() -> bool:
 	return store_camera.position.z <= 8.1 and absf(store_camera.position.x) <= 7.0
 
+func aimed_case() -> int:
+	if not near_shelf() or entries.is_empty():
+		return -1
+	var heading := -store_camera.global_transform.basis.z
+	if heading.z >= -0.1:
+		return -1
+	var distance := (0.085 - store_camera.global_position.z) / heading.z
+	if distance <= 0.0:
+		return -1
+	var hit: Vector3 = store_camera.global_position + heading * distance
+	if absf(hit.x) > 6.7:
+		return -1
+	var right_bay := hit.x > 0.0
+	var closest := -1
+	var best_distance := INF
+	for i in range(entries.size()):
+		if (i % 10 >= 5) != right_bay:
+			continue
+		var case_position: Vector3 = cover_meshes[i].global_position
+		var distance_sq := Vector2(hit.x - case_position.x, hit.y - case_position.y).length_squared()
+		if distance_sq < best_distance:
+			closest = i
+			best_distance = distance_sq
+	return closest
+
 func walk(direction: int) -> void:
 	if not active or browsing:
 		return
@@ -217,7 +242,7 @@ func _update_selection() -> void:
 		info.text = "This page has no titles."
 		return
 	if not browsing:
-		info.text = "Select: browse these cases  •  Back: titles" if near_shelf() else "Up/Down: walk  •  Left/Right: turn\nApproach the shelf and press Select. Back: titles"
+		info.text = "Select: browse this rack  •  Back: titles" if aimed_case() >= 0 else ("Face a rack with titles and press Select.  •  Back: titles" if near_shelf() else "Up/Down: walk  •  Left/Right: turn\nApproach a rack and press Select. Back: titles")
 		back_button.modulate = Color.WHITE
 		return
 	var item: Dictionary = entries[selected]
@@ -237,10 +262,13 @@ func set_cover(index: int, image: Image) -> void:
 
 func _inspect() -> void:
 	if active and not browsing:
-		if near_shelf():
+		var target := aimed_case()
+		if target >= 0:
 			walking_rotation = store_camera.rotation
+			selected = target
+			back_selected = false
 			browsing = true
-			store_camera.look_at(Vector3(0, 3.2, 0))
+			store_camera.look_at(cover_meshes[selected].global_position)
 			_update_selection()
 		return
 	if active and back_selected:

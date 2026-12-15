@@ -82,6 +82,7 @@ func _ready() -> void:
 		for step in range(3):
 			store_room.walk(1)
 		assert(store_room.near_shelf(), "Could not walk to the shelf")
+		store_room.store_camera.position.x = -5.94
 		store_room.set_cover(0, fixture)
 		var cover_before: Texture2D = (store_room.cover_meshes[0].material_override as StandardMaterial3D).albedo_texture
 		store_room._inspect()
@@ -100,6 +101,23 @@ func _ready() -> void:
 		store_room.selected = 0
 		store_room.move_selection(0, 1)
 		assert(store_room.selected == 10, "Remote cannot move between shelf rows")
+		store_room.go_back()
+		store_room.store_camera.position.x = 3.5
+		store_room._inspect()
+		assert(store_room.browsing and store_room.selected == 7, "Facing the second rack selected the wrong case")
+		store_room.go_back()
+		store_room.store_camera.position.x = -3.5
+		store_room._inspect()
+		assert(store_room.browsing and store_room.selected == 2, "Facing the first rack selected the wrong case")
+		store_room.go_back()
+		store_room.store_camera.position.x = 0.0
+		store_room.store_camera.rotation_degrees.y = 180.0
+		store_room._inspect()
+		assert(not store_room.browsing, "A rack opened while facing away")
+		store_room.store_camera.rotation = Vector3.ZERO
+		store_room.store_camera.position.x = -4.72
+		store_room._inspect()
+		assert(store_room.browsing and store_room.selected == 1, "Aiming at a different case did not update selection")
 		store_room.entries = original_entries
 		store_room.selected = 1
 		store_room.move_selection(0, 1)
@@ -112,6 +130,7 @@ func _ready() -> void:
 		_open_store()
 		for step in range(4):
 			store_room.walk(1)
+		store_room.store_camera.position.x = -5.94
 		store_room._inspect()
 		store_room.move_selection(1, 0)
 		_store_inspect(1)
