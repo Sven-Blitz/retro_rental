@@ -49,6 +49,8 @@ func start() -> void:
 	cancel()
 	var run := generation
 	message.emit("Requesting a Plex PIN…")
+	if "--smoke-test" in OS.get_cmdline_user_args():
+		return
 	var reply := await _request("https://plex.tv/api/v2/pins", HTTPClient.METHOD_POST)
 	if run != generation:
 		return
