@@ -224,7 +224,7 @@ func select_server(index: int) -> void:
 			var vault = _vault()
 			storage_warning = ""
 			if vault == null or str(server["id"]).is_empty() or not vault.saveSession(token, str(server["id"])):
-				storage_warning = "Secure session storage unavailable; sign-in will be needed next time."
+				storage_warning = "Could not save this session securely; a previously saved session may be restored next time."
 			preferred_server = ""
 			connected.emit(server["name"])
 			return
