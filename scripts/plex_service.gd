@@ -5,6 +5,9 @@ signal pin_ready(code: String)
 signal servers_ready(servers: Array)
 signal connected(name: String)
 signal libraries_ready(items: Array)
+signal store_inventory_ready(items: Array, collections: Array)
+signal store_inventory_progress(text: String)
+signal store_children_ready(items: Array, title: String)
 signal page_ready(items: Array, offset: int, total: int)
 signal browse_error(text: String)
 signal title_check_ready(info: Dictionary)
@@ -260,6 +263,111 @@ func load_libraries() -> void:
 				result.append({"key": str(item["key"]), "title": str(item.get("title", "Library")), "type": str(item["type"])})
 	libraries_ready.emit(result)
 
+func load_store_inventory(libraries: Array) -> void:
+	browse_generation += 1
+	var request_id := browse_generation
+	var run := generation
+	var inventory: Array = []
+	var collections: Array = []
+	for library in libraries:
+		if not library is Dictionary or not str(library.get("key", "")).is_valid_int():
+			continue
+		var key := str(library["key"])
+		var offset := 0
+		while true:
+			store_inventory_progress.emit("Loading " + str(library.get("title", "library")) + "… " + str(offset) + " titles")
+			var path := "/library/sections/" + key + "/all?X-Plex-Container-Start=" + str(offset) + "&X-Plex-Container-Size=" + str(PAGE_SIZE)
+			var reply := await _cached_metadata(path)
+			if run != generation or request_id != browse_generation:
+				return
+			if not reply[0] or not reply[1] is Dictionary or not reply[1].get("MediaContainer") is Dictionary:
+				browse_error.emit("Could not load the complete library. Check the server connection and retry.")
+				return
+			var container: Dictionary = reply[1]["MediaContainer"]
+			var batch = container.get("Metadata", [])
+			if not batch is Array:
+				browse_error.emit("Plex returned invalid library metadata.")
+				return
+			for item in batch:
+				if item is Dictionary:
+					item["_library_type"] = str(library.get("type", ""))
+					inventory.append(item)
+			offset += batch.size()
+			var total := int(container.get("totalSize", -1))
+			if batch.is_empty() or (total >= 0 and offset >= total) or (total < 0 and batch.size() < PAGE_SIZE):
+				break
+		if str(library.get("type", "")) != "movie":
+			continue
+		var collection_offset := 0
+		while true:
+			var list_path := "/library/sections/" + key + "/collections?X-Plex-Container-Start=" + str(collection_offset) + "&X-Plex-Container-Size=" + str(PAGE_SIZE)
+			var list_reply := await _cached_metadata(list_path)
+			if run != generation or request_id != browse_generation:
+				return
+			if not list_reply[0] or not list_reply[1] is Dictionary or not list_reply[1].get("MediaContainer") is Dictionary:
+				break
+			var listed: Dictionary = list_reply[1]["MediaContainer"]
+			var batch = listed.get("Metadata", [])
+			if not batch is Array or batch.is_empty():
+				break
+			for collection in batch:
+				if not collection is Dictionary or not str(collection.get("ratingKey", "")).is_valid_int():
+					continue
+				var group_items: Array = []
+				var item_offset := 0
+				while true:
+					var group_path := "/library/collections/" + str(collection["ratingKey"]) + "/items?X-Plex-Container-Start=" + str(item_offset) + "&X-Plex-Container-Size=" + str(PAGE_SIZE)
+					var group_reply := await _cached_metadata(group_path)
+					if run != generation or request_id != browse_generation:
+						return
+					if not group_reply[0] or not group_reply[1] is Dictionary or not group_reply[1].get("MediaContainer") is Dictionary:
+						break
+					var group_container: Dictionary = group_reply[1]["MediaContainer"]
+					var group_batch = group_container.get("Metadata", [])
+					if not group_batch is Array or group_batch.is_empty():
+						break
+					group_items.append_array(group_batch)
+					item_offset += group_batch.size()
+					var group_total := int(group_container.get("totalSize", -1))
+					if (group_total >= 0 and item_offset >= group_total) or (group_total < 0 and group_batch.size() < PAGE_SIZE):
+						break
+				if not group_items.is_empty():
+					collections.append({"title": str(collection.get("title", "Collection")), "items": group_items})
+			collection_offset += batch.size()
+			var collection_total := int(listed.get("totalSize", -1))
+			if (collection_total >= 0 and collection_offset >= collection_total) or (collection_total < 0 and batch.size() < PAGE_SIZE):
+				break
+	store_inventory_ready.emit(inventory, collections)
+
+func load_store_children(key: String, title: String) -> void:
+	browse_generation += 1
+	var request_id := browse_generation
+	var run := generation
+	if server_url.is_empty() or not key.is_valid_int():
+		browse_error.emit("This TV title is unavailable.")
+		return
+	var items: Array = []
+	var offset := 0
+	while true:
+		var path := "/library/metadata/" + key + "/children?X-Plex-Container-Start=" + str(offset) + "&X-Plex-Container-Size=" + str(PAGE_SIZE)
+		var reply := await _cached_metadata(path)
+		if run != generation or request_id != browse_generation:
+			return
+		if not reply[0] or not reply[1] is Dictionary or not reply[1].get("MediaContainer") is Dictionary:
+			browse_error.emit("Could not load seasons or episodes. Check the connection and retry.")
+			return
+		var container: Dictionary = reply[1]["MediaContainer"]
+		var batch = container.get("Metadata", [])
+		if not batch is Array:
+			browse_error.emit("Plex returned invalid TV metadata.")
+			return
+		items.append_array(batch)
+		offset += batch.size()
+		var total := int(container.get("totalSize", -1))
+		if batch.is_empty() or (total >= 0 and offset >= total) or (total < 0 and batch.size() < PAGE_SIZE):
+			break
+	store_children_ready.emit(items, title)
+
 func _page_sort_query(children: bool, sort_key: String) -> String:
 	if not children and sort_key in ["addedAt:desc", "originallyAvailableAt:desc"]:
 		return "&sort=" + sort_key.uri_encode()
@@ -383,7 +491,7 @@ func refresh_cache() -> void:
 	cache.clear_scope()
 
 func _cached_metadata(path: String) -> Array:
-	var cached := cache.get_entry(path, "metadata", 300)
+	var cached := cache.get_entry("v2:" + path, "metadata", 300)
 	if not cached.is_empty():
 		var saved = JSON.parse_string(cached.get_string_from_utf8())
 		if saved is Dictionary and saved.get("MediaContainer") is Dictionary:
@@ -395,7 +503,7 @@ func _cached_metadata(path: String) -> Array:
 		return [false, null]
 	if reply[0] and reply[1] is Dictionary and reply[1].get("MediaContainer") is Dictionary:
 		var sanitized := _sanitize_container(reply[1]["MediaContainer"])
-		cache.put_entry(path, "metadata", JSON.stringify({"MediaContainer": sanitized}).to_utf8_buffer())
+		cache.put_entry("v2:" + path, "metadata", JSON.stringify({"MediaContainer": sanitized}).to_utf8_buffer())
 		return [true, {"MediaContainer": sanitized}]
 	return reply
 
@@ -412,7 +520,7 @@ func _sanitize_container(source: Dictionary) -> Dictionary:
 			if not item is Dictionary:
 				continue
 			var filtered := {}
-			for key in ["key", "title", "type", "ratingKey", "year", "summary", "thumb", "index", "parentIndex", "grandparentTitle"]:
+			for key in ["key", "title", "type", "ratingKey", "year", "summary", "thumb", "index", "parentIndex", "grandparentTitle", "addedAt", "originallyAvailableAt"]:
 				if item.has(key):
 					filtered[key] = str(item[key]).split("?")[0] if key == "thumb" else item[key]
 			var genres: Array = []

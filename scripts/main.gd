@@ -1,6 +1,13 @@
 extends Node3D
 ## Phase 1: native rendering, input and Android packaging baseline.
 
+var full_store: Node3D
+var full_sections: Array = []
+var full_stack: Array = []
+var full_queue: Array = []
+var full_request_id := -1
+var full_request_key := -1
+var full_store_session := false
 var shelf_queue: Array[int] = []
 var page_preloading := false
 var shelf_slot := -1
@@ -45,6 +52,23 @@ func _ready() -> void:
 	_update_diagnostics()
 	if "--smoke-test" in OS.get_cmdline_user_args():
 		_test_cache()
+		var fixture_items: Array = []
+		for i in range(80):
+			fixture_items.append({"title": "Test Movie " + str(i), "type": "movie", "_library_type": "movie", "ratingKey": str(i), "Genre": [{"tag": "Action"}], "addedAt": i, "originallyAvailableAt": "2024-01-01"})
+		var sections: Array = preload("res://scripts/store_catalog.gd").new().build(fixture_items, [{"title": "Test Collection", "items": fixture_items.slice(0, 3)}])
+		assert(sections.size() >= 5, "Store catalog did not create movie, recent, genre and collection sections")
+		full_store.show_catalog(sections)
+		assert(full_store.active and full_store.bays.size() > 4, "Full catalog did not create the required racks")
+		assert(full_store.covers.size() == 60, "Poster pool is not bounded")
+		full_store.jump_rack(5)
+		assert(full_store.camera.position.x == 35.0, "Could not navigate to a later rack")
+		full_store.camera.position.z = 7.0
+		full_store._inspect()
+		assert(full_store.browsing and full_store.selected_bay == 5, "Could not select a later rack")
+		full_store.go_back()
+		assert(not full_store.browsing and full_store.active, "Back did not return to walking in the full store")
+		full_store.hide_room()
+		full_queue.clear()
 		assert(plex._page_sort_query(false, "addedAt:desc") == "&sort=addedAt%3Adesc", "Date added sorting failed")
 		assert(plex._page_sort_query(false, "originallyAvailableAt:desc") == "&sort=originallyAvailableAt%3Adesc", "Release sorting failed")
 		assert(plex._page_sort_query(true, "addedAt:desc").is_empty() and plex._page_sort_query(false, "invalid").is_empty(), "Invalid sorting was accepted")
@@ -291,7 +315,9 @@ func _unhandled_input(event: InputEvent) -> void:
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_GO_BACK_REQUEST:
-		if store_room != null and store_room.active:
+		if full_store != null and full_store.active:
+			full_store.go_back()
+		elif store_room != null and store_room.active:
 			store_room.go_back()
 		elif plex_panel != null and plex_panel.visible:
 			_plex_back()
@@ -314,6 +340,8 @@ func _update_diagnostics() -> void:
 	var viewport_size := get_viewport().get_visible_rect().size
 	if store_room != null and store_room.active:
 		store_room.diagnostics_label.text = diagnostics.text if diagnostics_visible else ""
+	if full_store != null and full_store.active:
+		full_store.diagnostics_label.text = diagnostics.text if diagnostics_visible else ""
 	diagnostics.text = "GPU: %s\nRenderer: %s | FPS: %d\nViewport: %d x %d | Window: %s\n%s" % [
 		RenderingServer.get_video_adapter_name(),
 		RenderingServer.get_current_rendering_method(),
@@ -329,7 +357,10 @@ func _build_plex_interface() -> void:
 	plex.pin_ready.connect(_plex_pin)
 	plex.servers_ready.connect(_plex_servers)
 	plex.connected.connect(_plex_connected)
-	plex.libraries_ready.connect(_show_libraries)
+	plex.libraries_ready.connect(_libraries_for_store)
+	plex.store_inventory_ready.connect(_store_inventory_ready)
+	plex.store_inventory_progress.connect(_store_inventory_progress)
+	plex.store_children_ready.connect(_store_children_ready)
 	plex.page_ready.connect(_show_page)
 	plex.browse_error.connect(_browse_error)
 	plex.poster_ready.connect(_poster_ready)
@@ -391,6 +422,11 @@ func _open_plex() -> void:
 	plex.resume_or_signin()
 
 func _close_plex() -> void:
+	if full_store != null and full_store.visible:
+		full_store.hide_room()
+	full_store_session = false
+	full_queue.clear()
+	full_request_id = -1
 	page_preloading = false
 	shelf_queue.clear()
 	shelf_request_id = -1
@@ -471,6 +507,49 @@ func _load_libraries() -> void:
 	plex_text.text = "Loading movie and TV libraries…"
 	_clear_plex_list()
 	plex.load_libraries()
+
+func _libraries_for_store(items: Array) -> void:
+	if "--smoke-test" in OS.get_cmdline_user_args():
+		_show_libraries(items)
+		return
+	if items.is_empty():
+		_show_libraries(items)
+		return
+	plex_screen = "store_loading"
+	_clear_plex_list()
+	plex_text.text = "Preparing your Plex store…"
+	_browse_button("Cancel", _close_plex).grab_focus()
+	plex.load_store_inventory(items)
+
+func _store_inventory_progress(message: String) -> void:
+	if plex_screen == "store_loading":
+		plex_text.text = message
+
+func _store_inventory_ready(items: Array, collections: Array) -> void:
+	if plex_screen != "store_loading":
+		return
+	full_sections = preload("res://scripts/store_catalog.gd").new().build(items, collections)
+	if full_sections.is_empty():
+		plex_text.text = "No movies or TV shows were found in these libraries."
+		return
+	full_stack.clear()
+	full_queue.clear()
+	full_request_id = -1
+	full_store_session = true
+	_clear_plex_list()
+	plex_panel.visible = false
+	main_canvas.visible = false
+	_set_original_scene_visible(false)
+	get_viewport().gui_release_focus()
+	full_store.show_catalog(full_sections)
+	var seen: Dictionary = {}
+	for item in items:
+		if item is Dictionary:
+			var path := str(item.get("thumb", ""))
+			if not path.is_empty() and not seen.has(path):
+				seen[path] = true
+				full_queue.append({"key": -1, "path": path})
+	_full_next_poster.call_deferred()
 
 func _show_libraries(items: Array) -> void:
 	plex_screen = "libraries"
@@ -600,6 +679,12 @@ func _show_details(item: Dictionary, from_store: bool = false) -> void:
 	plex_list.add_child(details)
 
 func _poster_ready(request_id: int, image: Image) -> void:
+	if request_id == full_request_id:
+		if full_store.active and full_request_key >= 0:
+			full_store.set_cover(full_request_key, image)
+		full_request_id = -1
+		_full_next_poster.call_deferred()
+		return
 	if (store_room.active or page_preloading) and request_id == shelf_request_id:
 		if store_room.active:
 			store_room.set_cover(shelf_slot, image)
@@ -612,6 +697,15 @@ func _poster_ready(request_id: int, image: Image) -> void:
 			poster_status.visible = false
 
 func _open_children(key: String, title: String) -> void:
+	if full_store_session and full_store.visible:
+		full_stack.append({"sections": full_sections, "position": full_store.camera.position, "rotation": full_store.camera.rotation})
+		full_store.pause_room()
+		full_request_id = -1
+		plex_screen = "store_children_loading"
+		plex_text.text = "Loading " + title + "…"
+		_clear_plex_list()
+		plex.load_store_children(key, title)
+		return
 	if store_room.visible:
 		_hide_store()
 	browse_stack.append({"key": current_library, "title": current_title, "offset": current_offset, "items": page_items, "total": page_total, "children": browse_children})
@@ -638,7 +732,7 @@ func _browse_error(text: String) -> void:
 	plex_screen = "error"
 	plex_text.text = text
 	_clear_plex_list()
-	var action: Callable = _load_libraries if failed_screen == "libraries_loading" else _load_page.bind(current_offset)
+	var action: Callable = _load_libraries if failed_screen in ["libraries_loading", "store_loading", "store_children_loading"] else _load_page.bind(current_offset)
 	_browse_button("Retry", action).grab_focus()
 	_browse_button("Back to libraries", _load_libraries)
 
@@ -677,7 +771,72 @@ func _smoke_poster(request_id: int, image: Image) -> void:
 	if request_id == 77 and image != null and image.get_width() == 2 and image.get_height() == 2:
 		smoke_poster_seen = true
 
+func _full_cover_requested(key: int, item: Dictionary) -> void:
+	var path := str(item.get("thumb", ""))
+	if not path.is_empty():
+		full_queue.push_front({"key": key, "path": path})
+		if not ("--smoke-test" in OS.get_cmdline_user_args()):
+			_full_next_poster.call_deferred()
+
+func _full_next_poster() -> void:
+	if not full_store.active or full_request_id != -1 or full_queue.is_empty():
+		return
+	var request: Dictionary = full_queue.pop_front()
+	poster_request_id += 1
+	full_request_id = poster_request_id
+	full_request_key = int(request["key"])
+	plex.load_poster(str(request["path"]), full_request_id)
+
+func _full_inspect(item: Dictionary) -> void:
+	full_store.pause_room()
+	full_request_id = -1
+	plex_panel.visible = true
+	_show_details(item, true)
+
+func _store_children_ready(items: Array, title: String) -> void:
+	if plex_screen != "store_children_loading":
+		return
+	if items.is_empty():
+		plex_text.text = "No seasons or episodes found."
+		_browse_button("Back to store", _full_exit).grab_focus()
+		return
+	full_sections = [{"title": title, "items": items}]
+	_clear_plex_list()
+	plex_panel.visible = false
+	full_request_id = -1
+	full_store.show_catalog(full_sections)
+	_full_next_poster.call_deferred()
+
+func _full_exit() -> void:
+	plex.cancel_poster()
+	full_request_id = -1
+	plex_panel.visible = false
+	if not full_stack.is_empty():
+		var previous: Dictionary = full_stack.pop_back()
+		full_sections = previous["sections"]
+		full_store.show_catalog(full_sections)
+		full_store.camera.position = previous["position"]
+		full_store.camera.rotation = previous["rotation"]
+		full_store.pool_start = -1
+		full_store._refresh_window()
+		full_store._update_info()
+		_full_next_poster.call_deferred()
+		return
+	full_store.hide_room()
+	full_store_session = false
+	full_queue.clear()
+	_set_original_scene_visible(true)
+	main_canvas.visible = true
+	(get_node("Camera3D") as Camera3D).current = true
+	status.text = "Select Connect Plex to return to the store."
+	(menu.get_child(1) as Button).grab_focus()
+
 func _build_store() -> void:
+	full_store = preload("res://scripts/full_store.gd").new()
+	add_child(full_store)
+	full_store.cover_requested.connect(_full_cover_requested)
+	full_store.inspect_requested.connect(_full_inspect)
+	full_store.exit_requested.connect(_full_exit)
 	store_room = preload("res://scripts/store_shelf.gd").new()
 	add_child(store_room)
 	store_room.inspect_requested.connect(_store_inspect)
@@ -727,6 +886,10 @@ func _next_shelf_poster() -> void:
 	plex.load_poster(str(page_items[shelf_slot].get("thumb", "")), shelf_request_id)
 
 func _poster_failed(request_id: int) -> void:
+	if request_id == full_request_id:
+		full_request_id = -1
+		_full_next_poster.call_deferred()
+		return
 	if (store_room.active or page_preloading) and request_id == shelf_request_id:
 		shelf_request_id = -1
 		_next_shelf_poster.call_deferred()
@@ -742,6 +905,13 @@ func _store_inspect(index: int) -> void:
 
 func _return_store() -> void:
 	_clear_plex_list()
+	if full_store_session and full_store.visible:
+		plex_panel.visible = false
+		get_viewport().gui_release_focus()
+		full_request_id = -1
+		full_store.resume_room()
+		_full_next_poster.call_deferred()
+		return
 	plex_panel.visible = false
 	get_viewport().gui_release_focus()
 	store_room.resume_room()
