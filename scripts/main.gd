@@ -1,6 +1,10 @@
 extends Node3D
 ## Phase 1: native rendering, input and Android packaging baseline.
 
+var plex: Node
+var plex_panel: PanelContainer
+var plex_text: Label
+var plex_list: VBoxContainer
 var diagnostics: Label
 var status: Label
 var diagnostics_button: Button
@@ -15,7 +19,7 @@ func _ready() -> void:
 	_build_interface()
 	_update_diagnostics()
 	if "--smoke-test" in OS.get_cmdline_user_args():
-		assert(menu.get_child_count() == 3, "Expected three menu buttons")
+		assert(menu.get_child_count() == 4, "Expected four menu buttons")
 		assert(get_node_or_null("Camera3D") != null, "Missing camera")
 		print("RETRO_RENTAL_SMOKE_OK")
 		get_tree().quit(0)
@@ -84,6 +88,7 @@ func _build_interface() -> void:
 	menu.add_theme_constant_override("separation", 12)
 	layout.add_child(menu)
 	var test := _button("Test selection", _test_selection)
+	_button("Connect Plex", _open_plex)
 	diagnostics_button = _button("Hide diagnostics", _toggle_diagnostics)
 	_button("Exit", func() -> void: get_tree().quit())
 	diagnostics = Label.new()
@@ -135,7 +140,7 @@ func _notification(what: int) -> void:
 		get_tree().quit()
 
 func _focus_exit() -> void:
-	(menu.get_child(2) as Button).grab_focus()
+	(menu.get_child(3) as Button).grab_focus()
 	status.text = "Select Exit to close Retro Rental."
 
 func _process(delta: float) -> void:
@@ -153,3 +158,89 @@ func _update_diagnostics() -> void:
 		int(viewport_size.x), int(viewport_size.y),
 		str(DisplayServer.window_get_size()), last_input]
 
+
+func _build_plex_interface() -> void:
+	plex = preload("res://scripts/plex_service.gd").new()
+	add_child(plex)
+	plex.message.connect(_plex_message)
+	plex.pin_ready.connect(_plex_pin)
+	plex.servers_ready.connect(_plex_servers)
+	plex.connected.connect(_plex_connected)
+	var layer := CanvasLayer.new()
+	layer.layer = 2
+	add_child(layer)
+	plex_panel = PanelContainer.new()
+	layer.add_child(plex_panel)
+	plex_panel.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var margins := MarginContainer.new()
+	plex_panel.add_child(margins)
+	for edge in ["left", "top", "right", "bottom"]:
+		margins.add_theme_constant_override("margin_" + edge, 48)
+	var layout := VBoxContainer.new()
+	layout.add_theme_constant_override("separation", 12)
+	margins.add_child(layout)
+	plex_text = Label.new()
+	plex_text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	plex_text.add_theme_font_size_override("font_size", 28)
+	layout.add_child(plex_text)
+	var scroll := ScrollContainer.new()
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	layout.add_child(scroll)
+	plex_list = VBoxContainer.new()
+	plex_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.add_child(plex_list)
+	var close := Button.new()
+	close.text = "Cancel / Back"
+	close.custom_minimum_size = Vector2(320, 56)
+	close.pressed.connect(_close_plex)
+	layout.add_child(close)
+	plex_panel.visible = false
+
+func _clear_plex_list() -> void:
+	for child in plex_list.get_children():
+		child.queue_free()
+
+func _open_plex() -> void:
+	plex_panel.visible = true
+	_clear_plex_list()
+	plex.start()
+
+func _close_plex() -> void:
+	plex.cancel()
+	plex_panel.visible = false
+	(menu.get_child(1) as Button).grab_focus()
+
+func _plex_message(text: String) -> void:
+	plex_text.text = text
+	_clear_plex_list()
+	var retry := Button.new()
+	retry.text = "Connect Plex / Retry"
+	retry.custom_minimum_size.y = 56
+	retry.pressed.connect(_open_plex)
+	plex_list.add_child(retry)
+	retry.grab_focus()
+
+func _plex_pin(code: String) -> void:
+	plex_text.text = "On your phone or computer, visit https://plex.tv/link\nEnter this code: " + code + "\nWaiting for authorization…"
+	_clear_plex_list()
+	var cancel := Button.new()
+	cancel.text = "Cancel"
+	cancel.custom_minimum_size.y = 56
+	cancel.pressed.connect(_close_plex)
+	plex_list.add_child(cancel)
+	cancel.grab_focus()
+
+func _plex_servers(items: Array) -> void:
+	plex_text.text = "Choose a Plex server:"
+	_clear_plex_list()
+	for i in range(items.size()):
+		var button := Button.new()
+		button.text = str(items[i]["name"])
+		button.custom_minimum_size.y = 56
+		button.pressed.connect(plex.select_server.bind(i))
+		plex_list.add_child(button)
+		if i == 0:
+			button.grab_focus()
+
+func _plex_connected(server_name: String) -> void:
+	_plex_message("Connected securely to " + server_name + ". Library browsing comes in Phase 2B.")
