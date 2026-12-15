@@ -64,8 +64,11 @@ Disable network debugging when finished.
 
 ## 4. Install on an Android phone
 
-The supplied APK targets ARM64 phones and the Shield; it does not support x86
-emulators or 32-bit phones. Enable developer options and USB debugging, connect
+The Phase 2 APK targets ARM64 phones and the Shield, and x86_64 Android
+Studio emulators. It does not support 32-bit devices. For an x86_64 emulator,
+start an Android Virtual Device with an x86_64 system image, then drag the APK
+onto the running emulator or use adb install. Emulator behavior and performance
+are not a substitute for testing on physical devices. Enable developer options and USB debugging, connect
 by USB, authorize your PC, then run:
 
 ```powershell

@@ -82,6 +82,7 @@ jobs:
           "$ANDROID_HOME/build-tools/35.0.1/aapt" dump xmltree build/retro-rental-debug.apk AndroidManifest.xml > build/manifest-info.txt
           grep -q 'android.intent.category.LEANBACK_LAUNCHER' build/manifest-info.txt
           grep -q 'arm64-v8a' build/apk-info.txt
+          grep -q 'x86_64' build/apk-info.txt
           sha256sum build/retro-rental-debug.apk > build/SHA256SUMS.txt
       - name: Upload APK and logs
         if: always()
