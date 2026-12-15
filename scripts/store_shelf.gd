@@ -25,31 +25,31 @@ func _ready() -> void:
 	store_camera.position = Vector3(0, 3.4, 10.8)
 	store_camera.rotation = Vector3.ZERO
 	store_camera.fov = 68.0
-	_box(Vector3(16, 0.2, 14), Vector3(0, -0.1, 5), Color("29233c"))
-	_box(Vector3(0.2, 7, 14), Vector3(-8, 3.5, 5), Color("282541"))
-	_box(Vector3(0.2, 7, 14), Vector3(8, 3.5, 5), Color("282541"))
-	_box(Vector3(16, 7, 0.2), Vector3(0, 3.5, -0.4), Color("30243e"))
-	_box(Vector3(16, 0.16, 14), Vector3(0, 7, 5), Color("211d30"))
-	_box(Vector3(15.8, 0.12, 0.18), Vector3(0, 5.1, -0.22), Color("b47762"))
-	for tile_x in range(-5, 6):
+	_box(Vector3(30, 0.2, 14), Vector3(0, -0.1, 5), Color("29233c"))
+	_box(Vector3(0.2, 7, 14), Vector3(-15, 3.5, 5), Color("282541"))
+	_box(Vector3(0.2, 7, 14), Vector3(15, 3.5, 5), Color("282541"))
+	_box(Vector3(30, 7, 0.2), Vector3(0, 3.5, -0.4), Color("30243e"))
+	_box(Vector3(30, 0.16, 14), Vector3(0, 7, 5), Color("211d30"))
+	_box(Vector3(29.8, 0.12, 0.18), Vector3(0, 5.1, -0.22), Color("b47762"))
+	for tile_x in range(-11, 12):
 		for tile_z in range(3, 11, 2):
 			if (tile_x + tile_z / 2) % 2 == 0:
 				_box(Vector3(1.25, 0.015, 1.25), Vector3(tile_x * 1.25, 0.01, tile_z), Color("373047"))
-	for bay in range(2):
-		var bay_x := -3.5 if bay == 0 else 3.5
+	for bay in range(4):
+		var bay_x := -10.5 + float(bay) * 7.0
 		_box(Vector3(6.3, 3.7, 0.12), Vector3(bay_x, 2.25, -0.16), Color("513f4c"))
 		for level in range(2):
 			_box(Vector3(6.4, 0.12, 0.7), Vector3(bay_x, 0.52 + level * 1.65, 0), Color("a46c4c"))
 		var sign := Label3D.new()
-		sign.text = "FEATURED TITLES" if bay == 0 else "MORE TO EXPLORE"
+		sign.text = "MOVIES  %d" % (bay + 1)
 		sign.font_size = 48
 		sign.pixel_size = 0.007
 		sign.position = Vector3(bay_x, 4.35, -0.2)
 		sign.modulate = Color("6fffe4")
 		add_child(sign)
 	for row in range(2):
-		for col in range(10):
-			var bay_x := -3.5 if col < 5 else 3.5
+		for col in range(20):
+			var bay_x := -10.5 + float(col / 5) * 7.0
 			var x := bay_x + float(col % 5 - 2) * 1.22
 			var y := 1.15 + float(1 - row) * 1.65
 			var body := _box(Vector3(1.04, 1.24, 0.14), Vector3(x, y, 0.0), Color("463850"))
@@ -120,7 +120,7 @@ func _button(parent: HBoxContainer, label: String, action: Callable) -> Button:
 	return button
 
 func show_room(items: Array) -> void:
-	entries = items.slice(0, 20)
+	entries = items.slice(0, 40)
 	selected = 0
 	browsing = false
 	back_selected = false
@@ -159,11 +159,11 @@ func move_selection(dx: int, dy: int) -> void:
 			back_selected = false
 			_update_selection()
 		return
-	var col := selected % 10
-	var row := selected / 10
-	var new_col := clampi(col + dx, 0, 9)
+	var col := selected % 20
+	var row := selected / 20
+	var new_col := clampi(col + dx, 0, 19)
 	var new_row := clampi(row + dy, 0, 1)
-	var target := new_row * 10 + new_col
+	var target := new_row * 20 + new_col
 	if dy > 0 and (row == 1 or target >= entries.size()):
 		back_selected = true
 		_update_selection()
@@ -173,7 +173,7 @@ func move_selection(dx: int, dy: int) -> void:
 		_update_selection()
 
 func near_shelf() -> bool:
-	return store_camera.position.z <= 8.1 and absf(store_camera.position.x) <= 7.0
+	return store_camera.position.z <= 8.1 and absf(store_camera.position.x) <= 14.0
 
 func aimed_case() -> int:
 	if not near_shelf() or entries.is_empty():
@@ -185,13 +185,13 @@ func aimed_case() -> int:
 	if distance <= 0.0:
 		return -1
 	var hit: Vector3 = store_camera.global_position + heading * distance
-	if absf(hit.x) > 6.7:
+	if absf(hit.x) > 13.7:
 		return -1
-	var right_bay := hit.x > 0.0
+	var aimed_bay := clampi(int(floor((hit.x + 14.0) / 7.0)), 0, 3)
 	var closest := -1
 	var best_distance := INF
 	for i in range(entries.size()):
-		if (i % 10 >= 5) != right_bay:
+		if (i % 20) / 5 != aimed_bay:
 			continue
 		var case_position: Vector3 = cover_meshes[i].global_position
 		var distance_sq := Vector2(hit.x - case_position.x, hit.y - case_position.y).length_squared()
@@ -205,7 +205,7 @@ func walk(direction: int) -> void:
 		return
 	var heading := -store_camera.global_transform.basis.z
 	var destination := store_camera.position + Vector3(heading.x, 0.0, heading.z).normalized() * WALK_STEP * direction
-	store_camera.position.x = clampf(destination.x, -7.2, 7.2)
+	store_camera.position.x = clampf(destination.x, -14.2, 14.2)
 	store_camera.position.z = clampf(destination.z, 5.8, 11.5)
 	_update_selection()
 

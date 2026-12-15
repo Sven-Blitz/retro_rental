@@ -28,7 +28,7 @@ var cache = preload("res://scripts/plex_cache.gd").new()
 var account_id := ""
 var preferred_server := ""
 var storage_warning := ""
-const PAGE_SIZE := 20
+const PAGE_SIZE := 40
 
 func _ready() -> void:
 	var file := FileAccess.open("user://plex_client_id.txt", FileAccess.READ)
