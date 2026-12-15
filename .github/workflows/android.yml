@@ -2,7 +2,7 @@ name: Android debug APK
 
 on:
   push:
-    branches: [main]
+    branches: [main, phase-2-plex]
   pull_request:
   workflow_dispatch:
 
@@ -87,7 +87,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: retro-rental-phase1-${{ github.run_number }}
+          name: retro-rental-android-${{ github.run_number }}
           path: build/
           if-no-files-found: warn
           retention-days: 14
