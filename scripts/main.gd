@@ -17,10 +17,17 @@ func _ready() -> void:
 	get_tree().auto_accept_quit = false
 	_build_scene()
 	_build_interface()
+	_build_plex_interface()
 	_update_diagnostics()
 	if "--smoke-test" in OS.get_cmdline_user_args():
 		assert(menu.get_child_count() == 4, "Expected four menu buttons")
 		assert(get_node_or_null("Camera3D") != null, "Missing camera")
+		assert(plex_panel != null and plex != null, "Plex interface not initialized")
+		(menu.get_child(1) as Button).pressed.emit()
+		assert(plex_panel.visible, "Connect Plex did not open the interface")
+		assert(plex_text.text == "Requesting a Plex PIN…", "Plex status was not displayed")
+		_close_plex()
+		assert(not plex_panel.visible, "Plex interface did not close")
 		print("RETRO_RENTAL_SMOKE_OK")
 		get_tree().quit(0)
 
@@ -74,11 +81,11 @@ func _build_interface() -> void:
 	var layout := VBoxContainer.new()
 	margin.add_child(layout)
 	var heading := Label.new()
-	heading.text = "RETRO RENTAL  |  Phase 1"
+	heading.text = "RETRO RENTAL  |  Phase 2A"
 	heading.add_theme_font_size_override("font_size", 32)
 	layout.add_child(heading)
 	status = Label.new()
-	status.text = "Native Godot startup test. Plex arrives in Phase 2."
+	status.text = "Connect Plex to authorize and select your server."
 	status.add_theme_font_size_override("font_size", 22)
 	layout.add_child(status)
 	var spacer := Control.new()
@@ -130,12 +137,18 @@ func _input(event: InputEvent) -> void:
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed("ui_cancel"):
-		_focus_exit()
+		if plex_panel != null and plex_panel.visible:
+			_close_plex()
+		else:
+			_focus_exit()
 		get_viewport().set_input_as_handled()
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_GO_BACK_REQUEST:
-		_focus_exit()
+		if plex_panel != null and plex_panel.visible:
+			_close_plex()
+		else:
+			_focus_exit()
 	elif what == NOTIFICATION_WM_CLOSE_REQUEST:
 		get_tree().quit()
 
