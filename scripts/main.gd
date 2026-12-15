@@ -16,6 +16,7 @@ var browse_stack: Array = []
 var poster_view: TextureRect
 var poster_status: Label
 var poster_request_id := 0
+var smoke_poster_seen := false
 var diagnostics: Label
 var status: Label
 var diagnostics_button: Button
@@ -32,6 +33,19 @@ func _ready() -> void:
 	_update_diagnostics()
 	if "--smoke-test" in OS.get_cmdline_user_args():
 		_test_cache()
+		plex.cache.directory = "user://plex_cache_smoke"
+		plex.cache.configure("poster-test")
+		plex.cache.clear_scope()
+		plex.poster_ready.connect(_smoke_poster)
+		var fixture := Image.create(2, 2, false, Image.FORMAT_RGBA8)
+		fixture.fill(Color.WHITE)
+		plex._decode_poster_async(fixture.save_png_to_buffer(), "/library/metadata/1/thumb/1", 77, plex.generation, plex.poster_generation)
+		for i in range(300):
+			if smoke_poster_seen:
+				break
+			await get_tree().create_timer(0.01).timeout
+		assert(smoke_poster_seen, "Poster background decode failed")
+		plex.cache.clear_scope()
 		assert(menu.get_child_count() == 4, "Expected four menu buttons")
 		assert(get_node_or_null("Camera3D") != null, "Missing camera")
 		assert(plex_panel != null and plex != null, "Plex interface not initialized")
@@ -474,3 +488,7 @@ func _test_cache() -> void:
 	assert(test_cache.get_entry("page", "metadata", 300).is_empty(), "Cache refresh did not clear entry")
 	var filtered: Dictionary = plex._sanitize_container({"Metadata": [{"title": "Example", "authToken": "secret", "Genre": [{"tag": "Drama"}]}]})
 	assert(not filtered["Metadata"][0].has("authToken") and filtered["Metadata"][0]["Genre"][0]["tag"] == "Drama", "Metadata sanitization failed")
+
+func _smoke_poster(request_id: int, image: Image) -> void:
+	if request_id == 77 and image != null and image.get_width() == 2 and image.get_height() == 2:
+		smoke_poster_seen = true
