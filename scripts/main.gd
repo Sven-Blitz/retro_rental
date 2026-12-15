@@ -183,6 +183,9 @@ func _build_plex_interface() -> void:
 	layer.layer = 2
 	add_child(layer)
 	plex_panel = PanelContainer.new()
+	var plex_background := StyleBoxFlat.new()
+	plex_background.bg_color = Color(0.045, 0.055, 0.09, 1.0)
+	plex_panel.add_theme_stylebox_override("panel", plex_background)
 	layer.add_child(plex_panel)
 	plex_panel.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	var margins := MarginContainer.new()
