@@ -11,7 +11,7 @@ func configure(identity: String) -> void:
 	scope = identity.sha256_text()
 	DirAccess.make_dir_recursive_absolute(directory)
 	DirAccess.make_dir_recursive_absolute(poster_directory)
-	if poster_directory == "user://plex_posters_v3":
+	if poster_directory == "user://plex_posters_v3" and DirAccess.dir_exists_absolute("user://plex_posters_v2"):
 		for name in DirAccess.get_files_at("user://plex_posters_v2"):
 			if name.begins_with(scope + "_") and name.ends_with(".cache"):
 				DirAccess.remove_absolute("user://plex_posters_v2/" + name)
