@@ -641,6 +641,7 @@ func _store_inventory_ready(items: Array, collections: Array, tv_artwork: Array 
 	preload_failed.clear()
 	fallback_paths.clear()
 	var seen := _select_artwork(items, collections, tv_artwork)
+	plex.artwork_profiles = seen
 	plex.cache.retain_artwork(seen)
 	for path in seen:
 		full_background.append(str(path))
@@ -986,6 +987,7 @@ func _ensure_full_workers() -> void:
 	for worker in full_workers:
 		worker.server_url = plex.server_url
 		worker.server_token = plex.server_token
+		worker.artwork_profiles = plex.artwork_profiles
 
 func _cancel_full_workers() -> void:
 	for i in range(full_workers.size()):
@@ -1262,7 +1264,7 @@ func _cache_report_text() -> String:
 	var report: Dictionary = plex.cache.storage_report()
 	var metadata: int = report.get("metadata", 0)
 	var artwork: int = report.get("artwork", 0)
-	return "Total cache: %s (%d bytes)\nArtwork: %s | Metadata: %s | Files: %d" % [String.humanize_size(metadata + artwork), metadata + artwork, String.humanize_size(artwork), String.humanize_size(metadata), int(report.get("files", 0))]
+	return "Total cache: %s (%d bytes)\nArtwork: %s | Metadata: %s | Files: %d" % [String.humanize_size(metadata + artwork), metadata + artwork, String.humanize_size(artwork), String.humanize_size(metadata), int(report.get("files", 0))] + _artwork_profile_report()
 
 func _select_artwork(items: Array, collections: Array, tv_artwork: Array) -> Dictionary:
 	var selected: Dictionary = {}
@@ -1283,5 +1285,14 @@ func _select_artwork(items: Array, collections: Array, tv_artwork: Array) -> Dic
 		for field in fields:
 			var path := str(item.get(field, "")).split("?")[0]
 			if not path.is_empty():
-				selected[path] = true
+				var profile := "background" if field == "art" else ("episode" if kind == "episode" else "cover")
+				if not selected.has(path) or selected[path] == "episode":
+					selected[path] = profile
 	return selected
+
+func _artwork_profile_report() -> String:
+	var counts := {"cover": 0, "background": 0, "episode": 0}
+	for profile in plex.artwork_profiles.values():
+		if counts.has(profile):
+			counts[profile] += 1
+	return "\nSelected covers: %d | Backgrounds: %d | Episode thumbnails: %d" % [counts["cover"], counts["background"], counts["episode"]]
