@@ -646,12 +646,14 @@ func _store_inventory_ready(items: Array, collections: Array, tv_artwork: Array 
 	for collection in collections:
 		if collection is Dictionary and collection.get("items") is Array:
 			artwork_items.append_array(collection["items"])
+			artwork_items.append(collection)
 	for item in artwork_items:
 		if item is Dictionary:
-			var path := str(item.get("thumb", ""))
-			if not path.is_empty() and not seen.has(path):
-				seen[path] = true
-				full_background.append(path)
+			for field in ["thumb", "art"]:
+				var path := str(item.get(field, ""))
+				if not path.is_empty() and not seen.has(path):
+					seen[path] = true
+					full_background.append(path)
 	preload_total = full_background.size()
 	preload_done = 0
 	load_phase = "artwork"
@@ -665,6 +667,8 @@ func _update_loading_progress() -> void:
 	if load_phase == "artwork":
 		loading_bar.value = 100.0 * float(preload_done) / float(preload_total) if preload_total > 0 else 100.0
 		plex_text.text = "Loading artwork… " + str(preload_done) + " / " + str(preload_total)
+		if preload_done % 25 == 0 or preload_done == preload_total:
+			plex_text.text += "\n" + _cache_report_text()
 	elif load_phase == "display":
 		loading_bar.value = 100.0
 		plex_text.text = "Building the store and preparing nearby covers…"
@@ -673,7 +677,7 @@ func _loading_failed() -> void:
 	load_phase = "failed"
 	loading_bar.visible = false
 	_clear_plex_list()
-	plex_text.text = str(preload_failed.size()) + " artwork downloads could not be saved or loaded. Check your connection and available device storage."
+	plex_text.text = str(preload_failed.size()) + " artwork downloads could not be saved or loaded. Check your connection and available device storage.\n" + _cache_report_text()
 	_browse_button("Retry failed artwork", _retry_failed_artwork).grab_focus()
 	_browse_button("Enter with missing-cover placeholders", _enter_with_fallback)
 	_browse_button("Cancel", _close_plex)
@@ -731,8 +735,11 @@ func _check_loading_complete() -> void:
 		return
 	if load_phase == "artwork":
 		load_phase = "building"
-		plex_text.text = "Building the store…"
-		_prepare_store_display.call_deferred()
+		loading_bar.visible = false
+		_clear_plex_list()
+		plex_text.text = "Library cache benchmark complete\n" + _cache_report_text() + "\nArtwork processed: " + str(preload_done) + " / " + str(preload_total)
+		_browse_button("Continue to rental store", _prepare_store_display).grab_focus()
+		_browse_button("Cancel", _close_plex)
 	else:
 		load_phase = ""
 		loading_bar.visible = false
@@ -1250,3 +1257,9 @@ func _show_title_check(info: Dictionary) -> void:
 		return
 	title_check_label.text = "App list title: %s\nLive Plex title: %s\nOriginal title: %s\nSort title: %s" % [
 		displayed_movie_title, str(info.get("title", "")), str(info.get("originalTitle", "")), str(info.get("titleSort", ""))]
+
+func _cache_report_text() -> String:
+	var report: Dictionary = plex.cache.storage_report()
+	var metadata: int = report.get("metadata", 0)
+	var artwork: int = report.get("artwork", 0)
+	return "Total cache: %s (%d bytes)\nArtwork: %s | Metadata: %s | Files: %d" % [String.humanize_size(metadata + artwork), metadata + artwork, String.humanize_size(artwork), String.humanize_size(metadata), int(report.get("files", 0))]
