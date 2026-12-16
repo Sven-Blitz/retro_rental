@@ -76,3 +76,16 @@ func storage_report() -> Dictionary:
 				result["files"] += 1
 				file.close()
 	return result
+
+func retain_artwork(paths: Dictionary) -> int:
+	if scope.is_empty():
+		return 0
+	var keep: Dictionary = {}
+	for path in paths:
+		keep[_path(str(path), "poster").get_file()] = true
+	var removed := 0
+	for name in DirAccess.get_files_at(poster_directory):
+		if name.begins_with(scope + "_") and name.ends_with(".cache") and not keep.has(name):
+			if DirAccess.remove_absolute(poster_directory + "/" + name) == OK:
+				removed += 1
+	return removed
