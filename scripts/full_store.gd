@@ -9,6 +9,7 @@ const WALK_STEP := 0.7
 const TURN_STEP := 15.0
 const RACK_X := 13.5
 const RACK_Z := 11.0
+var shared_cover_textures: Dictionary = {}
 var active := false
 var interaction_enabled := true
 var browsing := false
@@ -39,27 +40,6 @@ func _ready() -> void:
 	camera.far = 220.0
 	geometry = Node3D.new()
 	add_child(geometry)
-	for i in range(WINDOW_BAYS * SLOTS_PER_BAY):
-		var body := MeshInstance3D.new()
-		var box := BoxMesh.new()
-		box.size = Vector3(0.91, 1.04, 0.12)
-		body.mesh = box
-		var mat := StandardMaterial3D.new()
-		mat.albedo_color = Color("263d78")
-		body.material_override = mat
-		add_child(body)
-		cases.append(body)
-		var front := MeshInstance3D.new()
-		var quad := QuadMesh.new()
-		quad.size = Vector2(0.81, 0.94)
-		front.mesh = quad
-		var front_mat := StandardMaterial3D.new()
-		front_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		front_mat.albedo_color = Color("b9c5dc")
-		front.material_override = front_mat
-		add_child(front)
-		covers.append(front)
-		pool_keys.append(-1)
 	overlay = CanvasLayer.new()
 	overlay.layer = 1
 	add_child(overlay)
@@ -183,8 +163,8 @@ func show_catalog(sections: Array) -> void:
 			bays[i]["side"] = 1.0 if (i - wall_count) % 2 == 0 else -1.0
 	var depth := float(rack_rows - 1) * RACK_Z + 18.0
 	var center_z := (back_z + 10.0) * 0.5
-	_box(Vector3(44, 0.2, depth), Vector3(0, -0.1, center_z), Color("344b7d"))
-	_box(Vector3(44, 8.2, 0.2), Vector3(0, 4.1, back_z), Color("e1e6ee"))
+	_box(Vector3(44, 0.2, depth), Vector3(0, -0.1, center_z), Color("263e68"))
+	_box(Vector3(44, 8.2, 0.2), Vector3(0, 4.1, back_z), Color("eee4d1"))
 	_box(Vector3(0.2, 8.2, depth), Vector3(-22, 4.1, center_z), Color("e1e6ee"))
 	_box(Vector3(0.2, 8.2, depth), Vector3(22, 4.1, center_z), Color("e1e6ee"))
 	_box(Vector3(44, 0.16, depth), Vector3(0, 8.2, center_z), Color("e8eaf0"))
@@ -197,7 +177,7 @@ func show_catalog(sections: Array) -> void:
 			_box(Vector3(4.8, 0.06, 2.2), Vector3(x, 8.08, 5.0 - float(row) * RACK_Z), Color("fafcff"), true)
 	# A simple checkout counter near the entrance.
 	_box(Vector3(6.5, 2.0, 2.2), Vector3(16.5, 1.0, 7.5), Color("edf1f7"))
-	_box(Vector3(6.7, 0.18, 2.4), Vector3(16.5, 2.05, 7.5), Color("234fc1"))
+	_box(Vector3(6.7, 0.18, 2.4), Vector3(16.5, 2.05, 7.5), Color("193b89"))
 	_box(Vector3(6.5, 0.48, 0.12), Vector3(16.5, 1.3, 6.35), Color("234fc1"))
 	_rack_meshes()
 	# Blue end panels on both ends of every freestanding rack.
@@ -240,6 +220,8 @@ func show_catalog(sections: Array) -> void:
 	camera.rotation = Vector3.ZERO
 	browsing = false
 	back_selected = false
+	_ensure_cover_slots(bays.size() * SLOTS_PER_BAY)
+	shared_cover_textures.clear()
 	nearby_bays.clear()
 	pool_start = -1
 	for n in range(pool_keys.size()):
@@ -299,15 +281,7 @@ func _case_position(bay: int, slot: int) -> Vector3:
 func _refresh_window() -> void:
 	if bays.is_empty():
 		return
-	var order: Array = []
-	for i in range(bays.size()):
-		order.append(i)
-	order.sort_custom(func(a, b):
-		var a_spot := _bay_spot(a)
-		var b_spot := _bay_spot(b)
-		return Vector2(camera.position.x - a_spot.x, camera.position.z - a_spot.z).length_squared() < Vector2(camera.position.x - b_spot.x, camera.position.z - b_spot.z).length_squared())
-	var wanted := order.slice(0, mini(WINDOW_BAYS, order.size()))
-	wanted.sort()
+	var wanted: Array = range(bays.size())
 	if wanted == nearby_bays:
 		return
 	var retained: Dictionary = {}
@@ -345,12 +319,18 @@ func set_cover(key: int, image: Image) -> void:
 	var n := pool_keys.find(key)
 	if n < 0:
 		return
-	var longest := maxi(image.get_width(), image.get_height())
-	if longest > 256:
-		var factor := 256.0 / longest
-		image.resize(maxi(1, int(image.get_width() * factor)), maxi(1, int(image.get_height() * factor)), Image.INTERPOLATE_BILINEAR)
+	var path := str(bays[key / SLOTS_PER_BAY]["items"][key % SLOTS_PER_BAY].get("thumb", ""))
 	var material: StandardMaterial3D = covers[n].material_override
+	if shared_cover_textures.has(path):
+		material.albedo_texture = shared_cover_textures[path]
+		material.albedo_color = Color.WHITE
+		return
+	var longest := maxi(image.get_width(), image.get_height())
+	if longest > 128:
+		var factor := 128.0 / longest
+		image.resize(maxi(1, int(image.get_width() * factor)), maxi(1, int(image.get_height() * factor)), Image.INTERPOLATE_BILINEAR)
 	material.albedo_texture = ImageTexture.create_from_image(image)
+	shared_cover_textures[path] = material.albedo_texture
 	material.albedo_color = Color.WHITE
 
 func _aimed() -> Vector2i:
@@ -515,3 +495,26 @@ func _input(event: InputEvent) -> void:
 	else:
 		return
 	get_viewport().set_input_as_handled()
+
+func _ensure_cover_slots(count: int) -> void:
+	while cases.size() < count:
+		var body := MeshInstance3D.new()
+		var box := BoxMesh.new()
+		box.size = Vector3(0.91, 1.04, 0.12)
+		body.mesh = box
+		var mat := StandardMaterial3D.new()
+		mat.albedo_color = Color("263d78")
+		body.material_override = mat
+		add_child(body)
+		cases.append(body)
+		var front := MeshInstance3D.new()
+		var quad := QuadMesh.new()
+		quad.size = Vector2(0.81, 0.94)
+		front.mesh = quad
+		var front_mat := StandardMaterial3D.new()
+		front_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		front_mat.albedo_color = Color("b9c5dc")
+		front.material_override = front_mat
+		add_child(front)
+		covers.append(front)
+		pool_keys.append(-1)
