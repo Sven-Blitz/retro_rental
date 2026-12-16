@@ -7,8 +7,11 @@ const SLOTS_PER_BAY := 50
 const WINDOW_BAYS := 4
 const WALK_STEP := 0.7
 const TURN_STEP := 15.0
-const RACK_X := 13.5
-const RACK_Z := 11.0
+const RACK_X := 16.0
+const RACK_Z := 13.0
+const ROOM_HALF_WIDTH := 28.0
+const FRONT_Z := 19.0
+const RACK_START_Z := -4.0
 var shared_cover_textures: Dictionary = {}
 var active := false
 var interaction_enabled := true
@@ -35,7 +38,7 @@ var geometry: Node3D
 func _ready() -> void:
 	camera = Camera3D.new()
 	add_child(camera)
-	camera.position = Vector3(0, 3.4, 8.5)
+	camera.position = Vector3(0, 3.4, 15.0)
 	camera.fov = 68.0
 	camera.far = 220.0
 	geometry = Node3D.new()
@@ -96,7 +99,7 @@ func _box(size: Vector3, position_value: Vector3, color: Color, unlit: bool = fa
 	geometry.add_child(instance)
 
 func _rack_center(rack: int) -> Vector3:
-	return Vector3(float(rack % 3 - 1) * RACK_X, 0, -float(rack / 3) * RACK_Z)
+	return Vector3(float(rack % 3 - 1) * RACK_X, 0, RACK_START_Z - float(rack / 3) * RACK_Z)
 
 func _rack_meshes() -> void:
 	for part in range(2):
@@ -152,7 +155,7 @@ func show_catalog(sections: Array) -> void:
 	var rack_bays := bays.size() - wall_count
 	rack_count = maxi(12, int(ceil(float(rack_bays) / 2.0)))
 	rack_rows = maxi(4, int(ceil(float(rack_count) / 3.0)))
-	var back_z := -float(rack_rows - 1) * RACK_Z - 7.0
+	var back_z := RACK_START_Z - float(rack_rows - 1) * RACK_Z - 10.0
 	for i in range(bays.size()):
 		if bool(bays[i]["wall"]):
 			bays[i]["origin"] = Vector3(float(i - 1) * RACK_X, 0, back_z + 0.2)
@@ -161,24 +164,35 @@ func show_catalog(sections: Array) -> void:
 			var rack := (i - wall_count) / 2
 			bays[i]["origin"] = _rack_center(rack)
 			bays[i]["side"] = 1.0 if (i - wall_count) % 2 == 0 else -1.0
-	var depth := float(rack_rows - 1) * RACK_Z + 18.0
-	var center_z := (back_z + 10.0) * 0.5
-	_box(Vector3(44, 0.2, depth), Vector3(0, -0.1, center_z), Color("263e68"))
-	_box(Vector3(44, 8.2, 0.2), Vector3(0, 4.1, back_z), Color("eee4d1"))
-	_box(Vector3(0.2, 8.2, depth), Vector3(-22, 4.1, center_z), Color("e1e6ee"))
-	_box(Vector3(0.2, 8.2, depth), Vector3(22, 4.1, center_z), Color("e1e6ee"))
-	_box(Vector3(44, 0.16, depth), Vector3(0, 8.2, center_z), Color("e8eaf0"))
+	var depth := FRONT_Z - back_z
+	var center_z := (back_z + FRONT_Z) * 0.5
+	_box(Vector3(ROOM_HALF_WIDTH * 2.0, 0.2, depth), Vector3(0, -0.1, center_z), Color("263e68"))
+	_box(Vector3(ROOM_HALF_WIDTH * 2.0, 8.2, 0.2), Vector3(0, 4.1, back_z), Color("eee4d1"))
+	_box(Vector3(0.2, 8.2, depth), Vector3(-ROOM_HALF_WIDTH, 4.1, center_z), Color("e1e6ee"))
+	_box(Vector3(0.2, 8.2, depth), Vector3(ROOM_HALF_WIDTH, 4.1, center_z), Color("e1e6ee"))
+	_box(Vector3(ROOM_HALF_WIDTH * 2.0, 0.16, depth), Vector3(0, 8.2, center_z), Color("e8eaf0"))
 	# Blue wall bands and luminous ceiling panels establish the store interior.
-	_box(Vector3(43.8, 0.42, 0.24), Vector3(0, 6.8, back_z + 0.16), Color("254caa"))
-	_box(Vector3(0.24, 0.42, depth), Vector3(-21.88, 6.8, center_z), Color("254caa"))
-	_box(Vector3(0.24, 0.42, depth), Vector3(21.88, 6.8, center_z), Color("254caa"))
+	_box(Vector3(ROOM_HALF_WIDTH * 2.0 - 0.2, 0.42, 0.24), Vector3(0, 6.8, back_z + 0.16), Color("254caa"))
+	_box(Vector3(0.24, 0.42, depth), Vector3(-ROOM_HALF_WIDTH + 0.12, 6.8, center_z), Color("254caa"))
+	_box(Vector3(0.24, 0.42, depth), Vector3(ROOM_HALF_WIDTH - 0.12, 6.8, center_z), Color("254caa"))
 	for row in range(rack_rows + 1):
 		for x in [-14.0, 0.0, 14.0]:
 			_box(Vector3(4.8, 0.06, 2.2), Vector3(x, 8.08, 5.0 - float(row) * RACK_Z), Color("fafcff"), true)
 	# A simple checkout counter near the entrance.
-	_box(Vector3(6.5, 2.0, 2.2), Vector3(16.5, 1.0, 7.5), Color("edf1f7"))
-	_box(Vector3(6.7, 0.18, 2.4), Vector3(16.5, 2.05, 7.5), Color("193b89"))
-	_box(Vector3(6.5, 0.48, 0.12), Vector3(16.5, 1.3, 6.35), Color("234fc1"))
+	_box(Vector3(6.5, 2.0, 2.2), Vector3(19.0, 1.0, 12.0), Color("edf1f7"))
+	_box(Vector3(6.7, 0.18, 2.4), Vector3(19.0, 2.05, 12.0), Color("193b89"))
+	_box(Vector3(6.5, 0.48, 0.12), Vector3(19.0, 1.3, 10.85), Color("234fc1"))
+	# Front lobby, entrance portal, checkout and promotional display.
+	_box(Vector3(24, 0.18, 0.25), Vector3(-16, 4.5, FRONT_Z), Color("193b89"))
+	_box(Vector3(24, 0.18, 0.25), Vector3(16, 4.5, FRONT_Z), Color("193b89"))
+	_box(Vector3(24, 4.5, 0.2), Vector3(-16, 2.25, FRONT_Z), Color("eee4d1"))
+	_box(Vector3(24, 4.5, 0.2), Vector3(16, 2.25, FRONT_Z), Color("eee4d1"))
+	_box(Vector3(8, 3.7, 0.2), Vector3(0, 6.35, FRONT_Z), Color("193b89"))
+	_store_sign("RETRO RENTAL", Vector3(0, 6.4, FRONT_Z - 0.16), PI, 64)
+	_store_sign("CHECKOUT", Vector3(19, 4.1, 12), 0.0, 48)
+	_box(Vector3(7, 0.7, 3), Vector3(-19, 0.35, 12), Color("193b89"))
+	_store_sign("STAFF PICKS", Vector3(-19, 3.6, 12), 0.0, 48)
+	_store_sign("NEW RELEASES", Vector3(0, 7.65, back_z + 0.35), 0.0, 56)
 	_rack_meshes()
 	# Blue end panels on both ends of every freestanding rack.
 	var endcaps := MultiMesh.new()
@@ -216,7 +230,7 @@ func show_catalog(sections: Array) -> void:
 		label.rotation.y = 0.0 if side > 0 else PI
 		label.modulate = Color("ffffff")
 		geometry.add_child(label)
-	camera.position = Vector3(0, 3.4, 8.5)
+	camera.position = Vector3(0, 3.4, 15.0)
 	camera.rotation = Vector3.ZERO
 	browsing = false
 	back_selected = false
@@ -403,9 +417,9 @@ func _vertical(direction: int) -> void:
 	else:
 		var heading := -camera.global_transform.basis.z
 		var destination := camera.position - Vector3(heading.x, 0, heading.z).normalized() * WALK_STEP * direction
-		destination.x = clampf(destination.x, -20.5, 20.5)
-		destination.z = clampf(destination.z, -float(rack_rows - 1) * RACK_Z - 5.2, 9.0)
-		var blocked := false
+		destination.x = clampf(destination.x, -ROOM_HALF_WIDTH + 1.5, ROOM_HALF_WIDTH - 1.5)
+		destination.z = clampf(destination.z, RACK_START_Z - float(rack_rows - 1) * RACK_Z - 8.2, FRONT_Z - 1.5)
+		var blocked := (absf(destination.x - 19.0) < 3.7 and absf(destination.z - 12.0) < 1.6) or (absf(destination.x + 19.0) < 4.0 and absf(destination.z - 12.0) < 2.0)
 		for rack in range(rack_count):
 			var center := _rack_center(rack)
 			if absf(destination.x - center.x) < 5.55 and absf(destination.z - center.z) < 1.35:
@@ -518,3 +532,14 @@ func _ensure_cover_slots(count: int) -> void:
 		add_child(front)
 		covers.append(front)
 		pool_keys.append(-1)
+
+func _store_sign(caption: String, location: Vector3, yaw: float, font: int) -> void:
+	var sign_label := Label3D.new()
+	sign_label.text = caption
+	sign_label.font_size = font
+	sign_label.pixel_size = 0.012
+	sign_label.modulate = Color("fff1cf")
+	sign_label.outline_size = 8
+	sign_label.position = location
+	sign_label.rotation.y = yaw
+	geometry.add_child(sign_label)
