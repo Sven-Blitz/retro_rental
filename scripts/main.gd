@@ -640,20 +640,10 @@ func _store_inventory_ready(items: Array, collections: Array, tv_artwork: Array 
 	full_background.clear()
 	preload_failed.clear()
 	fallback_paths.clear()
-	var seen: Dictionary = {}
-	var artwork_items := items.duplicate()
-	artwork_items.append_array(tv_artwork)
-	for collection in collections:
-		if collection is Dictionary and collection.get("items") is Array:
-			artwork_items.append_array(collection["items"])
-			artwork_items.append(collection)
-	for item in artwork_items:
-		if item is Dictionary:
-			for field in ["thumb", "art"]:
-				var path := str(item.get(field, ""))
-				if not path.is_empty() and not seen.has(path):
-					seen[path] = true
-					full_background.append(path)
+	var seen := _select_artwork(items, collections, tv_artwork)
+	plex.cache.retain_artwork(seen)
+	for path in seen:
+		full_background.append(str(path))
 	preload_total = full_background.size()
 	preload_done = 0
 	load_phase = "artwork"
@@ -968,6 +958,13 @@ func _test_cache() -> void:
 	assert(test_cache.get_entry("page", "metadata", 300).is_empty(), "Cache refresh did not clear entry")
 	assert(test_cache.get_entry("poster", "poster", 300).is_empty(), "Refresh did not clear persistent artwork")
 	assert(test_cache.storage_report()["files"] == 0, "Cleared cache still reports files")
+	var selected := _select_artwork([{"type": "movie", "thumb": "/movie", "art": "/background"}], [{"thumb": "/collection", "art": "/unused"}], [{"type": "episode", "thumb": "/episode", "art": "/excluded"}, {"type": "season", "thumb": "/season", "art": "/background"}])
+	assert(selected.size() == 5 and not selected.has("/excluded") and not selected.has("/unused"), "Selective artwork policy failed")
+	test_cache.put_entry("/movie", "poster", data)
+	test_cache.put_entry("/excluded", "poster", data)
+	assert(test_cache.retain_artwork(selected) == 1, "Obsolete artwork pruning failed")
+	assert(test_cache.get_entry("/movie", "poster", 300) == data, "Selected artwork was removed")
+	test_cache.clear_scope()
 	var filtered: Dictionary = plex._sanitize_container({"Metadata": [{"title": "Example", "authToken": "secret", "Genre": [{"tag": "Drama"}]}]})
 	assert(not filtered["Metadata"][0].has("authToken") and filtered["Metadata"][0]["Genre"][0]["tag"] == "Drama", "Metadata sanitization failed")
 
@@ -1266,3 +1263,25 @@ func _cache_report_text() -> String:
 	var metadata: int = report.get("metadata", 0)
 	var artwork: int = report.get("artwork", 0)
 	return "Total cache: %s (%d bytes)\nArtwork: %s | Metadata: %s | Files: %d" % [String.humanize_size(metadata + artwork), metadata + artwork, String.humanize_size(artwork), String.humanize_size(metadata), int(report.get("files", 0))]
+
+func _select_artwork(items: Array, collections: Array, tv_artwork: Array) -> Dictionary:
+	var selected: Dictionary = {}
+	var entries := items.duplicate()
+	entries.append_array(tv_artwork)
+	for collection in collections:
+		if collection is Dictionary:
+			var entry: Dictionary = collection.duplicate()
+			entry["type"] = "collection"
+			entries.append(entry)
+			if collection.get("items") is Array:
+				entries.append_array(collection["items"])
+	for item in entries:
+		if not item is Dictionary:
+			continue
+		var kind := str(item.get("type", item.get("_library_type", "")))
+		var fields := ["thumb"] if kind in ["episode", "collection"] else ["thumb", "art"]
+		for field in fields:
+			var path := str(item.get(field, "")).split("?")[0]
+			if not path.is_empty():
+				selected[path] = true
+	return selected
