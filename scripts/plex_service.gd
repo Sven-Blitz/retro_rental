@@ -466,6 +466,8 @@ func cancel_poster() -> void:
 		poster_request.queue_free()
 		poster_request = null
 
+var artwork_profiles: Dictionary = {}
+
 func load_poster(path: String, request_id: int) -> void:
 	cancel_poster()
 	if server_url.is_empty() or not path.begins_with("/library/metadata/") or ".." in path or "\r" in path or "\n" in path:
@@ -481,9 +483,16 @@ func load_poster(path: String, request_id: int) -> void:
 	poster_request = req
 	req.timeout = 10.0
 	req.max_redirects = 0
-	req.body_size_limit = -1
+	req.body_size_limit = 8388608
 	add_child(req)
-	var error := req.request(server_url + path, _headers(server_token), HTTPClient.METHOD_GET)
+	var profile := str(artwork_profiles.get(path, "cover"))
+	var dimensions := Vector2i(400, 600)
+	if profile == "background" or (not artwork_profiles.has(path) and "/art" in path):
+		dimensions = Vector2i(1280, 720)
+	elif profile == "episode":
+		dimensions = Vector2i(320, 180)
+	var resized_path := "/photo/:/transcode?width=%d&height=%d&minSize=0&upscale=0&url=%s" % [dimensions.x, dimensions.y, path.uri_encode()]
+	var error := req.request(server_url + resized_path, _headers(server_token), HTTPClient.METHOD_GET)
 	if error != OK:
 		cancel_poster()
 		poster_failed.emit(request_id)
