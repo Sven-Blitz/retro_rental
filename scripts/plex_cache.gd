@@ -35,6 +35,9 @@ func put_entry(key: String, kind: String, data: PackedByteArray) -> bool:
 	if scope.is_empty() or data.is_empty():
 		return false
 	var path := _path(key, kind)
+	var disk := DirAccess.open(directory)
+	if disk == null or disk.get_space_left() < data.size() + 536870912:
+		return false
 	var file := FileAccess.open(path, FileAccess.WRITE)
 	if not file:
 		return false
