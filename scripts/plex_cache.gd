@@ -4,13 +4,17 @@ const MAX_BYTES := 67108864
 const MAX_FILES := 256
 const MAX_ENTRY := 5242880
 var directory := "user://plex_cache_v1"
-var poster_directory := "user://plex_posters_v2"
+var poster_directory := "user://plex_posters_v3"
 var scope := ""
 
 func configure(identity: String) -> void:
 	scope = identity.sha256_text()
 	DirAccess.make_dir_recursive_absolute(directory)
 	DirAccess.make_dir_recursive_absolute(poster_directory)
+	if poster_directory == "user://plex_posters_v3":
+		for name in DirAccess.get_files_at("user://plex_posters_v2"):
+			if name.begins_with(scope + "_") and name.ends_with(".cache"):
+				DirAccess.remove_absolute("user://plex_posters_v2/" + name)
 
 func _path(key: String, kind: String) -> String:
 	var root := poster_directory if kind == "poster" else directory
