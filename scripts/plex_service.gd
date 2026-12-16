@@ -281,7 +281,8 @@ func _store_cached_metadata(path: String) -> Array:
 		return [false, null]
 	if reply[0] and reply[1] is Dictionary and reply[1].get("MediaContainer") is Dictionary:
 		var sanitized := _sanitize_container(reply[1]["MediaContainer"])
-		cache.put_entry(cache_key, "metadata", JSON.stringify({"MediaContainer": sanitized}).to_utf8_buffer())
+		if not cache.put_entry(cache_key, "metadata", JSON.stringify({"MediaContainer": sanitized}).to_utf8_buffer()):
+			return [false, null, 0]
 		return [true, {"MediaContainer": sanitized}]
 	return reply
 
@@ -360,7 +361,7 @@ func load_store_inventory(libraries: Array) -> void:
 					if (group_total >= 0 and item_offset >= group_total) or (group_total < 0 and group_batch.size() < PAGE_SIZE):
 						break
 				if not group_items.is_empty():
-					collections.append({"title": str(collection.get("title", "Collection")), "items": group_items})
+					collections.append({"title": str(collection.get("title", "Collection")), "items": group_items, "thumb": collection.get("thumb", ""), "art": collection.get("art", "")})
 			collection_offset += batch.size()
 			var collection_total := int(listed.get("totalSize", -1))
 			if (collection_total >= 0 and collection_offset >= collection_total) or (collection_total < 0 and batch.size() < PAGE_SIZE):
@@ -480,7 +481,7 @@ func load_poster(path: String, request_id: int) -> void:
 	poster_request = req
 	req.timeout = 10.0
 	req.max_redirects = 0
-	req.body_size_limit = 5242880
+	req.body_size_limit = -1
 	add_child(req)
 	var error := req.request(server_url + path, _headers(server_token), HTTPClient.METHOD_GET)
 	if error != OK:
@@ -582,9 +583,9 @@ func _sanitize_container(source: Dictionary) -> Dictionary:
 			if not item is Dictionary:
 				continue
 			var filtered := {}
-			for key in ["key", "title", "type", "ratingKey", "year", "summary", "thumb", "index", "parentIndex", "grandparentTitle", "addedAt", "originallyAvailableAt"]:
+			for key in ["key", "title", "type", "ratingKey", "year", "summary", "thumb", "art", "rating", "audienceRating", "contentRating", "duration", "parentRatingKey", "grandparentRatingKey", "index", "parentIndex", "grandparentTitle", "addedAt", "originallyAvailableAt"]:
 				if item.has(key):
-					filtered[key] = str(item[key]).split("?")[0] if key == "thumb" else item[key]
+					filtered[key] = str(item[key]).split("?")[0] if key in ["thumb", "art"] else item[key]
 			var genres: Array = []
 			if item.get("Genre") is Array:
 				for genre in item["Genre"]:
