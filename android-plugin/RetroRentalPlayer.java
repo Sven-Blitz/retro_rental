@@ -2,6 +2,14 @@ package com.svenblitz.retrorental;
 
 import android.app.Activity;
 import android.app.Dialog;
+import android.app.Application;
+import android.os.Bundle;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import androidx.media3.common.MediaItem;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
@@ -74,6 +82,27 @@ final class RetroRentalPlayer extends Dialog {
     private final PlexPlaybackProgress progress;
     private final LocalPlaybackBookmark bookmark;
     private final int resumePosition;
+    private final Activity activity;
+    private final PlexSubtitleSearch subtitleSearch;
+    private final List<MediaItem.SubtitleConfiguration> activeSubtitles;
+    private final ExecutorService subtitleWorker = Executors.newSingleThreadExecutor();
+    private Future<?> subtitleTask;
+    private int subtitleGeneration;
+    private boolean subtitleWorkflow;
+    private boolean resumeAfterSubtitleSearch;
+    private String pendingSubtitleLabel = "";
+    private boolean lifecycleRegistered;
+    private boolean replacingMedia;
+    private boolean playbackInitializing;
+    private final Application.ActivityLifecycleCallbacks lifecycle = new Application.ActivityLifecycleCallbacks() {
+        @Override public void onActivityCreated(Activity a, Bundle b) {}
+        @Override public void onActivityStarted(Activity a) {}
+        @Override public void onActivityResumed(Activity a) {}
+        @Override public void onActivityPaused(Activity a) { if (a == activity) checkpointAndPause(); }
+        @Override public void onActivityStopped(Activity a) { if (a == activity) checkpointAndPause(); }
+        @Override public void onActivitySaveInstanceState(Activity a, Bundle b) { if (a == activity) checkpointAndPause(); }
+        @Override public void onActivityDestroyed(Activity a) { if (a == activity) dismiss(); }
+    };
     private long lastBookmarkWrite;
     private String choiceMode = "";
     private View choiceOrigin;
@@ -97,10 +126,17 @@ final class RetroRentalPlayer extends Dialog {
 
     RetroRentalPlayer(Activity activity, PlaybackRequest request, String token, Runnable release) {
         super(activity, android.R.style.Theme_Material_NoActionBar_Fullscreen);
+        this.activity = activity;
         this.request = request;
+        this.subtitleSearch = new PlexSubtitleSearch(request, token);
+        this.activeSubtitles = new ArrayList<>(request.subtitles);
         this.progress = new PlexPlaybackProgress(request, token);
         this.bookmark = new LocalPlaybackBookmark(activity, request.scope, request.ratingKey, request.viewCount);
-        this.resumePosition = bookmark.resolve(request.resumeMs, request.durationMs, request.viewedAt);
+        int saved = bookmark.resolve(request.resumeMs, request.durationMs, request.viewedAt);
+        // A user explicitly selecting Resume may have seen a valid preview just
+        // before Plex changed metadata during a stop. Preserve that selection.
+        this.resumePosition = saved > 0 ? saved :
+                ("resume".equals(request.resumeMode) ? PlaybackMath.resumePosition(request.previewMs, request.durationMs) : 0);
         this.lastDuration = request.durationMs;
         String title = request.title;
         this.release = release;
@@ -258,6 +294,8 @@ final class RetroRentalPlayer extends Dialog {
 
     void open() {
         show();
+        activity.getApplication().registerActivityLifecycleCallbacks(lifecycle);
+        lifecycleRegistered = true;
         Window window = getWindow();
         if (window != null) {
             window.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
@@ -265,7 +303,16 @@ final class RetroRentalPlayer extends Dialog {
                             WindowManager.LayoutParams.FLAG_FULLSCREEN);
         }
         exit.requestFocus();
-        if (resumePosition > 0) {
+        if ("restart".equals(request.resumeMode)) {
+            startAt(0);
+        } else if ("resume".equals(request.resumeMode) && resumePosition > 0) {
+            startAt(resumePosition);
+        } else if ("resume".equals(request.resumeMode)) {
+            openChooser("resume", "No saved position available");
+            addChoice("Start from beginning", () -> startAt(0), true);
+            addChoice("Exit playback", this::dismiss, false);
+            choiceRows.getChildAt(0).requestFocus();
+        } else if (resumePosition > 0) {
             openChooser("resume", "Continue watching?");
             addChoice("Resume from " + PlaybackMath.timeLabel(resumePosition), () -> startAt(resumePosition), true);
             addChoice("Start from beginning", () -> startAt(0), false);
@@ -278,6 +325,8 @@ final class RetroRentalPlayer extends Dialog {
 
     private void startAt(int offset) {
         if (released || player != null) return;
+        lastPosition = offset;
+        playbackInitializing = true;
         choicePanel.setVisibility(View.GONE);
         choiceMode = "";
         chrome.setVisibility(View.VISIBLE);
@@ -305,6 +354,8 @@ final class RetroRentalPlayer extends Dialog {
                         sendProgress(playRequested ? "buffering" : "paused", true);
                     } else if (state == Player.STATE_READY) {
                         boolean first = !prepared;
+                        playbackInitializing = false;
+                        replacingMedia = false;
                         prepared = true;
                         buffering = false;
                         hideMessage();
@@ -315,7 +366,7 @@ final class RetroRentalPlayer extends Dialog {
                         if (startedPlayback) {
                             int duration = durationMs();
                             completedPlayback = true;
-                            bookmark.save(duration, duration);
+                            bookmark.save(0, duration, true);
                             progress.report("stopped", duration, duration);
                         }
                         dismiss();
@@ -338,7 +389,10 @@ final class RetroRentalPlayer extends Dialog {
                     if (!playWhenReady) sendProgress("paused", true);
                 }
                 @Override public void onTracksChanged(Tracks tracks) {
-                    if (!released && !failed) refreshControls();
+                    if (!released && !failed) {
+                        activatePendingSubtitle(tracks);
+                        refreshControls();
+                    }
                 }
                 @Override public void onPlayerError(PlaybackException error) { showFailure(); }
             });
@@ -353,8 +407,8 @@ final class RetroRentalPlayer extends Dialog {
     }
 
     private void openChooser(String mode, String title) {
+        if (choiceMode.isEmpty()) choiceOrigin = getCurrentFocus();
         choiceMode = mode;
-        choiceOrigin = getCurrentFocus();
         handler.removeCallbacks(hideControls);
         choiceTitle.setText(title);
         choiceRows.removeAllViews();
@@ -377,9 +431,17 @@ final class RetroRentalPlayer extends Dialog {
             dismiss();
             return;
         }
+        cancelSubtitleTask();
+        boolean resumeSearch = subtitleWorkflow && resumeAfterSubtitleSearch;
+        subtitleWorkflow = false;
+        resumeAfterSubtitleSearch = false;
         choiceMode = "";
         choicePanel.setVisibility(View.GONE);
         chrome.setVisibility(View.VISIBLE);
+        if (resumeSearch && player != null && !failed && !released) {
+            playRequested = true;
+            player.setPlayWhenReady(true);
+        }
         if (buffering) showMessage("Buffering…", true);
         if (choiceOrigin != null && choiceOrigin.isEnabled()) choiceOrigin.requestFocus();
         else play.requestFocus();
@@ -452,12 +514,168 @@ final class RetroRentalPlayer extends Dialog {
             }
         }
         if (ordinal == 0) {
-            TextView none = label(text ? "No compatible subtitles. Exit playback and use Find subtitles on the title page." : "No compatible audio tracks are available.", 17, MUTED);
+            TextView none = label(text ? "No compatible subtitles are available." : "No compatible audio tracks are available.", 17, MUTED);
             none.setPadding(0, dp(12), 0, dp(12));
             choiceRows.addView(none);
         }
+        if (text && subtitleSearch.available()) {
+            addChoice(ordinal == 0 ? "Find subtitles online" : "Find more subtitles online", this::showSubtitleLanguages, ordinal == 0);
+        }
         addChoice("Cancel", this::closeChooser, false);
-        choiceRows.getChildAt(0).requestFocus();
+        choiceRows.getChildAt(text && ordinal == 0 && subtitleSearch.available() ?
+                choiceRows.getChildCount() - 2 : 0).requestFocus();
+    }
+
+    private void cancelSubtitleTask() {
+        subtitleGeneration++;
+        if (subtitleTask != null) { subtitleTask.cancel(true); subtitleTask = null; }
+    }
+
+    private void showSubtitleLanguages() {
+        if (released || failed || player == null) return;
+        cancelSubtitleTask();
+        if (!subtitleWorkflow) {
+            subtitleWorkflow = true;
+            resumeAfterSubtitleSearch = playRequested;
+            playRequested = false;
+            player.setPlayWhenReady(false);
+            sendProgress("paused", true);
+        }
+        openChooser("subtitle_language", "Find subtitles online — language");
+        String[][] languages = {{"English","en"},{"Spanish","es"},{"French","fr"},{"German","de"},
+                {"Italian","it"},{"Portuguese","pt"},{"Japanese","ja"},{"Korean","ko"},{"Chinese","zh"},
+                {"Arabic","ar"},{"Russian","ru"},{"Hindi","hi"},{"Dutch","nl"},{"Polish","pl"},{"Swedish","sv"}};
+        String preferred = Locale.getDefault().getLanguage();
+        int focus = 0;
+        for (int i=0; i<languages.length; i++) {
+            String[] language = languages[i];
+            if (preferred.equals(language[1])) focus = i;
+            addChoice(language[0], () -> searchSubtitleLanguage(language[1]), preferred.equals(language[1]));
+        }
+        addChoice("Cancel", this::closeChooser, false);
+        choiceRows.getChildAt(focus).requestFocus();
+    }
+
+    private void subtitleMessage(String text) {
+        TextView info = label(text, 17, MUTED);
+        info.setPadding(0, dp(12), 0, dp(12));
+        choiceRows.addView(info);
+    }
+
+    private void showSubtitleProblem(String caption) {
+        openChooser("subtitle_results", "Find subtitles online");
+        subtitleMessage(caption);
+        addChoice("Choose language / retry", this::showSubtitleLanguages, true);
+        addChoice("Return to playback", this::closeChooser, false);
+        choiceRows.getChildAt(1).requestFocus();
+    }
+
+    private boolean currentSubtitleTask(int generation) {
+        return !released && !failed && generation == subtitleGeneration &&
+                subtitleWorkflow && player != null;
+    }
+
+    private void searchSubtitleLanguage(String language) {
+        cancelSubtitleTask();
+        int generation = subtitleGeneration;
+        openChooser("subtitle_search", "Searching Plex subtitles…");
+        subtitleMessage("Looking for matching releases through Plex.");
+        addChoice("Cancel", this::closeChooser, false);
+        choiceRows.getChildAt(1).requestFocus();
+        subtitleTask = subtitleWorker.submit(() -> {
+            try {
+                List<PlexSubtitleSearch.Match> matches = subtitleSearch.search(language);
+                handler.post(() -> {
+                    if (!currentSubtitleTask(generation)) return;
+                    openChooser("subtitle_results", "Choose a matching subtitle");
+                    if (matches.isEmpty()) subtitleMessage("No compatible subtitle matches found.");
+                    for (PlexSubtitleSearch.Match match : matches)
+                        addChoice(match.caption(), () -> downloadSubtitle(match), false);
+                    addChoice("Change language", this::showSubtitleLanguages, matches.isEmpty());
+                    addChoice("Cancel", this::closeChooser, false);
+                    choiceRows.getChildAt(matches.isEmpty() ? 1 : 0).requestFocus();
+                });
+            } catch (Exception error) {
+                handler.post(() -> {
+                    if (currentSubtitleTask(generation)) showSubtitleProblem("Plex subtitle search unavailable. Check server access and try again.");
+                });
+            }
+        });
+    }
+
+    private void downloadSubtitle(PlexSubtitleSearch.Match match) {
+        cancelSubtitleTask();
+        int generation = subtitleGeneration;
+        openChooser("subtitle_download", "Downloading subtitle…");
+        subtitleMessage("Waiting for Plex to attach the selected subtitle.");
+        addChoice("Cancel", this::closeChooser, false);
+        choiceRows.getChildAt(1).requestFocus();
+        subtitleTask = subtitleWorker.submit(() -> {
+            try {
+                PlexSubtitleSearch.Match attached = subtitleSearch.download(match);
+                handler.post(() -> {
+                    if (currentSubtitleTask(generation)) applyDownloadedSubtitle(attached);
+                });
+            } catch (Exception error) {
+                handler.post(() -> {
+                    if (currentSubtitleTask(generation)) showSubtitleProblem("Subtitle download could not be confirmed. Try another match or return to playback.");
+                });
+            }
+        });
+    }
+
+    private void applyDownloadedSubtitle(PlexSubtitleSearch.Match match) {
+        if (player == null || released || failed) return;
+        int position = effectivePosition();
+        boolean resumeAfter = resumeAfterSubtitleSearch;
+        // Keep the current playback position before changing the source.
+        lastPosition = position;
+        bookmark.save(position, durationMs(), true);
+        MediaItem.SubtitleConfiguration selected = match.configuration(request.server);
+        activeSubtitles.removeIf(existing -> existing.uri.equals(selected.uri));
+        activeSubtitles.add(selected);
+        pendingSubtitleLabel = match.trackLabel();
+        replacingMedia = true;
+        playbackInitializing = true;
+        prepared = false;
+        buffering = true;
+        // Closing the chooser must not start the old source before replacement.
+        resumeAfterSubtitleSearch = false;
+        closeChooser();
+        showMessage("Loading downloaded subtitle…", true);
+        try {
+            player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon()
+                    .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+                    .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                    .setPreferredTextLanguage(match.language.isEmpty() ? null : match.language)
+                    .build());
+            MediaItem updated = new MediaItem.Builder().setUri(request.uri)
+                    .setSubtitleConfigurations(activeSubtitles).build();
+            player.setMediaItem(updated, position);
+            playRequested = resumeAfter;
+            player.setPlayWhenReady(resumeAfter);
+            player.prepare();
+        } catch (RuntimeException error) {
+            playbackInitializing = false;
+            replacingMedia = false;
+            showFailure();
+        }
+    }
+
+    private void activatePendingSubtitle(Tracks tracks) {
+        if (pendingSubtitleLabel.isEmpty()) return;
+        for (Tracks.Group group : tracks.getGroups()) {
+            if (group.getType() != C.TRACK_TYPE_TEXT) continue;
+            for (int i=0; i<group.length; i++) {
+                if (group.isTrackSupported(i) && pendingSubtitleLabel.equals(group.getTrackFormat(i).label)) {
+                    pendingSubtitleLabel = "";
+                    player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon()
+                            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                            .setOverrideForType(new TrackSelectionOverride(group.getMediaTrackGroup(), i)).build());
+                    return;
+                }
+            }
+        }
     }
 
     private int durationMs() {
@@ -468,22 +686,35 @@ final class RetroRentalPlayer extends Dialog {
     }
 
     private void sendProgress(String state, boolean force) {
-        if (!startedPlayback || completedPlayback || player == null) return;
+        if (completedPlayback || player == null || (!startedPlayback && !prepared)) return;
         int duration = durationMs();
-        if (duration <= 0) return;
+        // While reloading/taking focus, Media3 may briefly expose a zero
+        // position; never let that erase the last confirmed checkpoint.
         int current = PlaybackMath.boundedTime(player.getCurrentPosition());
-        if (failed && current == 0) current = lastPosition;
+        current = PlaybackMath.checkpointPosition(current, lastPosition);
+        if (playbackInitializing && !startedPlayback) return;
         lastPosition = current;
         long now = android.os.SystemClock.uptimeMillis();
-        if (force || now - lastBookmarkWrite >= 5000) {
-            bookmark.save(current, duration);
+        boolean durable = force && ("paused".equals(state) || "stopped".equals(state));
+        if (force || now - lastBookmarkWrite >= 2000) {
+            bookmark.save(current, duration, durable);
             lastBookmarkWrite = now;
         }
+        if (duration <= 0) return;
         if (!force && state.equals(lastState) && now - lastReport < 10000) return;
-        if (force && state.equals(lastState) && now - lastReport < 500) return;
+        if (force && state.equals(lastState) && now - lastReport < 500 && !"stopped".equals(state)) return;
         lastReport = now;
         lastState = state;
         progress.report(state, current, duration);
+    }
+
+    private void checkpointAndPause() {
+        if (released || player == null || completedPlayback) return;
+        if (subtitleWorkflow) resumeAfterSubtitleSearch = false;
+        sendProgress("paused", true);
+        playRequested = false;
+        player.setPlayWhenReady(false);
+        refreshControls();
     }
 
     private int dp(int amount) {
@@ -616,6 +847,7 @@ final class RetroRentalPlayer extends Dialog {
     private void seekTo(int target) {
         if (!seekable()) return;
         int position = PlaybackMath.seekTarget(target, 0, durationMs());
+        lastPosition = position;
         player.seekTo(position);
         seek.setProgress(position);
         elapsed.setText(PlaybackMath.timeLabel(position));
@@ -740,12 +972,8 @@ final class RetroRentalPlayer extends Dialog {
         super.onWindowFocusChanged(hasFocus);
         if (hasFocus) {
             receivedFocus = true;
-        } else if (receivedFocus && !released && !failed && playRequested) {
-            // Going Home, locking the phone or changing apps should not keep playing audio,
-            // even if the player was still preparing when the window lost focus.
-            playRequested = false;
-            if (player != null) player.setPlayWhenReady(false);
-            refreshControls();
+        } else if (receivedFocus && !released && !failed) {
+            checkpointAndPause();
             revealControls(false);
         }
     }
@@ -754,6 +982,12 @@ final class RetroRentalPlayer extends Dialog {
         if (released) return;
         sendProgress("stopped", true);
         released = true;
+        cancelSubtitleTask();
+        subtitleWorker.shutdownNow();
+        if (lifecycleRegistered) {
+            activity.getApplication().unregisterActivityLifecycleCallbacks(lifecycle);
+            lifecycleRegistered = false;
+        }
         handler.removeCallbacksAndMessages(null);
         try {
             video.setPlayer(null);
@@ -765,13 +999,18 @@ final class RetroRentalPlayer extends Dialog {
         }
     }
 
+    @Override protected void onStop() {
+        checkpointAndPause();
+        super.onStop();
+    }
+
     @Override public void onBackPressed() {
         if (!choiceMode.isEmpty()) closeChooser();
         else dismiss();
     }
 
     @Override public void dismiss() {
-        try { super.dismiss(); }
-        finally { cleanUp(); }
+        try { cleanUp(); }
+        finally { super.dismiss(); }
     }
 }

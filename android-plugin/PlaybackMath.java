@@ -17,19 +17,45 @@ final class PlaybackMath {
     }
 
     static int resumePosition(int offset, int duration) {
-        // Unknown length is permitted when Plex supplies a valid offset.
-        if (offset < 5000) return 0;
-        return duration <= 0 || (offset < duration - 5000 && offset < duration * 0.95) ? offset : 0;
+        // Only explicit completion clears progress. Even a short viewing session
+        // or a stop during credits should be resumable.
+        if (offset < 1000) return 0;
+        return duration <= 0 || offset < duration ? offset : 0;
     }
 
     static int resolveResume(int serverOffset, int serverDuration, int serverViewCount, long serverViewedAt,
                              int localOffset, int localDuration, int localViewCount, long savedAt, long now) {
         int server = resumePosition(serverOffset, serverDuration);
-        // Prefer newer server activity (e.g. watched on another device). Otherwise
-        // use the latest local checkpoint, including a zero tombstone after completion.
-        if (savedAt <= 0 || savedAt > now + 10 || now - savedAt > 90L * 86400 ||
-                serverViewCount > localViewCount || serverViewedAt > savedAt + 5) return server;
-        return resumePosition(localOffset, serverDuration > 0 ? serverDuration : localDuration);
+        if (savedAt <= 0 || savedAt > now + 86400 || now - savedAt > 90L * 86400) return server;
+        int local = resumePosition(localOffset, localDuration > 0 ? localDuration : serverDuration);
+        // Plex can update lastViewedAt and even viewCount when this same session
+        // stops. A zero server offset alone is NOT evidence of completion.
+        boolean clearlyNewer = serverViewedAt > savedAt + 120;
+        if (clearlyNewer && (server > 0 || serverViewCount > localViewCount)) return server;
+        return local;
+    }
+
+    static int checkpointPosition(int currentPosition, int confirmedPosition) {
+        // A source/renderer can momentarily report zero as it is torn down.
+        // Explicit seek-to-zero resets confirmedPosition before calling this.
+        return currentPosition > 0 ? currentPosition : Math.max(0, confirmedPosition);
+    }
+
+    static boolean validRatingKey(String key) {
+        return key != null && key.matches("[1-9][0-9]*");
+    }
+
+    static boolean validStreamPath(String path) {
+        return path != null && path.matches("/library/streams/[1-9][0-9]*");
+    }
+
+    static boolean subtitleMatch(String requestedTitle, String requestedLanguage, String currentTitle,
+                                 String currentLanguage, boolean selected, boolean alreadyPresent) {
+        boolean sameTitle = requestedTitle != null && !requestedTitle.isEmpty() && requestedTitle.equals(currentTitle);
+        boolean sameLanguage = requestedLanguage == null || requestedLanguage.isEmpty() ||
+                requestedLanguage.equalsIgnoreCase(currentLanguage);
+        return (sameTitle && (!alreadyPresent || selected)) ||
+                (!alreadyPresent && selected && sameLanguage);
     }
 
     static String timelinePath(String key, String state, int time, int duration) {

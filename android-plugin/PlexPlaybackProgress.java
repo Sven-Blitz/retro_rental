@@ -21,7 +21,7 @@ final class PlexPlaybackProgress {
     }
 
     synchronized void report(String state, int time, int duration) {
-        if (request.ratingKey.isEmpty() || stopped) return;
+        if (request.ratingKey.isEmpty() || request.clientId.isEmpty() || stopped) return;
         String path = PlaybackMath.timelinePath(request.ratingKey, state, time, duration);
         if (path.isEmpty()) return;
         // Coalesce rapid seeks/pauses to the newest state, including final stop.

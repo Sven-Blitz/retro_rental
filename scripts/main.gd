@@ -421,7 +421,8 @@ func _ready() -> void:
 		_plex_back()
 		assert(plex_screen == "page", "Back did not return to titles")
 		_show_details({"type": "movie", "ratingKey": 42.0, "title": "Example", "viewOffset": 120000, "duration": 600000})
-		assert(resume_button.text == "Resume from 2:00" and is_instance_valid(subtitle_panel), "Resume / subtitle entry points missing")
+		assert(resume_button.text == "Resume from 2:00" and not resume_button.disabled and watch_button.text == "Start from beginning", "Separate Resume and restart actions missing")
+		assert(plex_list.find_children("*", "Button", true, false).filter(func(button): return "subtitle" in button.text.to_lower()).is_empty(), "Subtitle search must only be in playback")
 		_show_title_check({"title": "Example", "originalTitle": "Original", "titleSort": "Example"})
 		assert(title_check_label.text.contains("Live Plex title: Example"), "Live title comparison missing")
 		_show_details({"type": "show", "ratingKey": "9", "title": "Example show"})
@@ -1096,15 +1097,11 @@ func _clear_plex_list() -> void:
 	playback_status = null
 	playback_requesting = false
 	resume_button = null
+	watch_button = null
+	resume_position = 0
 	resume_preview = {}
 	resume_key = ""
 	resume_kind = ""
-	subtitle_panel = null
-	subtitle_status = null
-	subtitle_results = null
-	subtitle_language = null
-	subtitle_busy = false
-	subtitle_selected_path = ""
 	tv_thumb_queue.clear()
 	tv_thumb_button = null
 	page_preloading = false
@@ -1614,16 +1611,20 @@ func _show_details(item: Dictionary, from_store: bool = false) -> void:
 		content.add_child(genre_line)
 	var primary: Button
 	if kind in ["movie", "episode"] and key.is_valid_int():
-		primary = _browse_button("Watch movie" if kind == "movie" else "Watch episode", _play_selected_media.bind(key, false), content)
+		resume_button = _browse_button("Resume playback", _play_selected_media.bind(key, false, "resume"), content)
+		watch_button = _browse_button("Watch movie" if kind == "movie" else "Watch episode", _play_selected_media.bind(key, false, "restart"), content)
+		primary = watch_button
 		playback_status = Label.new()
 		playback_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		content.add_child(playback_status)
-		resume_button = primary
 		resume_preview = item.duplicate()
 		resume_key = key
 		resume_kind = kind
 		_update_resume_button()
-		_add_subtitle_panel(content, key)
+		if not resume_button.disabled:
+			primary = resume_button
+		resume_button.focus_neighbor_top = resume_button.get_path_to(back_button)
+		resume_button.focus_neighbor_bottom = resume_button.get_path_to(watch_button)
 		if not ("--smoke-test" in OS.get_cmdline_user_args()):
 			_refresh_resume_preview.call_deferred(key, playback_status)
 	elif kind in ["show", "season"] and key.is_valid_int():
@@ -2358,15 +2359,11 @@ func _artwork_profile_report() -> String:
 var playback_status: Label
 var playback_requesting := false
 var resume_button: Button
+var watch_button: Button
+var resume_position := 0
 var resume_preview: Dictionary = {}
 var resume_key := ""
 var resume_kind := ""
-var subtitle_panel: VBoxContainer
-var subtitle_status: Label
-var subtitle_results: VBoxContainer
-var subtitle_language: OptionButton
-var subtitle_busy := false
-var subtitle_selected_path := ""
 
 func _playback_caption(item: Dictionary, trailer: bool) -> String:
 	var title := str(item.get("title", "")).strip_edges()
@@ -2426,7 +2423,7 @@ func _resume_descriptor(item: Dictionary, media: Dictionary = {}, part: Dictiona
 		"viewed_at": _playback_milliseconds(item.get("lastViewedAt", 0))}
 
 func _resume_offset(offset: int, duration: int) -> int:
-	return offset if offset >= 5000 and (duration <= 0 or (offset < duration - 5000 and offset < duration * 0.95)) else 0
+	return offset if offset >= 1000 and (duration <= 0 or offset < duration) else 0
 
 func _resume_time_label(ms: int) -> String:
 	var seconds := int(ms / 1000.0)
@@ -2438,21 +2435,53 @@ func _update_resume_button() -> void:
 		return
 	var descriptor := _resume_descriptor(resume_preview)
 	var media = resume_preview.get("Media", [])
-	if media is Array and not media.is_empty() and media[0] is Dictionary:
-		var parts = media[0].get("Part", [])
-		if parts is Array and not parts.is_empty() and parts[0] is Dictionary:
-			if parts.size() != 1:
-				resume_button.text = "Watch movie" if resume_kind == "movie" else "Watch episode"
-				return
-			descriptor = _resume_descriptor(resume_preview, media[0], parts[0])
+	if media is Array and not media.is_empty():
+		var has_known_parts := false
+		var single_part := false
+		for entry in media:
+			if not entry is Dictionary:
+				continue
+			var parts = entry.get("Part", [])
+			if not parts is Array or parts.is_empty():
+				continue
+			has_known_parts = true
+			if parts.size() == 1 and parts[0] is Dictionary:
+				single_part = true
+				descriptor = _resume_descriptor(resume_preview, entry, parts[0])
+				break
+		if has_known_parts and not single_part:
+			_set_resume_display(0)
+			return
 	var position := _resume_offset(descriptor["resume_ms"], descriptor["duration_ms"])
 	if Engine.has_singleton("RetroRentalVault"):
 		var vault = Engine.get_singleton("RetroRentalVault")
 		if vault.has_method("previewResume"):
-			position = vault.previewResume(plex.cache.scope, resume_key, JSON.stringify(descriptor))
-	var caption := "Resume from " + _resume_time_label(position) if position > 0 else ("Watch movie" if resume_kind == "movie" else "Watch episode")
+			position = vault.previewResume(_playback_scope(), resume_key, JSON.stringify(descriptor))
+	_set_resume_display(position)
+
+func _playback_scope() -> String:
+	if not plex.cache.scope.is_empty():
+		return plex.cache.scope
+	# Keep the private identity stable even if catalog caching is unavailable.
+	if not plex.server_url.is_empty() and not plex.server_token.is_empty():
+		return (plex.server_url + ":" + plex.server_token.sha256_text()).sha256_text()
+	return ""
+
+func _set_resume_display(position: int) -> void:
+	var had_progress := resume_position > 0
+	resume_position = position
+	var has_progress := position > 0
+	resume_button.disabled = not has_progress
+	var caption := "Resume from " + _resume_time_label(position) if has_progress else "Resume (no saved position)"
 	if resume_button.text != caption:
 		resume_button.text = caption
+	if is_instance_valid(watch_button):
+		var watch_caption := "Start from beginning" if has_progress else ("Watch movie" if resume_kind == "movie" else "Watch episode")
+		if watch_button.text != watch_caption:
+			watch_button.text = watch_caption
+		if had_progress != has_progress:
+			RetroTheme.button(resume_button, has_progress)
+			RetroTheme.button(watch_button, not has_progress)
 
 func _detail_request_current(status: Label, server: String, token: String) -> bool:
 	return is_instance_valid(status) and status == playback_status and plex_panel.visible and plex_screen in ["detail", "store_detail", "tv_episode"] and server == plex.server_url and token == plex.server_token
@@ -2467,7 +2496,7 @@ func _metadata_item(result: Array, key: String) -> Dictionary:
 	if not entries is Array or entries.is_empty() or not entries[0] is Dictionary:
 		return {}
 	var item: Dictionary = entries[0]
-	if _plex_rating_key(item.get("ratingKey", "")) != key:
+	if _plex_rating_key(item.get("ratingKey", key)) != key:
 		return {}
 	return item
 
@@ -2483,161 +2512,6 @@ func _refresh_resume_preview(key: String, status: Label) -> void:
 	if not item.is_empty():
 		resume_preview = item
 		_update_resume_button()
-
-func _add_subtitle_panel(content: VBoxContainer, key: String) -> void:
-	_browse_button("Find subtitles", _toggle_subtitle_panel, content)
-	subtitle_panel = VBoxContainer.new()
-	subtitle_panel.add_theme_constant_override("separation", 8)
-	content.add_child(subtitle_panel)
-	subtitle_language = OptionButton.new()
-	subtitle_language.custom_minimum_size.y = 48
-	subtitle_language.add_theme_font_size_override("font_size", 20)
-	for language in [["English", "en"], ["Spanish", "es"], ["French", "fr"], ["German", "de"], ["Italian", "it"], ["Portuguese", "pt"], ["Japanese", "ja"], ["Korean", "ko"], ["Chinese", "zh"], ["Arabic", "ar"], ["Russian", "ru"], ["Hindi", "hi"], ["Dutch", "nl"], ["Polish", "pl"], ["Swedish", "sv"]]:
-		subtitle_language.add_item(language[0])
-		subtitle_language.set_item_metadata(subtitle_language.item_count - 1, language[1])
-	var locale := OS.get_locale_language()
-	for index in range(subtitle_language.item_count):
-		if subtitle_language.get_item_metadata(index) == locale:
-			subtitle_language.select(index)
-			break
-	subtitle_panel.add_child(subtitle_language)
-	_browse_button("Search Plex subtitles", _search_subtitles.bind(key), subtitle_panel)
-	subtitle_status = Label.new()
-	subtitle_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	subtitle_status.text = "Choose a language to search OpenSubtitles through Plex."
-	subtitle_panel.add_child(subtitle_status)
-	subtitle_results = VBoxContainer.new()
-	subtitle_panel.add_child(subtitle_results)
-	subtitle_panel.hide()
-
-func _toggle_subtitle_panel() -> void:
-	if is_instance_valid(subtitle_panel):
-		subtitle_panel.visible = not subtitle_panel.visible
-		if subtitle_panel.visible:
-			subtitle_language.grab_focus()
-
-func _clear_subtitle_results() -> void:
-	if is_instance_valid(subtitle_results):
-		for child in subtitle_results.get_children():
-			subtitle_results.remove_child(child)
-			child.queue_free()
-
-func _subtitle_candidates(container: Dictionary) -> Array[Dictionary]:
-	var candidates: Array[Dictionary] = []
-	var seen := {}
-	for stream in _external_subtitle_sources(container):
-		if seen.has(stream["path"]):
-			continue
-		seen[stream["path"]] = true
-		candidates.append(stream)
-	return candidates
-
-func _search_subtitles(key: String) -> void:
-	if subtitle_busy or playback_requesting or not is_instance_valid(subtitle_status):
-		return
-	var status := playback_status
-	var server: String = plex.server_url
-	var token: String = plex.server_token
-	if not _detail_request_current(status, server, token) or server.is_empty():
-		return
-	var language := str(subtitle_language.get_item_metadata(subtitle_language.selected))
-	subtitle_busy = true
-	_clear_subtitle_results()
-	subtitle_status.text = "Searching Plex for subtitles…"
-	var result: Array = await plex._request(server + "/library/metadata/" + key + "/subtitles?language=" + language.uri_encode() + "&hearingImpaired=0&forced=0", HTTPClient.METHOD_GET, token)
-	if not _detail_request_current(status, server, token):
-		return
-	subtitle_busy = false
-	if not result[0] or not result[1] is Dictionary:
-		subtitle_status.text = "Plex subtitle search unavailable. Check server access and try again."
-		return
-	var container = result[1].get("MediaContainer", {})
-	if not container is Dictionary:
-		subtitle_status.text = "No subtitle results returned."
-		return
-	var matches := _subtitle_candidates(container)
-	subtitle_status.text = "No compatible matches found." if matches.is_empty() else "Select a matching release to download."
-	for candidate in matches:
-		var name := str(candidate["release"]).strip_edges()
-		if name.is_empty():
-			name = str(candidate["label"])
-		if name.is_empty():
-			name = "Subtitle"
-		var label := "%s • %s" % [name.left(100), str(candidate["codec"]).to_upper()]
-		var button := _browse_button(label, _download_subtitle.bind(key, candidate), subtitle_results)
-		button.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-
-func _item_subtitles(item: Dictionary) -> Array[Dictionary]:
-	var streams: Array[Dictionary] = []
-	for source in _playback_sources({"Metadata": [item]}, false):
-		streams.append_array(source["subtitles"])
-	return streams
-
-func _attached_subtitle(before: Dictionary, streams: Array[Dictionary], candidate: Dictionary) -> String:
-	for stream in streams:
-		var path := str(stream["path"])
-		var same_release: bool = not str(candidate["release"]).is_empty() and candidate["release"] == stream["release"]
-		var same_language: bool = candidate["language"] == stream["language"] or str(candidate["language"]).is_empty()
-		if same_release and (not before.has(path) or stream["selected"]):
-			return path
-		if not before.has(path) and stream["selected"] and same_language:
-			return path
-	return ""
-
-func _download_subtitle(key: String, candidate: Dictionary) -> void:
-	if subtitle_busy or playback_requesting or not is_instance_valid(subtitle_status):
-		return
-	var path := str(candidate["path"])
-	if not _safe_media_path(path, "/library/streams/"):
-		return
-	var status := playback_status
-	var server: String = plex.server_url
-	var token: String = plex.server_token
-	if not _detail_request_current(status, server, token):
-		return
-	subtitle_busy = true
-	_clear_subtitle_results()
-	subtitle_status.text = "Preparing subtitle download…"
-	var metadata_url := server + "/library/metadata/" + key
-	var previous: Array = await plex._request(metadata_url, HTTPClient.METHOD_GET, token)
-	if not _detail_request_current(status, server, token):
-		return
-	var item := _metadata_item(previous, key)
-	if item.is_empty():
-		subtitle_busy = false
-		subtitle_status.text = "Could not verify the title. Search again to retry."
-		return
-	var before := {}
-	for stream in _item_subtitles(item):
-		before[stream["path"]] = true
-	var download: Array = await plex._request(metadata_url + "/subtitles?key=" + path.uri_encode(), HTTPClient.METHOD_PUT, token)
-	if not _detail_request_current(status, server, token):
-		return
-	if not download[0]:
-		subtitle_busy = false
-		subtitle_status.text = "Plex could not download this match. Search again or choose another."
-		return
-	subtitle_status.text = "Waiting for Plex to attach subtitles…"
-	for attempt in range(8):
-		await get_tree().create_timer(1.0).timeout
-		if not _detail_request_current(status, server, token):
-			return
-		var result: Array = await plex._request(metadata_url, HTTPClient.METHOD_GET, token)
-		if not _detail_request_current(status, server, token):
-			return
-		item = _metadata_item(result, key)
-		if item.is_empty():
-			continue
-		var attached := _attached_subtitle(before, _item_subtitles(item), candidate)
-		if not attached.is_empty():
-			subtitle_selected_path = attached
-			resume_preview = item
-			_update_resume_button()
-			subtitle_busy = false
-			subtitle_status.text = "Subtitle added. Watch to play with subtitles enabled."
-			return
-	subtitle_busy = false
-	subtitle_status.text = "Plex accepted the download, but the subtitle is not confirmed yet. Reopen the title or search again."
 
 func _external_subtitle_sources(part: Dictionary) -> Array[Dictionary]:
 	var result: Array[Dictionary] = []
@@ -2657,7 +2531,7 @@ func _external_subtitle_sources(part: Dictionary) -> Array[Dictionary]:
 			"release": str(stream.get("title", "")), "selected": str(stream.get("selected", false)).to_lower() in ["true", "1", "1.0"]})
 	return result
 
-func _playback_sources(container: Dictionary, trailer: bool) -> Array[Dictionary]:
+func _playback_sources(container: Dictionary, trailer: bool, requested_key: String = "", requested_kind: String = "") -> Array[Dictionary]:
 	var entries = container.get("Metadata", [])
 	var sources: Array[Dictionary] = []
 	if not entries is Array or entries.is_empty() or not entries[0] is Dictionary:
@@ -2692,9 +2566,9 @@ func _playback_sources(container: Dictionary, trailer: bool) -> Array[Dictionary
 				if trailer and str(candidate.get("title", "")).strip_edges().is_empty():
 					caption = _playback_caption(item, true)
 				# Whole-item progress is valid only for one-part movie/episode sources.
-				var kind := str(candidate.get("type", ""))
-				var rating_key := _plex_rating_key(candidate.get("ratingKey", ""))
-				var sync_allowed: bool = not trailer and kind in ["movie", "episode"] and rating_key.is_valid_int() and rating_key.to_int() > 0 and media["Part"].size() == 1
+				var kind := str(candidate.get("type", requested_kind))
+				var rating_key := _plex_rating_key(candidate.get("ratingKey", requested_key))
+				var sync_allowed: bool = not trailer and kind in ["movie", "episode"] and not rating_key.is_empty() and (requested_key.is_empty() or rating_key == requested_key) and media["Part"].size() == 1
 				var progress := _resume_descriptor(candidate, media, part)
 				sources.append({"path": path, "title": caption, "rating_key": rating_key if sync_allowed else "",
 					"duration_ms": progress["duration_ms"], "resume_ms": progress["resume_ms"] if sync_allowed else 0,
@@ -2730,21 +2604,22 @@ func _test_playback_sources() -> void:
 	assert(episode[0]["subtitles"].size() == 1 and episode[0]["subtitles"][0]["path"] == "/library/streams/5", "External subtitle safety or deduplication failed")
 	assert(movies[0]["rating_key"] == "" and trailers[0]["rating_key"] == "" and trailers[0]["resume_ms"] == 0, "Multi-part sources and trailers must not update whole-title progress")
 	assert(_plex_rating_key(123.0) == "123" and _plex_rating_key(1.5) == "", "Numeric Plex keys must be canonical")
-	assert(_resume_offset(6000, 0) == 6000 and _resume_offset(590000, 600000) == 0, "Resume threshold mismatch")
+	assert(_resume_offset(6000, 0) == 6000 and _resume_offset(590000, 600000) == 590000 and _resume_offset(600000, 600000) == 0, "Resume threshold mismatch")
 	assert(_item_duration({"duration": 0}, {"duration": 12000}) == 12000, "Duration fallback missing")
-	var matches := _subtitle_candidates({"Stream": [{"streamType": 3, "key": "/library/streams/10", "codec": "srt", "title": "Release A", "languageCode": "eng"}, {"streamType": 3, "key": "/library/streams/%31", "codec": "srt"}]})
-	assert(matches.size() == 1 and matches[0]["release"] == "Release A", "Subtitle search candidates must be safe")
-	var attached := _external_subtitle_sources({"Stream": [{"streamType": 3, "key": "/library/streams/11", "codec": "srt", "title": "Release A", "languageCode": "eng", "selected": 1}]})
-	assert(_attached_subtitle({}, attached, matches[0]) == "/library/streams/11" and attached[0]["selected"], "Attached subtitle key not resolved")
+	var omitted := _playback_sources({"Metadata": [{"title": "Example", "Media": [{"Part": [{"key": "/library/parts/12/file.mp4"}]}]}]}, false, "123", "movie")
+	assert(omitted.size() == 1 and omitted[0]["rating_key"] == "123", "Requested identity must survive omitted optional fields")
+	var mismatched := _playback_sources(single, false, "456", "episode")
+	assert(mismatched[0]["rating_key"] == "", "Mismatched title must not record progress")
 	print("RETRO_RENTAL_PLAYBACK_SOURCES_OK")
 
-func _play_selected_media(key: String, trailer: bool) -> void:
+func _play_selected_media(key: String, trailer: bool, mode: String = "auto") -> void:
 	var status := playback_status
-	if playback_requesting or subtitle_busy or not is_instance_valid(status) or not key.is_valid_int():
+	if playback_requesting or not is_instance_valid(status) or not key.is_valid_int():
 		return
 	if not Engine.has_singleton("RetroRentalVault"):
 		status.text = "Native playback is available in the Android app."
 		return
+	var requested_position := resume_position
 	playback_requesting = true
 	status.text = "Finding trailer…" if trailer else "Preparing playback…"
 	var server: String = plex.server_url
@@ -2764,18 +2639,29 @@ func _play_selected_media(key: String, trailer: bool) -> void:
 		return
 	var player = Engine.get_singleton("RetroRentalVault")
 	var live_item := _metadata_item(result, key)
+	if live_item.is_empty():
+		status.text = "Plex did not return the selected title. Please try again."
+		return
 	if not live_item.is_empty():
 		resume_preview = live_item
 		_update_resume_button()
-	for source in _playback_sources(container, trailer):
+	if not player.has_method("playAdvancedMedia") or not player.has_method("previewResume"):
+		status.text = "Playback bridge is outdated. Install the latest Retro Rental build."
+		return
+	var sources := _playback_sources(container, trailer, key, resume_kind)
+	# Prefer a complete single-part version with a stable identity if available.
+	if not trailer:
+		sources.sort_custom(func(a, b): return not str(a["rating_key"]).is_empty() and str(b["rating_key"]).is_empty())
+	for source in sources:
+		if mode == "resume" and source["rating_key"] != key:
+			continue
 		if not trailer and source["rating_key"] != key:
 			source["rating_key"] = ""
 			source["resume_ms"] = 0
-		source["scope"] = plex.cache.scope
-		if not subtitle_selected_path.is_empty() and not trailer:
-			for stream in source["subtitles"]:
-				stream["selected"] = stream["path"] == subtitle_selected_path
-		var opened: bool = player.playAdvancedMedia(server, token, plex.client_id, JSON.stringify(source)) if player.has_method("playAdvancedMedia") else player.playMediaWithTitle(server + source["path"], token, source["title"])
+		source["scope"] = _playback_scope()
+		source["resume_mode"] = mode
+		source["preview_ms"] = requested_position if mode == "resume" and not source["rating_key"].is_empty() else 0
+		var opened: bool = player.playAdvancedMedia(server, token, plex.client_id, JSON.stringify(source))
 		if opened:
 			status.text = ""
 			return

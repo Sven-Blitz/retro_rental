@@ -632,7 +632,7 @@ func _sanitize_container(source: Dictionary) -> Dictionary:
 			if not item is Dictionary:
 				continue
 			var filtered := {}
-			for key in ["key", "title", "type", "ratingKey", "year", "summary", "thumb", "art", "rating", "audienceRating", "contentRating", "duration", "parentRatingKey", "grandparentRatingKey", "index", "parentIndex", "grandparentTitle", "addedAt", "originallyAvailableAt"]:
+			for key in ["key", "title", "type", "ratingKey", "year", "summary", "thumb", "art", "rating", "audienceRating", "contentRating", "duration", "parentRatingKey", "grandparentRatingKey", "index", "parentIndex", "grandparentTitle", "addedAt", "originallyAvailableAt", "viewOffset", "viewCount", "lastViewedAt"]:
 				if item.has(key):
 					filtered[key] = str(item[key]).split("?")[0] if key in ["thumb", "art"] else item[key]
 			var genres: Array = []

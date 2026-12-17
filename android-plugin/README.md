@@ -5,9 +5,11 @@ server ID with an AES-GCM key held in Android Keystore; credentials are written
 only as ciphertext in Android's no-backup directory.
 
 RetroRentalPlayer.java uses Media3/ExoPlayer with the existing custom fullscreen
-controls, audio and subtitle track selection, and a resume chooser based on live
-metadata and a private per-account/server local checkpoint saved by
-LocalPlaybackBookmark. PlaybackRequest validates same-server media paths, supported external
+controls, audio and subtitle track selection, online subtitle search in the player,
+and explicit Resume / Start from beginning actions. LocalPlaybackBookmark stores
+private per-account/server/title progress, with durable writes on lifecycle exits.
+PlexSubtitleSearch validates online candidates, requests the selected match through
+Plex, verifies the attached stream for the active part, and reloads at its saved position. PlaybackRequest validates same-server media paths, supported external
 text subtitles, and the whole-item resume descriptor. PlexPlaybackProgress sends
 best-effort ordered timeline updates off the UI thread, never putting a token in
 the URL. PlaybackMath and standalone JVM tests cover bounded seek/resume values

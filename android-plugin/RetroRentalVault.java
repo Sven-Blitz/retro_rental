@@ -208,8 +208,11 @@ final class LocalPlaybackBookmark {
         return PlaybackMath.resumePosition(serverOffset, serverDuration);
     }
 
-    void save(int position, int duration) {
-        if (key.isEmpty() || duration <= 0) return;
+    boolean save(int position, int duration, boolean durable) {
+        if (key.isEmpty()) {
+            if (durable) android.util.Log.w("RetroRental", "Playback checkpoint unavailable: invalid title or scope");
+            return false;
+        }
         try {
             JSONObject json = new JSONObject();
             // Store zero when completed, or when the viewer explicitly started over.
@@ -217,7 +220,18 @@ final class LocalPlaybackBookmark {
             json.put("duration", duration);
             json.put("viewCount", viewCount);
             json.put("savedAt", System.currentTimeMillis() / 1000);
-            prefs.edit().putString(key, json.toString()).apply();
-        } catch (Exception ignored) { }
+            SharedPreferences.Editor editor = prefs.edit().putString(key, json.toString());
+            if (durable) {
+                boolean saved = editor.commit();
+                android.util.Log.i("RetroRental", "Playback checkpoint " + (saved ? "saved" : "write failed") +
+                        " at " + PlaybackMath.timeLabel(json.optInt("position")));
+                return saved;
+            }
+            editor.apply();
+            return true;
+        } catch (Exception ignored) {
+            android.util.Log.w("RetroRental", "Playback checkpoint write failed");
+            return false;
+        }
     }
 }

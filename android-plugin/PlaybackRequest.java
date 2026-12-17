@@ -10,26 +10,27 @@ import java.util.List;
 
 /** Immutable playback intent derived from live Plex metadata. Credentials are separate. */
 final class PlaybackRequest {
-    final String server, ratingKey, title, clientId, scope;
+    final String server, ratingKey, title, clientId, scope, resumeMode, partPath;
     final Uri uri;
-    final int resumeMs, durationMs, viewCount;
+    final int resumeMs, durationMs, viewCount, previewMs;
     final long viewedAt;
     final boolean enableSubtitles;
     final List<MediaItem.SubtitleConfiguration> subtitles;
 
     private PlaybackRequest(String server, Uri uri, String title, String ratingKey,
                             String clientId, int resumeMs, int durationMs, String scope, int viewCount, long viewedAt, boolean enableSubtitles,
-                            List<MediaItem.SubtitleConfiguration> subtitles) {
+                            List<MediaItem.SubtitleConfiguration> subtitles, String resumeMode, int previewMs, String partPath) {
         this.server = server; this.uri = uri; this.title = title; this.ratingKey = ratingKey;
         this.clientId = clientId; this.resumeMs = resumeMs; this.durationMs = durationMs;
         this.subtitles = subtitles; this.scope = scope; this.viewCount = viewCount;
         this.viewedAt = viewedAt; this.enableSubtitles = enableSubtitles;
+        this.resumeMode = resumeMode; this.previewMs = previewMs; this.partPath = partPath;
     }
 
     static PlaybackRequest direct(String url, String title) {
         Uri uri = Uri.parse(url);
         if (!http(uri)) return null;
-        return new PlaybackRequest("", uri, title, "", "", 0, 0, "", 0, 0, false, new ArrayList<>());
+        return new PlaybackRequest("", uri, title, "", "", 0, 0, "", 0, 0, false, new ArrayList<>(), "auto", 0, "");
     }
 
     static PlaybackRequest parse(String server, String clientId, String payload) throws Exception {
@@ -42,8 +43,10 @@ final class PlaybackRequest {
         String path = data.optString("path");
         if (!safePath(path, "/library/parts/")) return null;
         String ratingKey = data.optString("rating_key");
-        if (!ratingKey.matches("[0-9]+") || clientId == null || !clientId.matches("[a-fA-F0-9]{32}"))
-            ratingKey = "";
+        if (!PlaybackMath.validRatingKey(ratingKey)) ratingKey = "";
+        // Client identification is required only for the remote timeline, not
+        // the local bookmark or subtitle search.
+        if (clientId == null || !clientId.matches("[a-fA-F0-9]{32}")) clientId = "";
         int duration = PlaybackMath.boundedTime(data.optLong("duration_ms"));
         int resume = ratingKey.isEmpty() ? 0 : PlaybackMath.resumePosition(
                 PlaybackMath.boundedTime(data.optLong("resume_ms")), duration);
@@ -80,7 +83,8 @@ final class PlaybackRequest {
         return new PlaybackRequest(server, Uri.parse(server + path),
                 data.optString("title", "Retro Rental"), ratingKey, clientId, resume, duration,
                 data.optString("scope"), data.optInt("view_count"), data.optLong("viewed_at"),
-                enableSubtitles, subtitles);
+                enableSubtitles, subtitles, data.optString("resume_mode", "auto"),
+                PlaybackMath.boundedTime(data.optLong("preview_ms")), path);
     }
 
     private static boolean http(Uri uri) {
@@ -88,10 +92,10 @@ final class PlaybackRequest {
                 ("http".equals(uri.getScheme()) || "https".equals(uri.getScheme()));
     }
 
-    private static boolean safePath(String path, String prefix) {
+    static boolean safePath(String path, String prefix) {
         if (!path.startsWith(prefix) || path.length() <= prefix.length()) return false;
         if ("/library/streams/".equals(prefix))
-            return path.substring(prefix.length()).matches("[1-9][0-9]*");
+            return PlaybackMath.validStreamPath(path);
         String lowered = path.toLowerCase(java.util.Locale.ROOT);
         for (String encoded : new String[]{"%2e", "%2f", "%5c", "%3f", "%23", "%0d", "%0a", "%25"})
             if (lowered.contains(encoded)) return false;
@@ -102,5 +106,156 @@ final class PlaybackRequest {
 
     MediaItem mediaItem() {
         return new MediaItem.Builder().setUri(uri).setSubtitleConfigurations(subtitles).build();
+    }
+}
+
+/** Same-server Plex on-demand subtitle search. All I/O runs on a player's worker thread. */
+final class PlexSubtitleSearch {
+    private final PlaybackRequest request;
+    private final String token;
+    private static final int MAX_RESPONSE = 2 * 1024 * 1024;
+
+    PlexSubtitleSearch(PlaybackRequest request, String token) {
+        this.request = request;
+        this.token = token;
+    }
+
+    boolean available() {
+        return PlaybackMath.validRatingKey(request.ratingKey) && !request.partPath.isEmpty() &&
+                !request.server.isEmpty();
+    }
+
+    static final class Match {
+        final String path, codec, language, release, label;
+        final boolean selected;
+        Match(JSONObject stream) {
+            path = stream.optString("key");
+            codec = stream.optString("codec").toLowerCase(java.util.Locale.ROOT);
+            language = stream.optString("languageCode", stream.optString("languageTag"));
+            release = stream.optString("title");
+            label = stream.optString("displayTitle", stream.optString("language", "Subtitle"));
+            String selectedValue = stream.optString("selected");
+            selected = "true".equalsIgnoreCase(selectedValue) || "1".equals(selectedValue) ||
+                    "1.0".equals(selectedValue);
+        }
+        boolean valid() { return PlaybackMath.validStreamPath(path) && mime() != null; }
+        String caption() {
+            String name = release.trim().isEmpty() ? label : release;
+            if (name.trim().isEmpty()) name = "Subtitle";
+            return (name.length() > 110 ? name.substring(0, 110) + "…" : name) +
+                    " • " + codec.toUpperCase(java.util.Locale.ROOT);
+        }
+        String trackLabel() {
+            return (label.isEmpty() ? "Downloaded subtitle" : label) + " • Online";
+        }
+        String mime() {
+            switch (codec) {
+                case "srt": case "subrip": return MimeTypes.APPLICATION_SUBRIP;
+                case "vtt": case "webvtt": return MimeTypes.TEXT_VTT;
+                case "ass": case "ssa": return MimeTypes.TEXT_SSA;
+                default: return null;
+            }
+        }
+        MediaItem.SubtitleConfiguration configuration(String server) {
+            MediaItem.SubtitleConfiguration.Builder builder =
+                    new MediaItem.SubtitleConfiguration.Builder(Uri.parse(server + path))
+                            .setMimeType(mime()).setLabel(trackLabel())
+                            .setSelectionFlags(androidx.media3.common.C.SELECTION_FLAG_DEFAULT);
+            if (!language.isEmpty()) builder.setLanguage(language);
+            return builder.build();
+        }
+    }
+
+    private JSONObject call(String path, String method) throws Exception {
+        if (Thread.currentThread().isInterrupted()) throw new InterruptedException();
+        java.net.HttpURLConnection c = (java.net.HttpURLConnection) new java.net.URL(request.server + path).openConnection();
+        try {
+            c.setInstanceFollowRedirects(false);
+            c.setConnectTimeout(5000);
+            c.setReadTimeout(5000);
+            c.setRequestMethod(method);
+            c.setRequestProperty("Accept", "application/json");
+            c.setRequestProperty("X-Plex-Token", token);
+            c.setRequestProperty("X-Plex-Product", "Retro Rental");
+            if (!request.clientId.isEmpty()) c.setRequestProperty("X-Plex-Client-Identifier", request.clientId);
+            int status = c.getResponseCode();
+            if (status < 200 || status >= 300) throw new java.io.IOException("Plex HTTP " + status);
+            if ("PUT".equals(method)) return new JSONObject();
+            try (java.io.InputStream input = c.getInputStream();
+                 java.io.ByteArrayOutputStream output = new java.io.ByteArrayOutputStream()) {
+                byte[] buffer = new byte[8192];
+                int count;
+                while ((count = input.read(buffer)) != -1) {
+                    if (Thread.currentThread().isInterrupted()) throw new InterruptedException();
+                    if (output.size() + count > MAX_RESPONSE) throw new java.io.IOException("Response too large");
+                    output.write(buffer, 0, count);
+                }
+                JSONObject json = new JSONObject(new String(output.toByteArray(), java.nio.charset.StandardCharsets.UTF_8));
+                JSONObject container = json.optJSONObject("MediaContainer");
+                if (container == null) throw new java.io.IOException("Missing Plex response");
+                return container;
+            }
+        } finally {
+            c.disconnect();
+        }
+    }
+
+    private String metadataPath() {
+        if (!available()) throw new IllegalStateException("No title metadata");
+        return "/library/metadata/" + request.ratingKey;
+    }
+
+    private static List<Match> parseStreams(JSONObject part, int max) {
+        List<Match> matches = new ArrayList<>();
+        java.util.HashSet<String> seen = new java.util.HashSet<>();
+        JSONArray streams = part.optJSONArray("Stream");
+        if (streams != null) for (int i=0; i<streams.length() && matches.size()<max; i++) {
+            JSONObject stream = streams.optJSONObject(i);
+            if (stream == null || stream.optInt("streamType", 3) != 3) continue;
+            Match match = new Match(stream);
+            if (match.valid() && seen.add(match.path)) matches.add(match);
+        }
+        return matches;
+    }
+
+    List<Match> search(String language) throws Exception {
+        if (language == null || !language.matches("[a-z]{2}")) throw new IllegalArgumentException("Invalid language");
+        return parseStreams(call(metadataPath() + "/subtitles?language=" + language +
+                "&hearingImpaired=0&forced=0", "GET"), 50);
+    }
+
+    private List<Match> currentStreams() throws Exception {
+        JSONObject container = call(metadataPath(), "GET");
+        JSONArray entries = container.optJSONArray("Metadata");
+        JSONObject item = entries == null ? null : entries.optJSONObject(0);
+        if (item == null || !request.ratingKey.equals(item.optString("ratingKey", request.ratingKey)))
+            throw new java.io.IOException("Title no longer available");
+        JSONArray media = item.optJSONArray("Media");
+        if (media != null) for (int i=0; i<media.length(); i++) {
+            JSONObject entry = media.optJSONObject(i);
+            JSONArray parts = entry == null ? null : entry.optJSONArray("Part");
+            if (parts != null) for (int j=0; j<parts.length(); j++) {
+                JSONObject part = parts.optJSONObject(j);
+                if (part != null && request.partPath.equals(part.optString("key")))
+                    return parseStreams(part, 250);
+            }
+        }
+        throw new java.io.IOException("Playing media version not found");
+    }
+
+    Match download(Match candidate) throws Exception {
+        if (candidate == null || !candidate.valid()) throw new IllegalArgumentException("Invalid match");
+        java.util.HashSet<String> previous = new java.util.HashSet<>();
+        for (Match match : currentStreams()) previous.add(match.path);
+        call(metadataPath() + "/subtitles?key=" + Uri.encode(candidate.path), "PUT");
+        // Search keys are temporary. Use only the confirmed permanent part stream.
+        for (int i=0; i<8; i++) {
+            Thread.sleep(1000);
+            for (Match match : currentStreams()) {
+                if (PlaybackMath.subtitleMatch(candidate.release, candidate.language, match.release,
+                        match.language, match.selected, previous.contains(match.path))) return match;
+            }
+        }
+        throw new java.io.IOException("Plex accepted the download, but attachment is not confirmed");
     }
 }
