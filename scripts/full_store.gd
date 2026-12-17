@@ -148,7 +148,7 @@ func _rack_meshes() -> void:
 			for side_index in range(2):
 				var side := 1.0 if side_index == 0 else -1.0
 				if part == 0:
-					var panel_basis := Basis(Vector3.RIGHT, side * 0.085)
+					var panel_basis := Basis(Vector3.RIGHT, -side * 0.085)
 					multi.set_instance_transform(rack * 2 + side_index, Transform3D(panel_basis, center + Vector3(0, 2.55, side * 0.62)))
 				else:
 					for level in range(4):
@@ -250,6 +250,7 @@ func show_catalog(sections: Array) -> void:
 	_add_lobby_details()
 	_add_store_lighting()
 	_add_shelf_details()
+	_add_retail_finishes()
 	if rack_count > 0:
 		_rack_meshes()
 	# Blue end panels on both ends of every freestanding rack.
@@ -770,3 +771,25 @@ func _wall_fixture(size: Vector3, location: Vector3, yaw: float, color: Color) -
 	instance.position = location
 	instance.rotation.y = yaw
 	geometry.add_child(instance)
+
+# Low-cost retail detailing, with shared geometry for repeated fixtures.
+func _add_retail_finishes() -> void:
+	var feet: Array[Vector3] = []
+	var end_trim: Array[Vector3] = []
+	for rack in range(rack_count):
+		var center: Vector3 = _rack_center(rack)
+		for x in [-5.1, 5.1]:
+			for z in [-0.85, 0.85]:
+				feet.append(center + Vector3(float(x), 0.07, float(z)))
+		for x in [-5.61, 5.61]:
+			end_trim.append(center + Vector3(float(x), 2.5, 0))
+	_repeat_fixture(Vector3(0.38, 0.14, 0.38), feet, Color("30343b"))
+	_repeat_fixture(Vector3(0.045, 4.5, 0.12), end_trim, Color("efbd56"))
+	# Branded checkout lane and entrance welcome mat.
+	_box(Vector3(5.8, 0.025, 2.5), Vector3(0, 0.035, 16.5), Color("142541"))
+	_box(Vector3(5.8, 0.028, 0.08), Vector3(0, 0.04, 15.3), Color("efbd56"))
+	_box(Vector3(5.8, 0.028, 0.08), Vector3(0, 0.04, 17.7), Color("efbd56"))
+	_box(Vector3(6.4, 0.12, 0.14), Vector3(19, 1.9, 10.79), Color("efbd56"))
+	_box(Vector3(0.9, 0.12, 0.65), Vector3(17.1, 2.2, 12.0), Color("30343b"))
+	_box(Vector3(0.72, 0.08, 0.42), Vector3(17.1, 2.3, 12.0), Color("bcb6a7"))
+	_store_sign("WELCOME TO RETRO RENTAL", Vector3(0, 5.35, FRONT_Z - 0.18), PI, 36)
