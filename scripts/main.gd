@@ -11,8 +11,8 @@ var full_stack: Array = []
 var full_queue: Array = []
 var full_request_id := -1
 var full_request_key := -1
-const FULL_POSTER_CONCURRENCY := 50
-const DISPLAY_POSTER_CONCURRENCY := 45
+const FULL_POSTER_CONCURRENCY := 100
+const DISPLAY_POSTER_CONCURRENCY := 70
 const BACKGROUND_POSTER_CONCURRENCY := 8
 const MIN_POSTER_CONCURRENCY := 10
 const POSTER_RETRY_DELAYS_MS := [1000, 2000, 4000]
@@ -1401,7 +1401,7 @@ func _test_artwork_retries() -> void:
 		now += int(delay)
 		request = _take_ready_retry(now)
 		assert(not request.is_empty() and request["keys"] == [3, 5], "Retry lost the original shelf keys")
-	assert(retry_attempts == 3 and artwork_concurrency == 40, "Retry budget or adaptive reduction failed")
+	assert(retry_attempts == 3 and artwork_concurrency == int(FULL_POSTER_CONCURRENCY * 0.8), "Retry budget or adaptive reduction failed")
 	_handle_artwork_failure(request, timeout_failure, now)
 	assert(preload_done == 1 and preload_failed.size() == 1 and retry_queue.is_empty(), "Exhausted retry did not become terminal exactly once")
 	var permanent: Dictionary = plex._poster_http_failure(HTTPRequest.RESULT_SUCCESS, 404)
@@ -1410,7 +1410,7 @@ func _test_artwork_retries() -> void:
 	now += PRESSURE_WINDOW_MS
 	for _i in range(RECOVERY_SUCCESS_COUNT):
 		_record_network_success(now)
-	assert(artwork_concurrency == 45, "Stable downloads did not restore capacity")
+	assert(artwork_concurrency == int(FULL_POSTER_CONCURRENCY * 0.8) + 5, "Stable downloads did not restore capacity")
 	for burst in range(12):
 		now += PRESSURE_WINDOW_MS
 		for _i in range(3):
