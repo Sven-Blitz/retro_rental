@@ -1,11 +1,12 @@
 extends Node3D
-## A walkable rental store with double-sided racks and a bounded cover pool.
+## A walkable rental store with double-sided racks and resident cover art.
 signal cover_requested(slot: int, item: Dictionary)
 signal inspect_requested(item: Dictionary)
 signal exit_requested
 const SLOTS_PER_BAY := 50
 const WINDOW_BAYS := 4
 const WALK_STEP := 0.7
+const WALK_SPEED := 6.0
 const TURN_STEP := 15.0
 const RACK_X := 16.0
 const RACK_Z := 13.0
@@ -14,7 +15,14 @@ const FRONT_Z := 19.0
 const RACK_START_Z := -4.0
 var shared_cover_textures: Dictionary = {}
 var active := false
-var interaction_enabled := true
+var interaction_enabled := true:
+	set(value):
+		interaction_enabled = value
+		_sync_navigation()
+var navigation: Control
+var controls: HBoxContainer
+var direction_buttons: Array[Button] = []
+var highlighted_case := -1
 var browsing := false
 var indexing_note := ""
 var back_selected := false
@@ -65,25 +73,46 @@ func _ready() -> void:
 	var spacer := Control.new()
 	spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	layout.add_child(spacer)
-	var controls := HBoxContainer.new()
+	controls = HBoxContainer.new()
+	controls.alignment = BoxContainer.ALIGNMENT_END
 	layout.add_child(controls)
-	_button(controls, "←", func(): _horizontal(-1))
-	_button(controls, "→", func(): _horizontal(1))
-	_button(controls, "↑", func(): _vertical(-1))
-	_button(controls, "↓", func(): _vertical(1))
+	direction_buttons.append(_button(controls, "←", func(): _horizontal(-1)))
+	direction_buttons.append(_button(controls, "→", func(): _horizontal(1)))
+	direction_buttons.append(_button(controls, "↑", func(): _vertical(-1)))
+	direction_buttons.append(_button(controls, "↓", func(): _vertical(1)))
 	_button(controls, "Select", _inspect)
 	_button(controls, "Previous", func(): jump_rack(-1))
 	_button(controls, "Next", func(): jump_rack(1))
 	_button(controls, "Back", go_back)
+	navigation = preload("res://scripts/store_navigation.gd").new()
+	overlay.add_child(navigation)
+	navigation.motion_requested.connect(_move_camera)
+	navigation.browse_requested.connect(_browse_direction)
+	navigation.select_requested.connect(_inspect)
+	navigation.back_requested.connect(go_back)
+	navigation.jump_requested.connect(jump_rack)
+	navigation.touch_mode_changed.connect(func(_value): _update_info())
 	hide_room()
 
-func _button(parent: HBoxContainer, title: String, callback: Callable) -> void:
+func _sync_navigation() -> void:
+	if not is_instance_valid(navigation):
+		return
+	navigation.set_enabled(active and interaction_enabled)
+	navigation.set_browsing(browsing)
+	controls.visible = navigation.enabled and navigation.touch_mode
+	for button in direction_buttons:
+		button.visible = browsing
+
+func _button(parent: HBoxContainer, title: String, callback: Callable) -> Button:
 	var button := Button.new()
 	button.text = title
 	button.custom_minimum_size = Vector2(80, 52)
 	button.focus_mode = Control.FOCUS_NONE
-	button.pressed.connect(callback)
+	button.pressed.connect(func():
+		if active and interaction_enabled:
+			callback.call())
 	parent.add_child(button)
+	return button
 
 func _box(size: Vector3, position_value: Vector3, color: Color, unlit: bool = false) -> void:
 	var instance := MeshInstance3D.new()
@@ -250,6 +279,7 @@ func show_catalog(sections: Array) -> void:
 
 func pause_room() -> void:
 	active = false
+	_sync_navigation()
 	overlay.visible = false
 
 func resume_room() -> void:
@@ -264,6 +294,7 @@ func resume_room() -> void:
 
 func hide_room() -> void:
 	active = false
+	_sync_navigation()
 	visible = false
 	if overlay:
 		overlay.visible = false
@@ -398,7 +429,8 @@ func _horizontal(direction: int) -> void:
 				camera.look_at(_case_position(selected_bay, selected_slot))
 				_refresh_window()
 	else:
-		camera.rotation_degrees.y -= direction * TURN_STEP
+		_move_camera(Vector2.ZERO, Vector2(direction * TURN_STEP, 0), 0.0)
+		return
 	_update_info()
 
 func _vertical(direction: int) -> void:
@@ -415,23 +447,44 @@ func _vertical(direction: int) -> void:
 		elif selected_slot >= 10:
 			selected_slot -= 10
 	else:
-		var heading := -camera.global_transform.basis.z
-		var destination := camera.position - Vector3(heading.x, 0, heading.z).normalized() * WALK_STEP * direction
-		destination.x = clampf(destination.x, -ROOM_HALF_WIDTH + 1.5, ROOM_HALF_WIDTH - 1.5)
-		destination.z = clampf(destination.z, RACK_START_Z - float(rack_rows - 1) * RACK_Z - 8.2, FRONT_Z - 1.5)
-		var blocked := (absf(destination.x - 19.0) < 3.7 and absf(destination.z - 12.0) < 1.6) or (absf(destination.x + 19.0) < 4.0 and absf(destination.z - 12.0) < 2.0)
-		for rack in range(rack_count):
-			var center := _rack_center(rack)
-			if absf(destination.x - center.x) < 5.55 and absf(destination.z - center.z) < 1.35:
-				blocked = true
-				break
-		if not blocked:
-			camera.position = destination
-			_refresh_window()
+		_move_camera(Vector2(0, direction), Vector2.ZERO, WALK_STEP / WALK_SPEED)
+		return
+	_update_info()
+
+func _browse_direction(direction: Vector2i) -> void:
+	if direction.x != 0:
+		_horizontal(direction.x)
+	elif direction.y != 0:
+		_vertical(direction.y)
+
+func _blocked(destination: Vector3) -> bool:
+	if (absf(destination.x - 19.0) < 3.7 and absf(destination.z - 12.0) < 1.6) or (absf(destination.x + 19.0) < 4.0 and absf(destination.z - 12.0) < 2.0):
+		return true
+	for rack in range(rack_count):
+		var center := _rack_center(rack)
+		if absf(destination.x - center.x) < 5.8 and absf(destination.z - center.z) < 1.65:
+			return true
+	return false
+
+func _move_camera(move: Vector2, look_degrees: Vector2, delta: float) -> void:
+	if not active or not interaction_enabled or browsing:
+		return
+	camera.rotation_degrees.y -= look_degrees.x
+	camera.rotation_degrees.x = clampf(camera.rotation_degrees.x - look_degrees.y, -50.0, 50.0)
+	var displacement := Basis(Vector3.UP, camera.rotation.y) * Vector3(move.x, 0, move.y) * WALK_SPEED * delta
+	# Resolve each axis separately so you can slide around shelf corners.
+	var destination := camera.position
+	destination.x = clampf(destination.x + displacement.x, -ROOM_HALF_WIDTH + 1.5, ROOM_HALF_WIDTH - 1.5)
+	if not _blocked(destination):
+		camera.position.x = destination.x
+	destination = camera.position
+	destination.z = clampf(destination.z + displacement.z, RACK_START_Z - float(rack_rows - 1) * RACK_Z - 8.2, FRONT_Z - 1.5)
+	if not _blocked(destination):
+		camera.position.z = destination.z
 	_update_info()
 
 func jump_rack(direction: int) -> void:
-	if not active or bays.is_empty():
+	if not active or not interaction_enabled or bays.is_empty():
 		return
 	var target := clampi(_nearest_bay() + direction, 0, bays.size() - 1)
 	var spot := _bay_spot(target)
@@ -443,12 +496,17 @@ func jump_rack(direction: int) -> void:
 	_update_info()
 
 func _update_info() -> void:
-	for n in range(cases.size()):
-		var key := selected_bay * SLOTS_PER_BAY + selected_slot
-		var selected_now := browsing and not back_selected and pool_keys[n] == key
-		var mat: StandardMaterial3D = cases[n].material_override
-		mat.albedo_color = Color("4cd3bf") if selected_now else Color("263d78")
-		cases[n].scale = Vector3(1.08, 1.08, 1) if selected_now else Vector3.ONE
+	_sync_navigation()
+	# Continuous walking must not repaint every case in a large library every frame.
+	var desired := pool_keys.find(selected_bay * SLOTS_PER_BAY + selected_slot) if browsing and not back_selected else -1
+	if highlighted_case != desired:
+		if highlighted_case >= 0 and highlighted_case < cases.size():
+			(cases[highlighted_case].material_override as StandardMaterial3D).albedo_color = Color("263d78")
+			cases[highlighted_case].scale = Vector3.ONE
+		highlighted_case = desired
+		if highlighted_case >= 0:
+			(cases[highlighted_case].material_override as StandardMaterial3D).albedo_color = Color("4cd3bf")
+			cases[highlighted_case].scale = Vector3(1.08, 1.08, 1)
 	if bays.is_empty():
 		return
 	var bay := selected_bay if browsing else _nearest_bay()
@@ -456,10 +514,11 @@ func _update_info() -> void:
 		var item: Dictionary = bays[bay]["items"][selected_slot]
 		info.text = "BACK TO WALKING — press Select" if back_selected else str(bays[bay]["title"]) + "  •  " + str(item.get("title", "Untitled")) + "\nSelect: details  •  Back: walk  •  Arrows: cases"
 	else:
-		info.text = str(bays[bay]["title"]) + ("  •  " + indexing_note if not indexing_note.is_empty() else "") + "\nUp/Down: walk  •  Left/Right: turn  •  Face a rack and press Select"
+		var hint := "Joystick: walk/strafe  •  Drag: look  •  Tap or Select: browse" if navigation.touch_mode else "D-pad: walk/turn  •  Controller: left stick move, right stick look  •  Select/A: browse"
+		info.text = str(bays[bay]["title"]) + ("  •  " + indexing_note if not indexing_note.is_empty() else "") + "\n" + hint
 
 func _inspect() -> void:
-	if not active:
+	if not active or not interaction_enabled:
 		return
 	if not browsing:
 		var target := _aimed()
@@ -477,7 +536,7 @@ func _inspect() -> void:
 	_update_info()
 
 func go_back() -> void:
-	if not active:
+	if not active or not interaction_enabled:
 		return
 	if browsing:
 		browsing = false
@@ -486,29 +545,6 @@ func go_back() -> void:
 		_update_info()
 	else:
 		exit_requested.emit()
-
-func _input(event: InputEvent) -> void:
-	if not active or not interaction_enabled or not event.is_pressed() or event.is_echo():
-		return
-	if event.is_action_pressed("ui_left"):
-		_horizontal(-1)
-	elif event.is_action_pressed("ui_right"):
-		_horizontal(1)
-	elif event.is_action_pressed("ui_up"):
-		_vertical(-1)
-	elif event.is_action_pressed("ui_down"):
-		_vertical(1)
-	elif event.is_action_pressed("ui_accept"):
-		_inspect()
-	elif event.is_action_pressed("ui_cancel"):
-		go_back()
-	elif event.is_action_pressed("ui_page_down"):
-		jump_rack(1)
-	elif event.is_action_pressed("ui_page_up"):
-		jump_rack(-1)
-	else:
-		return
-	get_viewport().set_input_as_handled()
 
 func _ensure_cover_slots(count: int) -> void:
 	while cases.size() < count:

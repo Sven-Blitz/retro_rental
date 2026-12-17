@@ -6,6 +6,10 @@ signal exit_requested
 var active := false
 var browsing := false
 const WALK_STEP := 0.7
+const WALK_SPEED := 6.0
+var navigation: Control
+var controls: HBoxContainer
+var direction_buttons: Array[Button] = []
 const TURN_STEP := 15.0
 var entries: Array = []
 var selected := 0
@@ -87,16 +91,44 @@ func _ready() -> void:
 	var spacer := Control.new()
 	spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	layout.add_child(spacer)
-	var row := HBoxContainer.new()
+	controls = HBoxContainer.new()
+	var row := controls
+	row.alignment = BoxContainer.ALIGNMENT_END
 	row.add_theme_constant_override("separation", 8)
 	layout.add_child(row)
-	_button(row, "←", func(): _horizontal(-1))
-	_button(row, "→", func(): _horizontal(1))
-	_button(row, "↑", func(): _vertical(-1))
-	_button(row, "↓", func(): _vertical(1))
+	direction_buttons.append(_button(row, "←", func(): _horizontal(-1)))
+	direction_buttons.append(_button(row, "→", func(): _horizontal(1)))
+	direction_buttons.append(_button(row, "↑", func(): _vertical(-1)))
+	direction_buttons.append(_button(row, "↓", func(): _vertical(1)))
 	_button(row, "Select", _inspect)
 	back_button = _button(row, "Back to titles", go_back)
+	navigation = preload("res://scripts/store_navigation.gd").new()
+	overlay.add_child(navigation)
+	navigation.motion_requested.connect(_move_camera)
+	navigation.browse_requested.connect(func(direction): move_selection(direction.x, direction.y))
+	navigation.select_requested.connect(_inspect)
+	navigation.back_requested.connect(go_back)
+	navigation.touch_mode_changed.connect(func(_value): _update_selection())
 	hide_room()
+
+func _sync_navigation() -> void:
+	if not is_instance_valid(navigation):
+		return
+	navigation.set_enabled(active)
+	navigation.set_browsing(browsing)
+	controls.visible = active and navigation.touch_mode
+	for button in direction_buttons:
+		button.visible = browsing
+
+func _move_camera(move: Vector2, look_degrees: Vector2, delta: float) -> void:
+	if not active or browsing:
+		return
+	store_camera.rotation_degrees.y -= look_degrees.x
+	store_camera.rotation_degrees.x = clampf(store_camera.rotation_degrees.x - look_degrees.y, -50.0, 50.0)
+	var destination := store_camera.position + Basis(Vector3.UP, store_camera.rotation.y) * Vector3(move.x, 0, move.y) * WALK_SPEED * delta
+	store_camera.position.x = clampf(destination.x, -14.2, 14.2)
+	store_camera.position.z = clampf(destination.z, 5.8, 11.5)
+	_update_selection()
 
 func _box(size: Vector3, position_value: Vector3, color: Color) -> MeshInstance3D:
 	var instance := MeshInstance3D.new()
@@ -143,10 +175,12 @@ func resume_room() -> void:
 
 func pause_room() -> void:
 	active = false
+	_sync_navigation()
 	overlay.visible = false
 
 func hide_room() -> void:
 	active = false
+	_sync_navigation()
 	visible = false
 	if overlay:
 		overlay.visible = false
@@ -228,6 +262,7 @@ func _vertical(direction: int) -> void:
 		walk(-direction)
 
 func _update_selection() -> void:
+	_sync_navigation()
 	for i in range(case_meshes.size()):
 		case_meshes[i].visible = i < entries.size()
 		cover_meshes[i].visible = i < entries.size()
@@ -242,7 +277,8 @@ func _update_selection() -> void:
 		info.text = "This page has no titles."
 		return
 	if not browsing:
-		info.text = "Select: browse this rack  •  Back: titles" if aimed_case() >= 0 else ("Face a rack with titles and press Select.  •  Back: titles" if near_shelf() else "Up/Down: walk  •  Left/Right: turn\nApproach a rack and press Select. Back: titles")
+		var hint := "Joystick: walk/strafe  •  Drag: look  •  Tap or Select: browse" if navigation.touch_mode else "D-pad: walk/turn  •  Controller: left stick move, right stick look"
+		info.text = ("Select: browse this rack" if aimed_case() >= 0 else "Approach and face a rack, then Select") + "  •  Back: titles\n" + hint
 		back_button.modulate = Color.WHITE
 		return
 	var item: Dictionary = entries[selected]
@@ -286,22 +322,3 @@ func go_back() -> void:
 		_update_selection()
 	else:
 		exit_requested.emit()
-
-func _input(event: InputEvent) -> void:
-	if not active or not event.is_pressed() or event.is_echo():
-		return
-	if event.is_action_pressed("ui_left"):
-		_horizontal(-1)
-	elif event.is_action_pressed("ui_right"):
-		_horizontal(1)
-	elif event.is_action_pressed("ui_up"):
-		_vertical(-1)
-	elif event.is_action_pressed("ui_down"):
-		_vertical(1)
-	elif event.is_action_pressed("ui_accept"):
-		_inspect()
-	elif event.is_action_pressed("ui_cancel"):
-		go_back()
-	else:
-		return
-	get_viewport().set_input_as_handled()

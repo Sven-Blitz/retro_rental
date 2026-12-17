@@ -5,6 +5,21 @@ GDScript, original procedural 3D geometry, remote/touch UI, diagnostic overlay,
 and automated debug APK export. No WebView, application server, Plex credentials,
 or Halcyon dependency. This is a startup/input test, not the full rental store.
 
+## Store movement (phase-2-plex)
+
+- **Phone/tablet:** hold and drag the left virtual joystick to walk or strafe.
+  Drag the right side of the screen to look around, or tap it to browse the
+  rack at the center crosshair. Select, Previous/Next and Back are also
+  available in the touch toolbar; the arrows navigate cases when browsing.
+- **Android TV remote:** hold Up/Down to walk or Left/Right to turn. Use
+  Select to browse a rack/open a title, and Back to return to walking.
+- **Game controller:** left stick walks/strafes, right stick looks; the D-pad
+  walks/turns or navigates cases, A selects, B goes back, and shoulder
+  buttons jump to adjacent racks in the full store.
+- On non-touch input the touch toolbar is hidden. Switch back by touching
+  the screen. Movement stops when released, when a menu opens, or when
+  the app loses focus.
+
 ## 1. Create a separate GitHub repository
 
 1. Extract this archive to a new folder, for example `D:\Projects\retro-rental`.
@@ -141,4 +156,3 @@ discovery and a paginated movie list. Then build the explorable store, cover cac
 and Kotlin Media3 playback plugin. CRT effects, quality presets and 2.5D mode are
 later milestones. The Raspberry Pi is not involved in this app, but keep your
 existing Halcyon install until the replacement meets your needs.
-

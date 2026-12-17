@@ -73,7 +73,16 @@ func _ready() -> void:
 		assert(sections.size() >= 5, "Store catalog did not create movie, recent, genre and collection sections")
 		full_store.show_catalog(sections)
 		assert(full_store.active and full_store.bays.size() > 4, "Full catalog did not create the required racks")
-		assert(full_store.covers.size() == 200 and full_store.rack_count >= 12, "Rack count or bounded poster pool is wrong")
+		assert(full_store.covers.size() == full_store.bays.size() * full_store.SLOTS_PER_BAY and full_store.rack_count >= 12, "Rack count or resident poster pool is wrong")
+		var expected_covers := 0
+		for bay_data in full_store.bays:
+			expected_covers += bay_data["items"].size()
+		var actual_covers := 0
+		for key in full_store.pool_keys:
+			if key >= 0:
+				actual_covers += 1
+		assert(actual_covers == expected_covers, "Not all catalog covers are assigned")
+		_test_store_navigation()
 		var visible_key: int = full_store.pool_keys[0]
 		full_queue = [{"key": -99, "path": "stale"}, {"key": visible_key, "path": "same"}, {"key": visible_key, "path": "same"}]
 		var queued_poster := _take_full_poster_request()
@@ -248,6 +257,98 @@ func _ready() -> void:
 	else:
 		plex.restore_session.call_deferred()
 
+func _test_store_navigation() -> void:
+	var nav: Control = full_store.navigation
+	var initial_position: Vector3 = full_store.camera.position
+	# A held TV remote key must move continuously and stop on release.
+	var up := InputEventKey.new()
+	up.keycode = KEY_UP
+	up.pressed = true
+	nav._input(up)
+	for i in range(5):
+		nav._process(0.05)
+	assert(full_store.camera.position.z < initial_position.z - 1.0, "Held remote Up did not walk continuously")
+	up.pressed = false
+	nav._input(up)
+	var stopped: Vector3 = full_store.camera.position
+	nav._process(0.05)
+	assert(full_store.camera.position.is_equal_approx(stopped), "Remote release did not stop walking")
+	# The same held movement must work for a controller D-pad.
+	var dpad := InputEventJoypadButton.new()
+	dpad.button_index = JOY_BUTTON_DPAD_RIGHT
+	dpad.pressed = true
+	nav._input(dpad)
+	nav._process(0.05)
+	assert(full_store.camera.rotation_degrees.y < -1.0, "Controller D-pad did not turn")
+	dpad.pressed = false
+	nav._input(dpad)
+	full_store.camera.position = initial_position
+	full_store.camera.rotation = Vector3.ZERO
+	# Headless runs use a small virtual window; exercise gestures at phone dimensions.
+	nav.set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT)
+	nav.size = Vector2(1280, 720)
+	assert(nav._deadzone(Vector2(0.1, 0.1)) == Vector2.ZERO, "Stick drift was not filtered")
+	var touch := InputEventScreenTouch.new()
+	touch.index = 0
+	touch.position = nav._joystick_center() + Vector2(0, -nav._radius() * 0.85)
+	touch.pressed = true
+	assert(nav._touch_event(touch), "Virtual joystick did not capture touch")
+	var look_touch := InputEventScreenTouch.new()
+	look_touch.index = 1
+	look_touch.position = Vector2(900, 350)
+	look_touch.pressed = true
+	assert(nav._touch_event(look_touch), "Second finger did not capture look gesture")
+	var drag := InputEventScreenDrag.new()
+	drag.index = 1
+	drag.position = Vector2(940, 365)
+	drag.relative = Vector2(40, 15)
+	assert(nav._touch_event(drag), "Look drag was not accepted")
+	nav._process(0.05)
+	assert(full_store.camera.position.distance_to(initial_position) > 0.1 and full_store.camera.rotation_degrees.y < -1.0 and full_store.camera.rotation_degrees.x < -1.0, "Simultaneous touch move/look failed")
+	touch.pressed = false
+	nav._touch_event(touch)
+	look_touch.pressed = false
+	look_touch.position = drag.position
+	nav._touch_event(look_touch)
+	stopped = full_store.camera.position
+	nav._process(0.05)
+	assert(full_store.camera.position.is_equal_approx(stopped) and nav.joystick == Vector2.ZERO, "Released joystick kept moving")
+	var rack: Vector3 = full_store._rack_center(0)
+	full_store.camera.position = rack + Vector3(0, 3.4, 1.75)
+	full_store.camera.rotation = Vector3.ZERO
+	stopped = full_store.camera.position
+	full_store._move_camera(Vector2.UP, Vector2.ZERO, 0.05)
+	assert(full_store.camera.position.is_equal_approx(stopped), "Continuous movement walked through a rack")
+	full_store.camera.position = initial_position
+	full_store.camera.rotation = Vector3.ZERO
+	full_store.interaction_enabled = false
+	assert(not nav.enabled and nav.joystick == Vector2.ZERO, "Loading did not disable navigation")
+	full_store.interaction_enabled = true
+	nav._set_touch_mode(false)
+	nav.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	# Controller A opens a rack, D-pad moves the selection, and B resumes walking.
+	var spot: Vector3 = full_store._bay_spot(2)
+	full_store.camera.position = Vector3(spot.x, 3.4, spot.z)
+	full_store.camera.rotation = Vector3.ZERO if full_store.bays[2]["side"] > 0 else Vector3(0, PI, 0)
+	var accept := InputEventJoypadButton.new()
+	accept.button_index = JOY_BUTTON_A
+	accept.pressed = true
+	nav._input(accept)
+	assert(full_store.browsing and full_store.selected_bay == 2, "Controller A did not browse rack")
+	full_store.selected_slot = 3
+	dpad.pressed = true
+	nav._input(dpad)
+	dpad.pressed = false
+	nav._input(dpad)
+	assert(full_store.selected_slot == 4, "Quick D-pad tap did not select next case")
+	var cancel := InputEventJoypadButton.new()
+	cancel.button_index = JOY_BUTTON_B
+	cancel.pressed = true
+	nav._input(cancel)
+	assert(not full_store.browsing and full_store.active, "Controller B did not resume walking")
+	full_store.camera.position = initial_position
+	full_store.camera.rotation = Vector3.ZERO
+
 func _build_scene() -> void:
 	var camera := Camera3D.new()
 	camera.name = "Camera3D"
@@ -363,7 +464,7 @@ func _unhandled_input(event: InputEvent) -> void:
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_GO_BACK_REQUEST:
-		if full_store != null and full_store.active:
+		if full_store != null and full_store.active and full_store.interaction_enabled:
 			full_store.go_back()
 		elif store_room != null and store_room.active:
 			store_room.go_back()
