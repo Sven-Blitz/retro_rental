@@ -204,7 +204,7 @@ func _ready() -> void:
 		assert(sections.size() >= 5, "Store catalog did not create movie, recent, genre and collection sections")
 		full_store.show_catalog(sections)
 		assert(full_store.active and full_store.bays.size() > 4, "Full catalog did not create the required racks")
-		assert(full_store.covers.size() == full_store.bays.size() * full_store.SLOTS_PER_BAY and full_store.rack_count >= 12, "Rack count or resident poster pool is wrong")
+		assert(full_store.covers.size() == full_store.bays.size() * full_store.SLOTS_PER_BAY and full_store.rack_count <= full_store.rack_rows * full_store.RACK_COLUMNS, "Rack count or resident poster pool is wrong")
 		var expected_covers := 0
 		for bay_data in full_store.bays:
 			expected_covers += bay_data["items"].size()
@@ -218,17 +218,17 @@ func _ready() -> void:
 		full_queue = [{"key": -99, "path": "stale"}, {"key": visible_key, "path": "same"}, {"key": visible_key, "path": "same"}]
 		var queued_poster := _take_full_poster_request()
 		assert(queued_poster.get("path", "") == "same" and queued_poster.get("keys", []).size() == 2 and full_queue.is_empty(), "Visible artwork priority or deduplication failed")
-		for bay in [2, 3]:
+		for bay in [2, 3, 5, 6]:
 			var spot: Vector3 = full_store._bay_spot(bay)
 			full_store.camera.position = Vector3(spot.x, 3.4, spot.z)
-			full_store.camera.rotation = Vector3.ZERO if full_store.bays[bay]["side"] > 0 else Vector3(0, PI, 0)
+			full_store.camera.rotation = Vector3(0, float(full_store.bays[bay]["yaw"]), 0)
 			full_store._refresh_window()
 			full_store._inspect()
-			assert(full_store.browsing and full_store.selected_bay == bay, "Could not select both sides of a rack")
+			assert(full_store.browsing and full_store.selected_bay == bay, "Could not select back or side wall shelving")
 			full_store.go_back()
 		var later_spot: Vector3 = full_store._bay_spot(5)
 		full_store.camera.position = Vector3(later_spot.x, 3.4, later_spot.z)
-		full_store.camera.rotation = Vector3.ZERO if full_store.bays[5]["side"] > 0 else Vector3(0, PI, 0)
+		full_store.camera.rotation = Vector3(0, float(full_store.bays[5]["yaw"]), 0)
 		full_store._refresh_window()
 		full_store._inspect()
 		assert(full_store.browsing and full_store.selected_bay == 5, "Could not select a later rack")
@@ -445,12 +445,13 @@ func _test_store_navigation() -> void:
 	stopped = full_store.camera.position
 	nav._process(0.05)
 	assert(full_store.camera.position.is_equal_approx(stopped) and nav.joystick == Vector2.ZERO, "Released joystick kept moving")
-	var rack: Vector3 = full_store._rack_center(0)
-	full_store.camera.position = rack + Vector3(0, 3.4, 1.75)
-	full_store.camera.rotation = Vector3.ZERO
-	stopped = full_store.camera.position
-	full_store._move_camera(Vector2.UP, Vector2.ZERO, 0.05)
-	assert(full_store.camera.position.is_equal_approx(stopped), "Continuous movement walked through a rack")
+	if full_store.rack_count > 0:
+		var rack: Vector3 = full_store._rack_center(0)
+		full_store.camera.position = rack + Vector3(0, 3.4, 1.75)
+		full_store.camera.rotation = Vector3.ZERO
+		stopped = full_store.camera.position
+		full_store._move_camera(Vector2.UP, Vector2.ZERO, 0.05)
+		assert(full_store.camera.position.is_equal_approx(stopped), "Continuous movement walked through a rack")
 	full_store.camera.position = initial_position
 	full_store.camera.rotation = Vector3.ZERO
 	full_store.interaction_enabled = false
@@ -461,7 +462,7 @@ func _test_store_navigation() -> void:
 	# Controller A opens a rack, D-pad moves the selection, and B resumes walking.
 	var spot: Vector3 = full_store._bay_spot(2)
 	full_store.camera.position = Vector3(spot.x, 3.4, spot.z)
-	full_store.camera.rotation = Vector3.ZERO if full_store.bays[2]["side"] > 0 else Vector3(0, PI, 0)
+	full_store.camera.rotation = Vector3(0, float(full_store.bays[2]["yaw"]), 0)
 	var accept := InputEventJoypadButton.new()
 	accept.button_index = JOY_BUTTON_A
 	accept.pressed = true
