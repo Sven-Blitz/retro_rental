@@ -30,6 +30,18 @@ var poster_generation := 0
 var decode_active := false
 var decode_thread: Thread
 var pending_poster: Dictionary = {}
+var transfer_bytes: int = 0
+var metadata_requests: Array[HTTPRequest] = []
+
+func downloaded_bytes() -> int:
+	var total := transfer_bytes
+	for req in metadata_requests:
+		if is_instance_valid(req):
+			total += req.get_downloaded_bytes()
+	if is_instance_valid(poster_request):
+		total += poster_request.get_downloaded_bytes()
+	return total
+
 var cache = preload("res://scripts/plex_cache.gd").new()
 var account_id := ""
 var preferred_server := ""
@@ -73,7 +85,10 @@ func _request(url: String, method: HTTPClient.Method, auth: String = "") -> Arra
 	if err != OK:
 		req.queue_free()
 		return [false, null, 0]
+	metadata_requests.append(req)
 	var result: Array = await req.request_completed
+	transfer_bytes += (result[3] as PackedByteArray).size()
+	metadata_requests.erase(req)
 	req.queue_free()
 	if result[0] != HTTPRequest.RESULT_SUCCESS or result[1] < 200 or result[1] >= 300:
 		return [false, null, int(result[1]) if result[0] == HTTPRequest.RESULT_SUCCESS else 0]
@@ -500,6 +515,7 @@ func load_poster(path: String, request_id: int) -> void:
 	var result: Array = await req.request_completed
 	if not is_instance_valid(req) or req != poster_request or run != generation:
 		return
+	transfer_bytes += (result[3] as PackedByteArray).size()
 	poster_request = null
 	req.queue_free()
 	if result[0] != HTTPRequest.RESULT_SUCCESS or result[1] < 200 or result[1] >= 300:
