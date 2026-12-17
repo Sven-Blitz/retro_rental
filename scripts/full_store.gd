@@ -241,6 +241,7 @@ func show_catalog(sections: Array) -> void:
 	emblem.position = Vector3(19, 0.95, 10.72)
 	emblem.scale = Vector3(0.65, 0.65, 0.65)
 	geometry.add_child(emblem)
+	_build_store_finish(back_z, depth, center_z)
 	_rack_meshes()
 	# Blue end panels on both ends of every freestanding rack.
 	var endcaps := MultiMesh.new()
@@ -525,7 +526,7 @@ func _update_info() -> void:
 			cases[highlighted_case].scale = Vector3.ONE
 		highlighted_case = desired
 		if highlighted_case >= 0:
-			(cases[highlighted_case].material_override as StandardMaterial3D).albedo_color = Color("4cd3bf")
+			(cases[highlighted_case].material_override as StandardMaterial3D).albedo_color = Color("efbd56")
 			cases[highlighted_case].scale = Vector3(1.08, 1.08, 1)
 	if bays.is_empty():
 		return
@@ -599,3 +600,60 @@ func _store_sign(caption: String, location: Vector3, yaw: float, font: int) -> v
 	sign_label.position = location
 	sign_label.rotation.y = yaw
 	geometry.add_child(sign_label)
+
+# Shared meshes keep repeated architectural details inexpensive on mobile GPUs.
+func _repeat_fixture(size: Vector3, positions: Array[Vector3], color: Color) -> void:
+	if positions.is_empty():
+		return
+	var mesh := BoxMesh.new()
+	mesh.size = size
+	var material := StandardMaterial3D.new()
+	material.albedo_color = color
+	material.roughness = 0.85
+	mesh.material = material
+	var multi := MultiMesh.new()
+	multi.transform_format = MultiMesh.TRANSFORM_3D
+	multi.mesh = mesh
+	multi.instance_count = positions.size()
+	for i in range(positions.size()):
+		multi.set_instance_transform(i, Transform3D(Basis.IDENTITY, positions[i]))
+	var instance := MultiMeshInstance3D.new()
+	instance.multimesh = multi
+	geometry.add_child(instance)
+
+func _build_store_finish(back_z: float, depth: float, center_z: float) -> void:
+	# Suspended ceiling grid and recessed fluorescent fixture housings.
+	var crossbars: Array[Vector3] = []
+	var longbars: Array[Vector3] = []
+	var housings: Array[Vector3] = []
+	for i in range(int(depth / 4.0) + 1):
+		crossbars.append(Vector3(0, 8.095, back_z + float(i) * 4.0))
+	for i in range(15):
+		longbars.append(Vector3(-28.0 + float(i) * 4.0, 8.095, center_z))
+	for row in range(rack_rows + 1):
+		for x in [-14.0, 0.0, 14.0]:
+			housings.append(Vector3(x, 8.14, 5.0 - float(row) * RACK_Z))
+	_repeat_fixture(Vector3(55.8, 0.045, 0.055), crossbars, Color("aeb5bf"))
+	_repeat_fixture(Vector3(0.055, 0.045, depth), longbars, Color("aeb5bf"))
+	_repeat_fixture(Vector3(5.0, 0.10, 2.4), housings, Color("a6afbd"))
+	# Gold shelf lips, navy kickplates and matching rack crowns.
+	var lips: Array[Vector3] = []
+	var bases: Array[Vector3] = []
+	var crowns: Array[Vector3] = []
+	for rack in range(rack_count):
+		var center := _rack_center(rack)
+		bases.append(center + Vector3(0, 0.16, 0))
+		crowns.append(center + Vector3(0, 6.45, 0))
+		for side in [-1.0, 1.0]:
+			for level in range(5):
+				lips.append(center + Vector3(0, 0.38 + float(level) * 1.2, side * (1.22 + float(4 - level) * 0.09)))
+	_repeat_fixture(Vector3(10.8, 0.065, 0.055), lips, Color("efbd56"))
+	_repeat_fixture(Vector3(10.8, 0.30, 2.1), bases, Color("142541"))
+	_repeat_fixture(Vector3(10.9, 0.20, 1.6), crowns, Color("244a80"))
+	# Checkout fascia and promotional signage, outside the walking aisles.
+	_box(Vector3(6.1, 0.65, 0.08), Vector3(19, 3.65, 12), Color("142541"))
+	_box(Vector3(6.2, 0.08, 0.12), Vector3(19, 3.28, 12), Color("efbd56"))
+	_store_sign("MEMBERSHIP  •  RETURNS", Vector3(19, 3.65, 12.08), 0.0, 30)
+	_box(Vector3(7.0, 2.5, 0.18), Vector3(-19, 2.0, 10.65), Color("142541"))
+	_store_sign("THE VIDEO CLUB", Vector3(-19, 2.55, 10.78), 0.0, 38)
+	_store_sign("DISCOVER YOUR NEXT FAVORITE", Vector3(-19, 1.8, 10.78), 0.0, 22)
