@@ -3,6 +3,8 @@ extends Control
 signal motion_requested(move: Vector2, look_degrees: Vector2, delta: float)
 signal browse_requested(direction: Vector2i)
 signal select_requested
+## A phone tap uses the actual screen coordinate, not the remote crosshair.
+signal case_tapped(point: Vector2)
 signal back_requested
 signal jump_requested(direction: int)
 signal settings_requested
@@ -11,6 +13,8 @@ signal touch_mode_changed(enabled: bool)
 const STICK_DEADZONE := 0.20
 const TURN_SPEED := 105.0
 const TOUCH_SENSITIVITY := 0.17
+const TAP_DISTANCE := 12.0
+const TAP_DURATION_MS := 350
 const BROWSE_DELAY := 0.32
 const BROWSE_REPEAT := 0.13
 
@@ -25,6 +29,7 @@ var swipe := Vector2.ZERO
 var look_start := Vector2.ZERO
 var look_travel := 0.0
 var look_started := 0
+var touch_ui: Array[Control] = []
 var last_browse := Vector2i.ZERO
 var browse_wait := 0.0
 
@@ -54,6 +59,7 @@ func _reset_input() -> void:
 	digital.clear()
 	move_finger = -1
 	look_finger = -1
+	look_travel = 0.0
 	joystick = Vector2.ZERO
 	swipe = Vector2.ZERO
 	last_browse = Vector2i.ZERO
@@ -108,21 +114,28 @@ func _draw() -> void:
 	draw_circle(origin + joystick * radius * 0.65, radius * 0.35, Color(0.5, 0.84, 0.95, 0.80), true, -1.0, true)
 	var font := ThemeDB.fallback_font
 	draw_string(font, origin + Vector2(-radius, -radius - 10), "MOVE", HORIZONTAL_ALIGNMENT_CENTER, radius * 2, 18, Color.WHITE)
-	draw_string(font, Vector2(size.x * 0.5, size.y - 112), "DRAG TO LOOK  /  TAP TO SELECT", HORIZONTAL_ALIGNMENT_CENTER, size.x * 0.47, 18, Color(1, 1, 1, 0.8))
+	draw_string(font, Vector2(size.x * 0.5, size.y - 112), "DRAG TO LOOK  /  TAP A COVER", HORIZONTAL_ALIGNMENT_CENTER, size.x * 0.47, 18, Color(1, 1, 1, 0.8))
+
+# Leave actual toolbar buttons and information panels to their normal UI input.
+# The rest of the viewport, including the left half, supports tapping covers.
+func _touch_over_ui(point: Vector2) -> bool:
+	for control in touch_ui:
+		if is_instance_valid(control) and control.is_visible_in_tree() and control.get_global_rect().has_point(point):
+			return true
+	return false
 
 func _touch_event(event: InputEvent) -> bool:
 	if event is InputEventScreenTouch:
 		if event.pressed:
 			_set_touch_mode(true)
-			if browsing:
-				return false
 			var point: Vector2 = event.position
-			if move_finger == -1 and point.distance_to(_joystick_center()) <= _radius() * 1.25:
+			if _touch_over_ui(point):
+				return false
+			if not browsing and move_finger == -1 and point.distance_to(_joystick_center()) <= _radius() * 1.25:
 				move_finger = event.index
 				_update_joystick(point)
 				return true
-			# Leave the bottom toolbar and top information area available to regular UI.
-			if look_finger == -1 and point.x >= size.x * 0.42 and point.y > 90.0 and point.y < size.y - 86.0:
+			if look_finger == -1:
 				look_finger = event.index
 				look_start = point
 				look_travel = 0.0
@@ -136,16 +149,21 @@ func _touch_event(event: InputEvent) -> bool:
 				return true
 			if event.index == look_finger:
 				look_finger = -1
-				if not event.canceled and look_travel < 12.0 and event.position.distance_to(look_start) < 12.0 and Time.get_ticks_msec() - look_started < 350:
-					select_requested.emit()
+				if not event.canceled and look_travel < TAP_DISTANCE and event.position.distance_to(look_start) < TAP_DISTANCE and Time.get_ticks_msec() - look_started < TAP_DURATION_MS and not _touch_over_ui(event.position):
+					case_tapped.emit(event.position)
 				return true
 	elif event is InputEventScreenDrag:
 		if event.index == move_finger:
 			_update_joystick(event.position)
 			return true
 		if event.index == look_finger:
+			var was_dragging := look_travel >= TAP_DISTANCE
 			look_travel += event.relative.length()
-			swipe += event.relative * TOUCH_SENSITIVITY * 1280.0 / maxf(size.x, 1.0)
+			# Do not rotate for small finger jitter while tapping, or move
+			# the camera while a remote-style shelf selection is active.
+			if not browsing and look_travel >= TAP_DISTANCE:
+				var delta: Vector2 = event.relative if was_dragging else event.position - look_start
+				swipe += delta * TOUCH_SENSITIVITY * 1280.0 / maxf(size.x, 1.0)
 			return true
 	return false
 

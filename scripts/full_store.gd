@@ -134,6 +134,11 @@ func _ready() -> void:
 	navigation.motion_requested.connect(_move_camera)
 	navigation.browse_requested.connect(_browse_direction)
 	navigation.select_requested.connect(_inspect)
+	navigation.case_tapped.connect(_tap_case)
+	navigation.touch_ui.append(info_panel)
+	navigation.touch_ui.append(diagnostics_label)
+	for button in controls.get_children():
+		navigation.touch_ui.append(button)
 	navigation.back_requested.connect(go_back)
 	navigation.settings_requested.connect(func(): settings_requested.emit())
 	navigation.jump_requested.connect(jump_rack)
@@ -649,7 +654,7 @@ func _update_info() -> void:
 	if browsing:
 		var item: Dictionary = bays[bay]["items"][selected_slot]
 		info.text = "Return to walking" if back_selected else str(bays[bay]["title"]) + "  •  " + str(item.get("title", "Untitled")) + _watch_badge(item)
-		info_hint.text = "Select to confirm" if back_selected else "Select: details  •  Back: walk  •  Arrows: cases"
+		info_hint.text = "Select to confirm" if back_selected else ("Tap a cover: details  •  Back: walk" if navigation.touch_mode else "Select: details  •  Back: walk  •  Arrows: cases")
 	else:
 		var lobby_target := _aimed_lobby_display()
 		if not lobby_target.is_empty():
@@ -661,8 +666,67 @@ func _update_info() -> void:
 			info.text = str(lobby_target["department"]) + "  •  " + title
 			info_hint.text = "Tap or Select: title details" if navigation.touch_mode else "Select/A: title details"
 			return
-		info_hint.text = "Joystick: move • Drag: look • Tap: browse" if navigation.touch_mode else "D-pad: move/turn • Sticks: move/look • Select/A: browse"
+		info_hint.text = "Joystick: move • Drag: look • Tap a cover: details" if navigation.touch_mode else "D-pad: move/turn • Sticks: move/look • Select/A: browse"
 		info.text = ("Store entrance" if camera.position.z > FRONT_Z - 12.0 else str(bays[bay]["title"])) + ("  •  " + indexing_note if not indexing_note.is_empty() else "")
+
+# Pick the visible case intersected by the touch ray. Each row has its
+# own depth on an A-frame rack. Empty slots/gaps do not select another title.
+func _touch_target(point: Vector2) -> Dictionary:
+	var world_origin := camera.project_ray_origin(point)
+	var direction := camera.project_ray_normal(point)
+	var nearest := 7.0
+	var target: Dictionary = {}
+	for bay in range(bays.size()):
+		var inverse := Basis(Vector3.UP, float(bays[bay]["yaw"])).inverse()
+		var origin: Vector3 = inverse * (world_origin - Vector3(bays[bay]["origin"]))
+		var ray := inverse * direction
+		if ray.z >= -0.1:
+			continue
+		var items: Array = bays[bay]["items"]
+		for row in range(4):
+			var distance := (0.905 + float(row) * 0.09 - origin.z) / ray.z
+			if distance <= 0.0 or distance >= nearest:
+				continue
+			var hit := origin + ray * distance
+			var center_y := 4.55 - float(row) * 1.2
+			if absf(hit.x) > 5.5 or absf(hit.y - center_y) > 0.6:
+				continue
+			# A closer shelf surface occludes a more distant case, even
+			# when the tap is between covers or on an unoccupied slot.
+			nearest = distance
+			target = {}
+			var col := roundi(hit.x / 1.05 + 4.5)
+			var slot := row * 10 + col
+			if col >= 0 and col < 10 and slot < items.size() and absf(hit.x - (float(col) - 4.5) * 1.05) <= 0.46 and absf(hit.y - center_y) <= 0.55:
+				target = {"item": items[slot], "bay": bay, "slot": slot}
+	# The promotional shelves have front and rear cases. Compare their
+	# actual intersection distances with rack hits, rather than prioritizing
+	# a stand that might be behind the selected rack.
+	if not lobby_displays.is_empty() and absf(direction.z) >= 0.1:
+		var side := 1.0 if direction.z < 0.0 else -1.0
+		var distance := (DISPLAY_Z + side * DISPLAY_COVER_Z - world_origin.z) / direction.z
+		if distance > 0.0 and distance < nearest:
+			var hit := world_origin + direction * distance
+			if hit.y >= 0.0 and hit.y <= 4.1 and (absf(hit.x - STAFF_DISPLAY_X) <= DISPLAY_WIDTH * 0.5 or absf(hit.x - NEW_DISPLAY_X) <= DISPLAY_WIDTH * 0.5):
+				target = {}
+				for display in lobby_displays:
+					var center: Vector3 = display["position"]
+					if float(display["side"]) == side and absf(hit.x - center.x) <= 0.53 and absf(hit.y - center.y) <= 0.61:
+						target = {"item": display["item"]}
+						break
+	return target
+
+func _tap_case(point: Vector2) -> void:
+	if not active or not interaction_enabled:
+		return
+	var target := _touch_target(point)
+	if target.is_empty():
+		return
+	if browsing and target.has("bay"):
+		selected_bay = int(target["bay"])
+		selected_slot = int(target["slot"])
+		back_selected = false
+	inspect_requested.emit(target["item"])
 
 func _inspect() -> void:
 	if not active or not interaction_enabled:

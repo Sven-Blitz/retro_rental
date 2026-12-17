@@ -125,6 +125,11 @@ func _ready() -> void:
 	navigation.motion_requested.connect(_move_camera)
 	navigation.browse_requested.connect(func(direction): move_selection(direction.x, direction.y))
 	navigation.select_requested.connect(_inspect)
+	navigation.case_tapped.connect(_tap_case)
+	navigation.touch_ui.append(info)
+	navigation.touch_ui.append(diagnostics_label)
+	for button in controls.get_children():
+		navigation.touch_ui.append(button)
 	navigation.back_requested.connect(go_back)
 	navigation.settings_requested.connect(func(): settings_requested.emit())
 	navigation.touch_mode_changed.connect(func(_value): _update_selection())
@@ -297,12 +302,12 @@ func _update_selection() -> void:
 		info.text = "This page has no titles."
 		return
 	if not browsing:
-		var hint := "Joystick: walk/strafe  •  Drag: look  •  Tap or Select: browse" if navigation.touch_mode else "D-pad: walk/turn  •  Controller: left stick move, right stick look"
-		info.text = ("Select: browse this rack" if aimed_case() >= 0 else "Approach and face a rack, then Select") + "  •  Back: titles\n" + hint
+		var hint := "Joystick: walk/strafe  •  Drag: look  •  Tap a cover: details" if navigation.touch_mode else "D-pad: walk/turn  •  Controller: left stick move, right stick look"
+		info.text = ("Tap a movie cover" if navigation.touch_mode else ("Select: browse this rack" if aimed_case() >= 0 else "Approach and face a rack, then Select")) + "  •  Back: titles\n" + hint
 		back_button.modulate = Color.WHITE
 		return
 	var item: Dictionary = entries[selected]
-	info.text = "BACK TO WALKING — press Select" if back_selected else "SHELF  %d / %d    %s\nSelect: details  •  Back: walk  •  Down past cases: Back to walking" % [selected + 1, entries.size(), str(item.get("title", "Untitled"))]
+	info.text = "BACK TO WALKING — press Select" if back_selected else ("SHELF  %d / %d    %s\n%s" % [selected + 1, entries.size(), str(item.get("title", "Untitled")), "Tap a cover: details  •  Back: walk" if navigation.touch_mode else "Select: details  •  Back: walk  •  Down past cases: Back to walking"])
 	back_button.modulate = Color("4cd3bf") if back_selected else Color.WHITE
 
 func set_cover(index: int, image: Image) -> void:
@@ -315,6 +320,33 @@ func set_cover(index: int, image: Image) -> void:
 	var material: StandardMaterial3D = cover_meshes[index].material_override
 	material.albedo_texture = ImageTexture.create_from_image(image)
 	material.albedo_color = Color.WHITE
+
+func _touch_case(point: Vector2) -> int:
+	if entries.is_empty():
+		return -1
+	var origin := store_camera.project_ray_origin(point)
+	var heading := store_camera.project_ray_normal(point)
+	if heading.z >= -0.1:
+		return -1
+	var distance := (0.085 - origin.z) / heading.z
+	if distance <= 0.0 or distance > 10.0:
+		return -1
+	var hit := origin + heading * distance
+	for i in range(entries.size()):
+		var position_value: Vector3 = cover_meshes[i].global_position
+		if absf(hit.x - position_value.x) <= 0.52 and absf(hit.y - position_value.y) <= 0.62:
+			return i
+	return -1
+
+func _tap_case(point: Vector2) -> void:
+	if not active:
+		return
+	var target := _touch_case(point)
+	if target >= 0:
+		if browsing:
+			selected = target
+			back_selected = false
+		inspect_requested.emit(target)
 
 func _inspect() -> void:
 	if active and not browsing:

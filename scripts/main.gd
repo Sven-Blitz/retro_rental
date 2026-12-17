@@ -264,7 +264,10 @@ func _ready() -> void:
 		_test_beta_features()
 		_test_playback_sources()
 		_test_playback_bridge()
+		await get_tree().process_frame
+		await get_tree().process_frame
 		_test_store_navigation()
+		await _test_touch_selection()
 		var visible_key: int = full_store.pool_keys[0]
 		full_queue = [{"key": -99, "path": "stale"}, {"key": visible_key, "path": "same"}, {"key": visible_key, "path": "same"}]
 		var queued_poster := _take_full_poster_request()
@@ -360,6 +363,13 @@ func _ready() -> void:
 			store_room.walk(1)
 		assert(store_room.near_shelf(), "Could not walk to the shelf")
 		store_room.store_camera.position.x = -12.94
+		store_room.store_camera.force_update_transform()
+		var shelf_target: Vector2 = store_room.store_camera.unproject_position(store_room.cover_meshes[1].global_position)
+		assert(store_room._touch_case(shelf_target) == 1, "Small shelf touch ray selected the wrong cover")
+		store_room._tap_case(shelf_target)
+		assert(plex_screen == "store_detail" and plex_text.text.contains("Second") and not store_room.browsing, "Small shelf tap did not open the title directly")
+		_plex_back()
+		assert(store_room.active and not plex_panel.visible and not store_room.browsing, "Back from touched small shelf cover did not restore walking")
 		store_room.set_cover(0, fixture)
 		var cover_before: Texture2D = (store_room.cover_meshes[0].material_override as StandardMaterial3D).albedo_texture
 		store_room._inspect()
@@ -569,6 +579,9 @@ func _test_lobby_displays() -> void:
 		full_store.camera.position = Vector3(position_value.x, 3.4, position_value.z + facing * 2.5)
 		full_store.camera.rotation = Vector3(0, 0.0 if facing > 0.0 else PI, 0)
 		assert(full_store._aimed_lobby_display().get("key", -1) == featured["key"], "TV remote cannot aim at a promotional case")
+		full_store.camera.force_update_transform()
+		var tap_target: Dictionary = full_store._touch_target(full_store.camera.unproject_position(position_value))
+		assert(tap_target.get("item", {}).get("ratingKey", "") == featured["item"]["ratingKey"], "Touch ray cannot select a front/rear promotional case")
 		full_store._update_info()
 		assert(full_store.lobby_highlight.visible, "Aimed lobby case did not highlight")
 		assert(is_equal_approx(absf(full_store.lobby_highlight.rotation.y), 0.0 if facing > 0.0 else PI), "Highlight faces the wrong aisle")
@@ -715,6 +728,68 @@ func _test_store_navigation() -> void:
 	assert(not full_store.browsing and full_store.active, "Controller B did not resume walking")
 	full_store.camera.position = initial_position
 	full_store.camera.rotation = Vector3.ZERO
+
+func _test_touch_selection() -> void:
+	var nav: Control = full_store.navigation
+	var original_position: Vector3 = full_store.camera.position
+	var original_rotation: Vector3 = full_store.camera.rotation
+	var spot: Vector3 = full_store._bay_spot(2)
+	full_store.camera.position = Vector3(spot.x, 3.4, spot.z)
+	full_store.camera.rotation = Vector3(0, float(full_store.bays[2]["yaw"]), 0)
+	full_store.camera.force_update_transform()
+	nav._set_touch_mode(true)
+	await get_tree().process_frame
+	# The camera is centered between covers; the left and right taps must
+	# identify different actual cases, rather than reusing the crosshair.
+	var face := Basis(Vector3.UP, float(full_store.bays[2]["yaw"]))
+	var left_world: Vector3 = full_store._case_position(2, 13) + face * Vector3(0, 0, 0.085)
+	var right_world: Vector3 = full_store._case_position(2, 16) + face * Vector3(0, 0, 0.085)
+	var left: Vector2 = full_store.camera.unproject_position(left_world)
+	var right: Vector2 = full_store.camera.unproject_position(right_world)
+	assert(full_store._touch_target(left).get("slot", -1) == 13 and full_store._touch_target(right).get("slot", -1) == 16, "Touch selection did not distinguish left and right cases")
+	var gap_world: Vector3 = (full_store._case_position(2, 14) + full_store._case_position(2, 15)) * 0.5 + face * Vector3(0, 0, 0.085)
+	assert(full_store._touch_target(full_store.camera.unproject_position(gap_world)).is_empty(), "A tap between covers selected an unrelated movie")
+	var toolbar: Vector2 = full_store.controls.get_child(4).get_global_rect().get_center()
+	assert(nav._touch_over_ui(toolbar), "Touch selection did not protect the Select button")
+	var touch := InputEventScreenTouch.new()
+	touch.index = 5
+	touch.position = left
+	touch.pressed = true
+	full_store_session = true
+	assert(nav._touch_event(touch), "Left cover press was not captured")
+	touch.pressed = false
+	assert(nav._touch_event(touch), "Left cover release was not captured")
+	assert(plex_panel.visible and plex_text.text.contains(str(full_store.bays[2]["items"][13]["title"])) and not full_store.browsing, "Walking tap did not open the touched movie directly")
+	_plex_back()
+	assert(full_store.active and not full_store.browsing and full_store.camera.position.is_equal_approx(spot + Vector3(0, 3.4, 0)), "Returning from direct touch selection changed walking state")
+	# A cancelled gesture must never select a title.
+	touch.position = right
+	touch.pressed = true
+	assert(nav._touch_event(touch), "Right cover press was not captured")
+	touch.pressed = false
+	touch.canceled = true
+	nav._touch_event(touch)
+	assert(not plex_panel.visible, "Cancelled touch opened a title")
+	touch.canceled = false
+	# A remote-style browse focus is optional; tapping another cover still
+	# opens the touched movie, not the currently highlighted one.
+	full_store._inspect()
+	assert(full_store.browsing, "Remote-style selection did not enter browsing")
+	var browse_world: Vector3 = full_store._case_position(2, 15) + face * Vector3(0, 0, 0.085)
+	full_store.camera.force_update_transform()
+	touch.position = full_store.camera.unproject_position(browse_world)
+	touch.pressed = true
+	assert(nav._touch_event(touch), "Browsing tap was not captured")
+	touch.pressed = false
+	nav._touch_event(touch)
+	assert(plex_panel.visible and plex_text.text.contains(str(full_store.bays[2]["items"][15]["title"])), "Browsing tap opened the focused movie instead of the tapped title")
+	_plex_back()
+	full_store.go_back()
+	full_store_session = false
+	nav._set_touch_mode(false)
+	full_store.camera.position = original_position
+	full_store.camera.rotation = original_rotation
+	print("RETRO_RENTAL_DIRECT_TOUCH_OK")
 
 func _build_scene() -> void:
 	# Original, lightweight dusk storefront rendered by the engine—not an
