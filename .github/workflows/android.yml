@@ -59,8 +59,9 @@ jobs:
             exit 1
           fi
           umask 077
-          printf '%s' "$RETRO_RENTAL_KEYSTORE_BASE64" | base64 --decode > "$HOME/.android/debug.keystore"
-          keytool -list -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey >/dev/null
+          printf '%s' "$RETRO_RENTAL_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "$HOME/.android/debug.keystore" || { echo "::error::Signing secret is not valid Base64"; exit 1; }
+          test -s "$HOME/.android/debug.keystore" || { echo "::error::Decoded keystore is empty"; exit 1; }
+          keytool -list -storetype PKCS12 -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey || { echo "::error::Keystore validation failed: check password, format and alias"; exit 1; }
           sed -i -E "s/^version\/code=.*/version\/code=$GITHUB_RUN_NUMBER/" export_presets.cfg
           sed -i -E "s/^version\/name=.*/version\/name=\"0.1.$GITHUB_RUN_NUMBER\"/" export_presets.cfg
           echo "GODOT_ANDROID_KEYSTORE_DEBUG_PATH=$HOME/.android/debug.keystore" >> "$GITHUB_ENV"
