@@ -707,7 +707,7 @@ func _add_lobby_details() -> void:
 	_store_sign("RETURNS", Vector3(20.9, 1.95, 10.7), PI, 20)
 	# Framed wall advertising panels with original store branding.
 	for side in [-1.0, 1.0]:
-		var x := side * (ROOM_HALF_WIDTH - 0.18)
+		var x: float = float(side) * (ROOM_HALF_WIDTH - 0.18)
 		for z in [8.0, -5.0]:
 			_box(Vector3(0.14, 3.6, 4.6), Vector3(x, 3.8, z), Color("efbd56"))
 			_box(Vector3(0.16, 3.38, 4.38), Vector3(x - side * 0.09, 3.8, z), Color("142541"))
