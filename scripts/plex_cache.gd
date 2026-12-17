@@ -93,3 +93,38 @@ func retain_artwork(paths: Dictionary) -> int:
 			if DirAccess.remove_absolute(poster_directory + "/" + name) == OK:
 				removed += 1
 	return removed
+
+func clear_kind(kind: String) -> void:
+	if scope.is_empty():
+		return
+	var root := poster_directory if kind == "poster" else directory
+	for name in DirAccess.get_files_at(root):
+		if name.begins_with(scope + "_") and name.ends_with(".cache"):
+			DirAccess.remove_absolute(root + "/" + name)
+
+# Apply only after shelf preparation and worker cancellation; never evict while
+# downloading a full catalog. A subsequent store load may need missing covers.
+func trim_artwork(limit_bytes: int) -> int:
+	if scope.is_empty() or limit_bytes <= 0:
+		return 0
+	var entries: Array = []
+	var total := 0
+	for name in DirAccess.get_files_at(poster_directory):
+		if not name.begins_with(scope + "_") or not name.ends_with(".cache"):
+			continue
+		var path := poster_directory + "/" + name
+		var file := FileAccess.open(path, FileAccess.READ)
+		if file:
+			var size := file.get_length()
+			file.close()
+			total += size
+			entries.append({"path": path, "size": size, "time": FileAccess.get_modified_time(path)})
+	entries.sort_custom(func(a, b): return int(a["time"]) < int(b["time"]))
+	var removed := 0
+	for entry in entries:
+		if total <= limit_bytes:
+			break
+		if DirAccess.remove_absolute(entry["path"]) == OK:
+			total -= int(entry["size"])
+			removed += 1
+	return removed

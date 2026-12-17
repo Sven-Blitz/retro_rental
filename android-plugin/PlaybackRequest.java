@@ -14,23 +14,51 @@ final class PlaybackRequest {
     final Uri uri;
     final int resumeMs, durationMs, viewCount, previewMs;
     final long viewedAt;
-    final boolean enableSubtitles;
+    final boolean enableSubtitles, autoplay;
+    final String quality, audioLanguage, subtitleLanguage, subtitleSize, subtitleColor, subtitlePosition, nextKey, previousKey;
+    final int mediaIndex, partIndex;
+    final List<Marker> markers = new ArrayList<>();
+    static final class Marker {
+        final String type; final int start, end;
+        Marker(String type, int start, int end) { this.type = type; this.start = start; this.end = end; }
+    }
     final List<MediaItem.SubtitleConfiguration> subtitles;
 
     private PlaybackRequest(String server, Uri uri, String title, String ratingKey,
                             String clientId, int resumeMs, int durationMs, String scope, int viewCount, long viewedAt, boolean enableSubtitles,
-                            List<MediaItem.SubtitleConfiguration> subtitles, String resumeMode, int previewMs, String partPath) {
+                            List<MediaItem.SubtitleConfiguration> subtitles, String resumeMode, int previewMs, String partPath, JSONObject options) {
         this.server = server; this.uri = uri; this.title = title; this.ratingKey = ratingKey;
         this.clientId = clientId; this.resumeMs = resumeMs; this.durationMs = durationMs;
         this.subtitles = subtitles; this.scope = scope; this.viewCount = viewCount;
         this.viewedAt = viewedAt; this.enableSubtitles = enableSubtitles;
         this.resumeMode = resumeMode; this.previewMs = previewMs; this.partPath = partPath;
+        this.quality = allowed(options.optString("quality"), "auto", "auto", "direct", "1080p", "720p", "480p");
+        this.audioLanguage = language(options.optString("audio_language"));
+        this.subtitleLanguage = allowed(options.optString("subtitle_language"), "automatic", "off", "automatic", "en", "es", "fr", "de", "ja");
+        this.subtitleSize = allowed(options.optString("subtitle_size"), "normal", "small", "normal", "large");
+        this.subtitleColor = allowed(options.optString("subtitle_color"), "white", "white", "yellow");
+        this.subtitlePosition = allowed(options.optString("subtitle_position"), "lower", "lower", "raised");
+        this.autoplay = options.optBoolean("autoplay", false);
+        this.mediaIndex = Math.max(0, Math.min(100, options.optInt("media_index")));
+        this.partIndex = Math.max(0, Math.min(100, options.optInt("part_index")));
+        this.nextKey = PlaybackMath.validRatingKey(options.optString("next_key")) ? options.optString("next_key") : "";
+        this.previousKey = PlaybackMath.validRatingKey(options.optString("previous_key")) ? options.optString("previous_key") : "";
+        JSONArray input = options.optJSONArray("markers");
+        if (input != null) for (int i=0; i<input.length() && markers.size()<50; i++) {
+            JSONObject marker = input.optJSONObject(i);
+            if (marker == null) continue;
+            String type = marker.optString("type");
+            int start = PlaybackMath.boundedTime(marker.optLong("startTimeOffset", -1));
+            int end = PlaybackMath.boundedTime(marker.optLong("endTimeOffset", -1));
+            if (("intro".equals(type) || "credits".equals(type)) && end > start && (durationMs <= 0 || end <= durationMs))
+                markers.add(new Marker(type, start, end));
+        }
     }
 
     static PlaybackRequest direct(String url, String title) {
         Uri uri = Uri.parse(url);
         if (!http(uri)) return null;
-        return new PlaybackRequest("", uri, title, "", "", 0, 0, "", 0, 0, false, new ArrayList<>(), "auto", 0, "");
+        return new PlaybackRequest("", uri, title, "", "", 0, 0, "", 0, 0, false, new ArrayList<>(), "auto", 0, "", new JSONObject());
     }
 
     static PlaybackRequest parse(String server, String clientId, String payload) throws Exception {
@@ -84,7 +112,29 @@ final class PlaybackRequest {
                 data.optString("title", "Retro Rental"), ratingKey, clientId, resume, duration,
                 data.optString("scope"), data.optInt("view_count"), data.optLong("viewed_at"),
                 enableSubtitles, subtitles, data.optString("resume_mode", "auto"),
-                PlaybackMath.boundedTime(data.optLong("preview_ms")), path);
+                PlaybackMath.boundedTime(data.optLong("preview_ms")), path, data);
+    }
+
+    private static String allowed(String value, String fallback, String... allowed) {
+        for (String candidate : allowed) if (candidate.equals(value)) return value;
+        return fallback;
+    }
+    private static String language(String value) {
+        return value.matches("[a-z]{2}") ? value : "";
+    }
+    boolean canTranscode() { return !ratingKey.isEmpty() && !server.isEmpty() && !clientId.isEmpty(); }
+    Uri transcodeUri(String quality, String session) {
+        String resolution = "1920x1080", bitrate = "8000";
+        if ("720p".equals(quality)) { resolution = "1280x720"; bitrate = "4000"; }
+        if ("480p".equals(quality)) { resolution = "854x480"; bitrate = "2000"; }
+        return Uri.parse(server + "/video/:/transcode/universal/start.m3u8").buildUpon()
+                .appendQueryParameter("path", "/library/metadata/" + ratingKey)
+                .appendQueryParameter("mediaIndex", String.valueOf(mediaIndex))
+                .appendQueryParameter("partIndex", String.valueOf(partIndex))
+                .appendQueryParameter("protocol", "hls").appendQueryParameter("directPlay", "0")
+                .appendQueryParameter("directStream", "1").appendQueryParameter("videoResolution", resolution)
+                .appendQueryParameter("maxVideoBitrate", bitrate).appendQueryParameter("videoQuality", "75")
+                .appendQueryParameter("session", session).build();
     }
 
     private static boolean http(Uri uri) {

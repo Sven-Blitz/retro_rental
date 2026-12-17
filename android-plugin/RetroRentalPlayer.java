@@ -75,6 +75,13 @@ final class RetroRentalPlayer extends Dialog {
     private final Button exit;
     private final Button audio;
     private final Button subtitles;
+    private final Button more;
+    private final Button markerButton;
+    private final java.util.function.Consumer<String> navigate;
+    private String quality;
+    private String transcodeSession = "";
+    private boolean fallbackAttempted;
+    private final String plexToken;
     private final LinearLayout choicePanel;
     private final LinearLayout choiceRows;
     private final TextView choiceTitle;
@@ -124,10 +131,13 @@ final class RetroRentalPlayer extends Dialog {
     private int revealKey = KeyEvent.KEYCODE_UNKNOWN;
     private View lastFocus;
 
-    RetroRentalPlayer(Activity activity, PlaybackRequest request, String token, Runnable release) {
+    RetroRentalPlayer(Activity activity, PlaybackRequest request, String token, Runnable release, java.util.function.Consumer<String> navigate) {
         super(activity, android.R.style.Theme_Material_NoActionBar_Fullscreen);
         this.activity = activity;
         this.request = request;
+        this.navigate = navigate;
+        this.plexToken = token;
+        this.quality = request.canTranscode() ? request.quality : "direct";
         this.subtitleSearch = new PlexSubtitleSearch(request, token);
         this.activeSubtitles = new ArrayList<>(request.subtitles);
         this.progress = new PlexPlaybackProgress(request, token);
@@ -141,6 +151,9 @@ final class RetroRentalPlayer extends Dialog {
         String title = request.title;
         this.release = release;
         headers.put("X-Plex-Token", token);
+        if (!request.clientId.isEmpty()) headers.put("X-Plex-Client-Identifier", request.clientId);
+        headers.put("X-Plex-Product", "Retro Rental");
+        headers.put("X-Plex-Platform", "Android");
         setCancelable(true);
         setCanceledOnTouchOutside(false);
 
@@ -153,6 +166,18 @@ final class RetroRentalPlayer extends Dialog {
         video.setUseController(false);
         video.setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER);
         video.setFocusable(false);
+        if (video.getSubtitleView() != null) {
+            androidx.media3.ui.SubtitleView view = video.getSubtitleView();
+            view.setApplyEmbeddedStyles(false);
+            view.setApplyEmbeddedFontSizes(false);
+            view.setFractionalTextSize("small".equals(request.subtitleSize) ? 0.042f :
+                    ("large".equals(request.subtitleSize) ? 0.075f : 0.0533f));
+            view.setBottomPaddingFraction("raised".equals(request.subtitlePosition) ? 0.18f : 0.08f);
+            view.setStyle(new androidx.media3.ui.CaptionStyleCompat(
+                    "yellow".equals(request.subtitleColor) ? Color.YELLOW : Color.WHITE,
+                    Color.TRANSPARENT, Color.TRANSPARENT,
+                    androidx.media3.ui.CaptionStyleCompat.EDGE_TYPE_OUTLINE, Color.BLACK, null));
+        }
         video.setFocusableInTouchMode(false);
         frame.addView(video, new FrameLayout.LayoutParams(-1, -1, Gravity.CENTER));
         // The video surface reveals the overlay; it never toggles playback on a stray tap.
@@ -219,6 +244,11 @@ final class RetroRentalPlayer extends Dialog {
         subtitles.setEllipsize(TextUtils.TruncateAt.END);
         addButton(tracks, audio, 1f);
         addButton(tracks, subtitles, 1f);
+        markerButton = action("Skip intro", false, this::skipMarker);
+        markerButton.setVisibility(View.GONE);
+        addButton(tracks, markerButton, 0.8f);
+        more = action("More", false, this::showMore);
+        addButton(tracks, more, 0.65f);
         chrome.addView(tracks, new LinearLayout.LayoutParams(-1, -2));
 
         LinearLayout buttons = new LinearLayout(activity);
@@ -241,10 +271,18 @@ final class RetroRentalPlayer extends Dialog {
             row[i].setNextFocusUpId((i < 2 ? audio : subtitles).getId());
             row[i].setNextFocusDownId(row[i].getId());
         }
+        exit.setNextFocusUpId(more.getId());
         audio.setNextFocusLeftId(audio.getId());
         audio.setNextFocusRightId(subtitles.getId());
         subtitles.setNextFocusLeftId(audio.getId());
-        subtitles.setNextFocusRightId(subtitles.getId());
+        subtitles.setNextFocusRightId(more.getId());
+        more.setNextFocusLeftId(subtitles.getId());
+        more.setNextFocusUpId(seek.getId());
+        more.setNextFocusDownId(exit.getId());
+        markerButton.setNextFocusLeftId(subtitles.getId());
+        markerButton.setNextFocusRightId(more.getId());
+        markerButton.setNextFocusUpId(seek.getId());
+        markerButton.setNextFocusDownId(forward.getId());
         audio.setNextFocusUpId(seek.getId());
         subtitles.setNextFocusUpId(seek.getId());
         audio.setNextFocusDownId(play.getId());
@@ -343,7 +381,10 @@ final class RetroRentalPlayer extends Dialog {
             player.setAudioAttributes(AudioAttributes.DEFAULT, true);
             player.setHandleAudioBecomingNoisy(true);
             player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon()
-                    .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, !request.enableSubtitles).build());
+                     .setPreferredAudioLanguage(request.audioLanguage.isEmpty() ? null : request.audioLanguage)
+                    .setPreferredTextLanguage(request.subtitleLanguage.matches("[a-z]{2}") ? request.subtitleLanguage : null)
+                    .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, "off".equals(request.subtitleLanguage) ||
+                            ("automatic".equals(request.subtitleLanguage) && !request.enableSubtitles)).build());
             player.addListener(new Player.Listener() {
                 @Override public void onPlaybackStateChanged(int state) {
                     if (released || failed) return;
@@ -369,7 +410,9 @@ final class RetroRentalPlayer extends Dialog {
                             bookmark.save(0, duration, true);
                             progress.report("stopped", duration, duration);
                         }
-                        dismiss();
+                        if (request.autoplay && startedPlayback && !request.nextKey.isEmpty())
+                            navigateEpisode(request.nextKey, "auto");
+                        else dismiss();
                     }
                 }
                 @Override public void onIsPlayingChanged(boolean isPlaying) {
@@ -394,16 +437,115 @@ final class RetroRentalPlayer extends Dialog {
                         refreshControls();
                     }
                 }
-                @Override public void onPlayerError(PlaybackException error) { showFailure(); }
+                @Override public void onPlayerError(PlaybackException error) {
+                    if (!released && !fallbackAttempted && "auto".equals(quality) && request.canTranscode()) {
+                        fallbackAttempted = true;
+                        int position = Math.max(0, effectivePosition());
+                        handler.post(() -> { if (!released) switchQuality("1080p", position); });
+                    } else showFailure();
+                }
             });
             video.setPlayer(player);
-            player.setMediaItem(request.mediaItem(), offset);
+            player.setMediaItem(currentMedia(), offset);
             player.setPlayWhenReady(playRequested);
             player.prepare();
             handler.post(tick);
         } catch (RuntimeException ignored) {
             showFailure();
         }
+    }
+
+    private MediaItem currentMedia() {
+        MediaItem.Builder builder = new MediaItem.Builder().setSubtitleConfigurations(activeSubtitles);
+        if (quality.endsWith("p") && request.canTranscode()) {
+            if (transcodeSession.isEmpty()) transcodeSession = java.util.UUID.randomUUID().toString();
+            builder.setUri(request.transcodeUri(quality, transcodeSession))
+                    .setMimeType(androidx.media3.common.MimeTypes.APPLICATION_M3U8);
+        } else builder.setUri(request.uri);
+        return builder.build();
+    }
+
+    private void stopTranscode() {
+        String session = transcodeSession;
+        transcodeSession = "";
+        if (session.isEmpty()) return;
+        new Thread(() -> {
+            java.net.HttpURLConnection connection = null;
+            try {
+                connection = (java.net.HttpURLConnection) new java.net.URL(request.server +
+                        "/video/:/transcode/universal/stop?session=" + session).openConnection();
+                connection.setInstanceFollowRedirects(false);
+                connection.setConnectTimeout(5000);
+                connection.setReadTimeout(5000);
+                connection.setRequestProperty("X-Plex-Token", plexToken);
+                connection.setRequestProperty("X-Plex-Client-Identifier", request.clientId);
+                connection.getResponseCode();
+            } catch (Exception ignored) { }
+            finally { if (connection != null) connection.disconnect(); }
+        }, "RetroRentalTranscodeStop").start();
+    }
+
+    private void switchQuality(String value, int position) {
+        if (player == null || released || (!request.canTranscode() && value.endsWith("p"))) return;
+        boolean resume = playRequested;
+        if (failed) resume = true;
+        closeChooser();
+        lastPosition = position;
+        if (startedPlayback) bookmark.save(position, durationMs(), true);
+        player.stop();
+        stopTranscode();
+        quality = value;
+        failed = false;
+        prepared = false;
+        playbackInitializing = true;
+        buffering = true;
+        playRequested = resume;
+        showMessage("Preparing " + (quality.endsWith("p") ? quality + " Plex stream…" : "original video…"), true);
+        try {
+            player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon().clearOverridesOfType(C.TRACK_TYPE_VIDEO)
+                    .clearOverridesOfType(C.TRACK_TYPE_AUDIO).clearOverridesOfType(C.TRACK_TYPE_TEXT).build());
+            player.setMediaItem(currentMedia(), position);
+            player.setPlayWhenReady(resume);
+            player.prepare();
+        } catch (RuntimeException error) { showFailure(); }
+    }
+
+    private PlaybackRequest.Marker activeMarker() {
+        if (player == null || !prepared) return null;
+        int position = effectivePosition();
+        for (PlaybackRequest.Marker marker : request.markers)
+            if (position >= marker.start && position < marker.end) return marker;
+        return null;
+    }
+    private void skipMarker() {
+        PlaybackRequest.Marker marker = activeMarker();
+        if (marker != null && seekable()) seekTo(marker.end);
+        scheduleHide();
+    }
+    private void navigateEpisode(String key, String mode) {
+        if (key.isEmpty() || released) return;
+        dismiss();
+        navigate.accept(key + ":" + mode);
+    }
+    private void showMore() {
+        openChooser("more", "Playback options");
+        if (request.canTranscode()) {
+            for (String option : new String[]{"auto", "direct", "1080p", "720p", "480p"}) {
+                String name = "auto".equals(option) ? "Automatic (direct first)" :
+                        ("direct".equals(option) ? "Original / direct play" : option + " — Plex transcode (beta)");
+                addChoice(name, () -> switchQuality(option, effectivePosition()), quality.equals(option));
+            }
+        }
+        if (!request.previousKey.isEmpty()) addChoice("Previous episode", () -> navigateEpisode(request.previousKey, "auto"), false);
+        if (!request.nextKey.isEmpty()) addChoice("Next episode", () -> navigateEpisode(request.nextKey, "auto"), false);
+        Format format = player == null ? null : player.getVideoFormat();
+        Format audioFormat = player == null ? null : player.getAudioFormat();
+        String info = (quality.endsWith("p") ? "Plex HLS" : "Direct play") +
+                (format == null ? "" : " • " + format.width + "×" + format.height + " • " + format.sampleMimeType) +
+                (audioFormat == null ? "" : " • " + audioFormat.channelCount + "ch " + audioFormat.sampleMimeType);
+        addChoice(info, this::closeChooser, false);
+        addChoice("Back to playback", this::closeChooser, false);
+        choiceRows.getChildAt(0).requestFocus();
     }
 
     private void openChooser(String mode, String title) {
@@ -649,8 +791,7 @@ final class RetroRentalPlayer extends Dialog {
                     .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
                     .setPreferredTextLanguage(match.language.isEmpty() ? null : match.language)
                     .build());
-            MediaItem updated = new MediaItem.Builder().setUri(request.uri)
-                    .setSubtitleConfigurations(activeSubtitles).build();
+            MediaItem updated = currentMedia();
             player.setMediaItem(updated, position);
             playRequested = resumeAfter;
             player.setPlayWhenReady(resumeAfter);
@@ -799,9 +940,9 @@ final class RetroRentalPlayer extends Dialog {
         refreshControls();
         choiceMode = "";
         choicePanel.setVisibility(View.GONE);
-        showMessage("Playback unavailable. This format may require transcoding.\nExit playback to return to the title.", false);
+        showMessage("Playback unavailable. Try a different quality in More, or exit playback.", false);
         revealControls(true);
-        exit.requestFocus();
+        (more.isEnabled() ? more : exit).requestFocus();
     }
 
     private boolean seekable() {
@@ -814,6 +955,12 @@ final class RetroRentalPlayer extends Dialog {
         play.setEnabled(ready);
         rewind.setEnabled(canSeek);
         forward.setEnabled(canSeek);
+        PlaybackRequest.Marker marker = activeMarker();
+        markerButton.setVisibility(ready && marker != null ? View.VISIBLE : View.GONE);
+        if (marker != null) markerButton.setText("Skip " + marker.type);
+        subtitles.setNextFocusRightId(markerButton.getVisibility() == View.VISIBLE ? markerButton.getId() : more.getId());
+        more.setNextFocusLeftId(markerButton.getVisibility() == View.VISIBLE ? markerButton.getId() : subtitles.getId());
+        more.setEnabled(player != null);
         audio.setEnabled(ready && hasTrack(C.TRACK_TYPE_AUDIO));
         subtitles.setEnabled(ready);
         audio.setText("Audio: " + selectedTrackName(C.TRACK_TYPE_AUDIO, "Automatic"));
@@ -823,7 +970,7 @@ final class RetroRentalPlayer extends Dialog {
         if (!ready || !canSeek) total.setText("--:--");
         View focus = getCurrentFocus();
         if (chrome.getVisibility() == View.VISIBLE && focus != null && !focus.isEnabled())
-            (ready ? play : exit).requestFocus();
+            (ready ? play : more.isEnabled() ? more : exit).requestFocus();
     }
 
     private void setPlaying(boolean value) {
@@ -984,6 +1131,7 @@ final class RetroRentalPlayer extends Dialog {
         released = true;
         cancelSubtitleTask();
         subtitleWorker.shutdownNow();
+        stopTranscode();
         if (lifecycleRegistered) {
             activity.getApplication().unregisterActivityLifecycleCallbacks(lifecycle);
             lifecycleRegistered = false;

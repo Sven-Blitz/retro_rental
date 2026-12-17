@@ -7,6 +7,7 @@ signal exit_requested
 signal settings_requested
 var walk_multiplier := 1.0
 var look_multiplier := 1.0
+var invert_y := false
 var active := false
 var browsing := false
 const WALK_STEP := 0.7
@@ -142,7 +143,7 @@ func _move_camera(move: Vector2, look_degrees: Vector2, delta: float) -> void:
 	if not active or browsing:
 		return
 	store_camera.rotation_degrees.y -= look_degrees.x * look_multiplier
-	store_camera.rotation_degrees.x = clampf(store_camera.rotation_degrees.x - look_degrees.y * look_multiplier, -50.0, 50.0)
+	store_camera.rotation_degrees.x = clampf(store_camera.rotation_degrees.x - look_degrees.y * look_multiplier * (-1.0 if invert_y else 1.0), -50.0, 50.0)
 	var destination := store_camera.position + Basis(Vector3.UP, store_camera.rotation.y) * Vector3(move.x, 0, move.y) * WALK_SPEED * walk_multiplier * delta
 	store_camera.position.x = clampf(destination.x, -14.2, 14.2)
 	store_camera.position.z = clampf(destination.z, 5.8, 11.5)

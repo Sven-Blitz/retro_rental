@@ -31,6 +31,30 @@ public final class RetroRentalVault extends GodotPlugin {
     private final java.util.concurrent.atomic.AtomicBoolean playbackOpen =
             new java.util.concurrent.atomic.AtomicBoolean();
 
+    private final java.util.concurrent.atomic.AtomicReference<String> playbackNavigation = new java.util.concurrent.atomic.AtomicReference<>("");
+    @UsedByGodot public String takePlaybackNavigation() { return playbackNavigation.getAndSet(""); }
+
+    @UsedByGodot public String listResume(String scope) {
+        Activity activity = getActivity();
+        if (activity == null || scope == null || !scope.matches("[0-9a-fA-F]{64}")) return "[]";
+        java.util.ArrayList<JSONObject> entries = new java.util.ArrayList<>();
+        for (java.util.Map.Entry<String, ?> entry : activity.getSharedPreferences("retro_rental_resume_v1", Context.MODE_PRIVATE).getAll().entrySet()) {
+            if (!entry.getKey().startsWith(scope + ":") || !(entry.getValue() instanceof String)) continue;
+            try {
+                String key = entry.getKey().substring(scope.length() + 1);
+                if (!PlaybackMath.validRatingKey(key)) continue;
+                JSONObject value = new JSONObject((String) entry.getValue());
+                if (PlaybackMath.resumePosition(value.optInt("position"), value.optInt("duration")) <= 0) continue;
+                value.put("ratingKey", key);
+                entries.add(value);
+            } catch (Exception ignored) { }
+        }
+        entries.sort((a,b) -> Long.compare(b.optLong("savedAt"), a.optLong("savedAt")));
+        org.json.JSONArray result = new org.json.JSONArray();
+        for (int i=0; i<Math.min(100, entries.size()); i++) result.put(entries.get(i));
+        return result.toString();
+    }
+
     @UsedByGodot public boolean playMedia(String url, String token) {
         return playMediaWithTitle(url, token, "Retro Rental");
     }
@@ -70,7 +94,8 @@ public final class RetroRentalVault extends GodotPlugin {
             }
             RetroRentalPlayer player = null;
             try {
-                player = new RetroRentalPlayer(activity, request, token, () -> playbackOpen.set(false));
+                player = new RetroRentalPlayer(activity, request, token, () -> playbackOpen.set(false),
+                        target -> playbackNavigation.set(request.scope + ":" + request.ratingKey + ":" + target));
                 player.open();
             } catch (RuntimeException ignored) {
                 try {

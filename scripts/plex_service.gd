@@ -1,4 +1,6 @@
 extends Node
+var http_timeout := 10.0
+var artwork_quality := "standard"
 ## Session secrets are kept in memory and optionally in Android Keystore.
 signal message(text: String)
 signal pin_ready(code: String)
@@ -81,7 +83,7 @@ func _headers(auth: String = "") -> PackedStringArray:
 
 func _request(url: String, method: HTTPClient.Method, auth: String = "") -> Array:
 	var req := HTTPRequest.new()
-	req.timeout = 10.0
+	req.timeout = http_timeout
 	req.max_redirects = 0
 	add_child(req)
 	var err := req.request(url, _headers(auth), method)
@@ -518,7 +520,7 @@ func load_poster(path: String, request_id: int) -> void:
 	var req := HTTPRequest.new()
 	req.use_threads = true
 	poster_request = req
-	req.timeout = 10.0
+	req.timeout = http_timeout
 	req.max_redirects = 0
 	req.body_size_limit = 8388608
 	add_child(req)
@@ -528,6 +530,8 @@ func load_poster(path: String, request_id: int) -> void:
 		dimensions = Vector2i(1280, 720)
 	elif profile == "episode":
 		dimensions = Vector2i(320, 180)
+	var quality_scale := 0.65 if artwork_quality == "compact" else (1.25 if artwork_quality == "high" else 1.0)
+	dimensions = Vector2i(Vector2(dimensions) * quality_scale)
 	var resized_path := "/photo/:/transcode?width=%d&height=%d&minSize=0&upscale=0&url=%s" % [dimensions.x, dimensions.y, path.uri_encode()]
 	var error := req.request(server_url + resized_path, _headers(server_token), HTTPClient.METHOD_GET)
 	if error != OK:

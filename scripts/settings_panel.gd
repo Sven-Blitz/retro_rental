@@ -24,7 +24,7 @@ func _ready() -> void:
 	add_child(center)
 	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	panel = PanelContainer.new()
-	panel.custom_minimum_size.x = 760
+	panel.custom_minimum_size = Vector2(960, 600)
 	panel.add_theme_stylebox_override("panel", RetroTheme.surface(RetroTheme.NAVY, RetroTheme.BORDER, 14, 24))
 	center.add_child(panel)
 	var content := VBoxContainer.new()
@@ -43,16 +43,29 @@ func _ready() -> void:
 	hint.add_theme_font_size_override("font_size", 18)
 	hint.add_theme_color_override("font_color", RetroTheme.MUTED)
 	content.add_child(hint)
-	_add_choice(content, "graphics", "Graphics preset", DeviceSettings.GRAPHICS)
-	description = Label.new()
-	description.custom_minimum_size.y = 48
-	description.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	description.add_theme_font_size_override("font_size", 17)
-	description.add_theme_color_override("font_color", RetroTheme.MUTED)
-	content.add_child(description)
-	_add_choice(content, "fps", "Frame rate limit", DeviceSettings.FPS)
-	_add_choice(content, "walk", "Walking speed", DeviceSettings.SPEEDS)
-	_add_choice(content, "look", "Look sensitivity", DeviceSettings.LOOK_SPEEDS)
+	var scroll := ScrollContainer.new()
+	scroll.custom_minimum_size.y = 390
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.follow_focus = true
+	content.add_child(scroll)
+	var rows := VBoxContainer.new()
+	rows.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	rows.add_theme_constant_override("separation", 8)
+	scroll.add_child(rows)
+	for group in DeviceSettings.GROUPS:
+		var group_label := Label.new()
+		group_label.text = group
+		group_label.add_theme_color_override("font_color", RetroTheme.GOLD)
+		rows.add_child(group_label)
+		for key in DeviceSettings.GROUPS[group]:
+			_add_choice(rows, key, DeviceSettings.LABELS[key], DeviceSettings.OPTIONS[key])
+			if key == "graphics":
+				description = Label.new()
+				description.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+				description.add_theme_font_size_override("font_size", 16)
+				description.add_theme_color_override("font_color", RetroTheme.MUTED)
+				rows.add_child(description)
 	error_label = Label.new()
 	error_label.add_theme_color_override("font_color", Color("ffb08c"))
 	error_label.add_theme_font_size_override("font_size", 17)
@@ -71,12 +84,15 @@ func _ready() -> void:
 	apply_button = _button("Save & return", func(): apply_requested.emit(draft.duplicate()), true)
 	footer.add_child(apply_button)
 	# Explicit vertical navigation for TV remotes, with horizontal movement in footer.
-	var ordered: Array[Button] = [choices["graphics"], choices["fps"], choices["walk"], choices["look"], apply_button]
+	var ordered: Array[Button] = []
+	for key in choices:
+		ordered.append(choices[key])
+	ordered.append(apply_button)
 	for i in range(ordered.size()):
 		ordered[i].focus_neighbor_top = ordered[i].get_path_to(ordered[maxi(i - 1, 0)])
 		ordered[i].focus_neighbor_bottom = ordered[i].get_path_to(ordered[mini(i + 1, ordered.size() - 1)])
 	for button in [reset_button, cancel_button]:
-		button.focus_neighbor_top = button.get_path_to(choices["look"])
+		button.focus_neighbor_top = button.get_path_to(choices["subtitle_position"])
 		button.focus_neighbor_bottom = button.get_path_to(button)
 	reset_button.focus_neighbor_right = reset_button.get_path_to(cancel_button)
 	cancel_button.focus_neighbor_left = cancel_button.get_path_to(reset_button)
@@ -99,12 +115,12 @@ func _add_choice(parent: VBoxContainer, key: String, caption: String, options: A
 	parent.add_child(row)
 	var label := Label.new()
 	label.text = caption
-	label.add_theme_font_size_override("font_size", 22)
+	label.add_theme_font_size_override("font_size", 19)
 	label.add_theme_color_override("font_color", RetroTheme.CREAM)
 	label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	row.add_child(label)
 	var button := _button("", func(): _cycle(key, options))
-	button.custom_minimum_size.x = 280
+	button.custom_minimum_size.x = 250
 	row.add_child(button)
 	choices[key] = button
 
@@ -149,3 +165,19 @@ func _refresh() -> void:
 	choices["fps"].text = ("Display default" if int(draft["fps"]) == 0 else "%d FPS" % draft["fps"]) + "  ›"
 	choices["walk"].text = _speed_label(float(draft["walk"])) + "  ›"
 	choices["look"].text = _speed_label(float(draft["look"])) + "  ›"
+	for key in choices:
+		if key in ["graphics", "fps", "walk", "look"]:
+			continue
+		var value = draft[key]
+		var caption := ("On" if value else "Off") if value is bool else str(value).capitalize()
+		if key == "timeout":
+			caption += " sec"
+		elif key == "cover_resolution":
+			caption += " px"
+		elif key == "cache_budget_mb":
+			caption = "Unlimited" if value == 0 else "%d MB" % value
+		elif key == "msaa":
+			caption = "Off" if value == 0 else "%dx" % value
+		elif key in ["audio_language", "subtitle_language"]:
+			caption = {"en": "English", "es": "Spanish", "fr": "French", "de": "German", "ja": "Japanese"}.get(value, caption)
+		choices[key].text = caption + "  ›"

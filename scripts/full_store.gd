@@ -8,8 +8,12 @@ signal exit_requested
 signal settings_requested
 var walk_multiplier := 1.0
 var look_multiplier := 1.0
+var invert_y := false
 var contact_shadows_enabled := true
 const SLOTS_PER_BAY := 40
+var cover_resolution := 128
+var rack_fill := 40
+var lighting_multiplier := 1.0
 const WINDOW_BAYS := 4
 const WALK_STEP := 0.7
 const WALK_SPEED := 6.0
@@ -215,8 +219,8 @@ func show_catalog(sections: Array) -> void:
 		if not section is Dictionary or not section.get("items") is Array:
 			continue
 		var items: Array = section["items"]
-		for offset in range(0, items.size(), SLOTS_PER_BAY):
-			_add_bay(str(section.get("title", "TITLES")), items.slice(offset, offset + SLOTS_PER_BAY), offset == 0, false)
+		for offset in range(0, items.size(), rack_fill):
+			_add_bay(str(section.get("title", "TITLES")), items.slice(offset, offset + rack_fill), offset == 0, false)
 	if bays.is_empty():
 		return
 	rack_rows = 2
@@ -494,8 +498,8 @@ func set_cover(key: int, image: Image) -> void:
 		material.albedo_color = Color.WHITE
 		return
 	var longest := maxi(image.get_width(), image.get_height())
-	if longest > 128:
-		var factor := 128.0 / longest
+	if longest > cover_resolution:
+		var factor := float(cover_resolution) / longest
 		image.resize(maxi(1, int(image.get_width() * factor)), maxi(1, int(image.get_height() * factor)), Image.INTERPOLATE_BILINEAR)
 	if not image.has_mipmaps():
 		image.generate_mipmaps()
@@ -600,7 +604,7 @@ func _move_camera(move: Vector2, look_degrees: Vector2, delta: float) -> void:
 	if not active or not interaction_enabled or browsing:
 		return
 	camera.rotation_degrees.y -= look_degrees.x * look_multiplier
-	camera.rotation_degrees.x = clampf(camera.rotation_degrees.x - look_degrees.y * look_multiplier, -50.0, 50.0)
+	camera.rotation_degrees.x = clampf(camera.rotation_degrees.x - look_degrees.y * look_multiplier * (-1.0 if invert_y else 1.0), -50.0, 50.0)
 	var displacement := Basis(Vector3.UP, camera.rotation.y) * Vector3(move.x, 0, move.y) * WALK_SPEED * walk_multiplier * delta
 	# Resolve each axis separately so you can slide around shelf corners.
 	var destination := camera.position
@@ -644,7 +648,7 @@ func _update_info() -> void:
 	var bay := selected_bay if browsing else _nearest_bay()
 	if browsing:
 		var item: Dictionary = bays[bay]["items"][selected_slot]
-		info.text = "Return to walking" if back_selected else str(bays[bay]["title"]) + "  •  " + str(item.get("title", "Untitled"))
+		info.text = "Return to walking" if back_selected else str(bays[bay]["title"]) + "  •  " + str(item.get("title", "Untitled")) + _watch_badge(item)
 		info_hint.text = "Select to confirm" if back_selected else "Select: details  •  Back: walk  •  Arrows: cases"
 	else:
 		var lobby_target := _aimed_lobby_display()
@@ -852,7 +856,7 @@ func _add_store_lighting() -> void:
 	environment.background_color = Color("142541")
 	environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	environment.ambient_light_color = Color("fff1dc")
-	environment.ambient_light_energy = 0.78
+	environment.ambient_light_energy = 0.78 * lighting_multiplier
 	camera.environment = environment
 	# Broad fill without expensive real-time shadows or per-rack lights.
 	var fill := DirectionalLight3D.new()
@@ -1246,3 +1250,10 @@ func _add_contact_shadows() -> void:
 	instance.multimesh = multi
 	instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	geometry.add_child(instance)
+
+func _watch_badge(item: Dictionary) -> String:
+	if str(item.get("type", "")) not in ["movie", "episode"]:
+		return ""
+	if int(item.get("viewOffset", 0)) >= 1000:
+		return "  •  In progress"
+	return "  •  Watched" if int(item.get("viewCount", 0)) > 0 else "  •  Unwatched"
