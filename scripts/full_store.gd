@@ -201,16 +201,16 @@ func show_catalog(sections: Array) -> void:
 	_box(Vector3(0.2, 8.2, depth), Vector3(ROOM_HALF_WIDTH, 4.1, center_z), Color("e1e6ee"))
 	_box(Vector3(ROOM_HALF_WIDTH * 2.0, 0.16, depth), Vector3(0, 8.2, center_z), Color("e8eaf0"))
 	# Blue wall bands and luminous ceiling panels establish the store interior.
-	_box(Vector3(ROOM_HALF_WIDTH * 2.0 - 0.2, 0.42, 0.24), Vector3(0, 6.8, back_z + 0.16), Color("254caa"))
-	_box(Vector3(0.24, 0.42, depth), Vector3(-ROOM_HALF_WIDTH + 0.12, 6.8, center_z), Color("254caa"))
-	_box(Vector3(0.24, 0.42, depth), Vector3(ROOM_HALF_WIDTH - 0.12, 6.8, center_z), Color("254caa"))
+	_box(Vector3(ROOM_HALF_WIDTH * 2.0 - 0.2, 0.42, 0.24), Vector3(0, 6.8, back_z + 0.16), Color("244a80"))
+	_box(Vector3(0.24, 0.42, depth), Vector3(-ROOM_HALF_WIDTH + 0.12, 6.8, center_z), Color("244a80"))
+	_box(Vector3(0.24, 0.42, depth), Vector3(ROOM_HALF_WIDTH - 0.12, 6.8, center_z), Color("244a80"))
 	for row in range(rack_rows + 1):
 		for x in [-14.0, 0.0, 14.0]:
 			_box(Vector3(4.8, 0.06, 2.2), Vector3(x, 8.08, 5.0 - float(row) * RACK_Z), Color("fafcff"), true)
 	# A simple checkout counter near the entrance.
 	_box(Vector3(6.5, 2.0, 2.2), Vector3(19.0, 1.0, 12.0), Color("edf1f7"))
 	_box(Vector3(6.7, 0.18, 2.4), Vector3(19.0, 2.05, 12.0), Color("193b89"))
-	_box(Vector3(6.5, 0.48, 0.12), Vector3(19.0, 1.3, 10.85), Color("234fc1"))
+	_box(Vector3(6.5, 0.48, 0.12), Vector3(19.0, 1.3, 10.85), Color("244a80"))
 	# Front lobby, entrance portal, checkout and promotional display.
 	_box(Vector3(24, 0.18, 0.25), Vector3(-16, 4.5, FRONT_Z), Color("193b89"))
 	_box(Vector3(24, 0.18, 0.25), Vector3(16, 4.5, FRONT_Z), Color("193b89"))
@@ -222,6 +222,25 @@ func show_catalog(sections: Array) -> void:
 	_box(Vector3(7, 0.7, 3), Vector3(-19, 0.35, 12), Color("193b89"))
 	_store_sign("STAFF PICKS", Vector3(-19, 3.6, 12), 0.0, 48)
 	_store_sign("NEW RELEASES", Vector3(0, 7.65, back_z + 0.35), 0.0, 56)
+	# Warm gold trim, carpet runner and branded checkout fixtures.
+	_box(Vector3(ROOM_HALF_WIDTH * 2.0 - 0.2, 0.12, 0.25), Vector3(0, 6.49, back_z + 0.17), Color("efbd56"))
+	for side in [-1.0, 1.0]:
+		_box(Vector3(0.25, 0.12, depth), Vector3(side * (ROOM_HALF_WIDTH - 0.12), 6.49, center_z), Color("efbd56"))
+		_box(Vector3(0.22, 0.3, depth), Vector3(side * (ROOM_HALF_WIDTH - 0.12), 0.15, center_z), Color("142541"))
+	_box(Vector3(7.0, 0.015, 12.0), Vector3(0, 0.012, 10), Color("19304f"))
+	_box(Vector3(0.10, 0.018, 12.0), Vector3(-3.5, 0.016, 10), Color("efbd56"))
+	_box(Vector3(0.10, 0.018, 12.0), Vector3(3.5, 0.016, 10), Color("efbd56"))
+	_box(Vector3(6.5, 0.12, 0.14), Vector3(19, 1.62, 10.83), Color("efbd56"))
+	_box(Vector3(0.8, 0.15, 0.65), Vector3(18, 2.2, 12), Color("30343b"))
+	_box(Vector3(0.72, 0.62, 0.48), Vector3(18, 2.55, 12), Color("30343b"))
+	_box(Vector3(0.57, 0.44, 0.025), Vector3(18, 2.55, 12.25), Color("244a80"), true)
+	_box(Vector3(7.2, 0.12, 3.2), Vector3(-19, 0.76, 12), Color("efbd56"))
+	var emblem := Sprite3D.new()
+	emblem.texture = preload("res://assets/retro_rental.svg")
+	emblem.pixel_size = 0.004
+	emblem.position = Vector3(19, 0.95, 10.72)
+	emblem.scale = Vector3(0.65, 0.65, 0.65)
+	geometry.add_child(emblem)
 	_rack_meshes()
 	# Blue end panels on both ends of every freestanding rack.
 	var endcaps := MultiMesh.new()
@@ -229,7 +248,7 @@ func show_catalog(sections: Array) -> void:
 	var end_mesh := BoxMesh.new()
 	end_mesh.size = Vector3(0.22, 5.9, 2.0)
 	var end_material := StandardMaterial3D.new()
-	end_material.albedo_color = Color("234fc1")
+	end_material.albedo_color = Color("244a80")
 	end_mesh.material = end_material
 	endcaps.mesh = end_mesh
 	endcaps.instance_count = rack_count * 2
@@ -254,10 +273,11 @@ func show_catalog(sections: Array) -> void:
 		label.pixel_size = 0.008
 		var origin: Vector3 = bays[i]["origin"]
 		var side: float = bays[i]["side"]
-		_box(Vector3(5.6, 0.62, 0.12), origin + Vector3(0, 7.2, side * 0.72), Color("234fc1"))
+		_box(Vector3(5.6, 0.62, 0.12), origin + Vector3(0, 7.2, side * 0.72), Color("244a80"))
 		label.position = origin + Vector3(0, 7.2, side * 0.82)
 		label.rotation.y = 0.0 if side > 0 else PI
-		label.modulate = Color("ffffff")
+		label.modulate = Color("f2e6cf")
+		label.outline_size = 5
 		geometry.add_child(label)
 	camera.position = Vector3(0, 3.4, 15.0)
 	camera.rotation = Vector3.ZERO
