@@ -26,6 +26,39 @@ public final class RetroRentalVault extends GodotPlugin {
     public RetroRentalVault(Godot godot) { super(godot); }
     @Override public String getPluginName() { return "RetroRentalVault"; }
 
+    @UsedByGodot public boolean playMedia(String url, String token) {
+        Activity activity = getActivity();
+        if (activity == null || url == null || token == null) return false;
+        android.net.Uri uri = android.net.Uri.parse(url);
+        if (!"http".equals(uri.getScheme()) && !"https".equals(uri.getScheme())) return false;
+        activity.runOnUiThread(() -> {
+            android.app.Dialog dialog = new android.app.Dialog(activity, android.R.style.Theme_Material_NoActionBar_Fullscreen);
+            android.widget.VideoView video = new android.widget.VideoView(activity);
+            android.widget.FrameLayout frame = new android.widget.FrameLayout(activity);
+            frame.setBackgroundColor(android.graphics.Color.BLACK);
+            android.widget.FrameLayout.LayoutParams params = new android.widget.FrameLayout.LayoutParams(-1, -1, android.view.Gravity.CENTER);
+            frame.addView(video, params);
+            dialog.setContentView(frame);
+            android.widget.MediaController controls = new android.widget.MediaController(activity);
+            controls.setAnchorView(video);
+            video.setMediaController(controls);
+            java.util.HashMap<String, String> headers = new java.util.HashMap<>();
+            headers.put("X-Plex-Token", token);
+            dialog.setOnDismissListener(d -> video.stopPlayback());
+            video.setOnErrorListener((mp, what, extra) -> {
+                android.widget.Toast.makeText(activity, "Playback unavailable. This format may require transcoding.", android.widget.Toast.LENGTH_LONG).show();
+                dialog.dismiss();
+                return true;
+            });
+            video.setOnCompletionListener(mp -> dialog.dismiss());
+            dialog.show();
+            video.setVideoURI(uri, headers);
+            video.requestFocus();
+            video.start();
+        });
+        return true;
+    }
+
     private AtomicFile file() {
         Activity activity = getActivity();
         if (activity == null) throw new IllegalStateException();
