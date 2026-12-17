@@ -15,7 +15,7 @@ env:
 jobs:
   apk:
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -76,7 +76,7 @@ jobs:
           timeout 60 godot --headless --path . -- --smoke-test 2>&1 | tee build/smoke.log
           grep -q RETRO_RENTAL_SMOKE_OK build/smoke.log
           if grep -E 'SCRIPT ERROR:|Parse Error:|ERROR:' build/smoke.log; then exit 1; fi
-      - name: Export and verify APK
+      - name: Prepare Android build template
         shell: bash
         run: |
           set -euo pipefail
@@ -89,7 +89,46 @@ jobs:
           mkdir -p android/build/src/main/java/com/shawnmcdonald/retrorental
           cp android-plugin/RetroRentalVault.java android/build/src/main/java/com/shawnmcdonald/retrorental/
           python3 android-plugin/install_manifest.py android/build/src/main/AndroidManifest.xml
-          godot --headless --verbose --path . --export-debug Android build/retro-rental-debug.apk 2>&1 | tee build/export.log
+      - name: Cache Gradle dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches/modules-2/files-2.1
+            ~/.gradle/caches/modules-2/metadata-*
+            ~/.gradle/wrapper/dists
+            !~/.gradle/wrapper/dists/**/*.lck
+          key: retro-gradle-java17-${{ runner.os }}-${{ runner.arch }}-${{ env.GODOT_VERSION }}-${{ hashFiles('android/build/**/*.gradle*', 'android/build/gradle/wrapper/gradle-wrapper.properties', 'android/build/gradle/libs.versions.toml') }}
+          restore-keys: |
+            retro-gradle-java17-${{ runner.os }}-${{ runner.arch }}-${{ env.GODOT_VERSION }}-
+      - name: Export and verify APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Reuse downloaded artifacts and retry only known rate-limit failures.
+          exported=false
+          for attempt in 1 2 3; do
+            rm -f build/retro-rental-debug.apk
+            log="build/export-attempt-$attempt.log"
+            if godot --headless --verbose --path . --export-debug Android build/retro-rental-debug.apk 2>&1 | tee "$log" && test -s build/retro-rental-debug.apk; then
+              cp "$log" build/export.log
+              exported=true
+              break
+            fi
+            cp "$log" build/export.log
+            rm -f build/retro-rental-debug.apk
+            if ! grep -Eqi 'received status code 429|429 Too Many Requests' "$log"; then
+              echo "::error::Android export failed for a reason other than Maven rate limiting."
+              exit 1
+            fi
+            if [[ "$attempt" == 3 ]]; then
+              echo "::error::Maven dependency downloads are still rate-limited after three attempts."
+              exit 1
+            fi
+            delay=$((45 * attempt))
+            echo "::warning::Maven dependency downloads rate-limited (HTTP 429); retrying in ${delay}s."
+            sleep "$delay"
+          done
+          [[ "$exported" == true ]]
           test -s build/retro-rental-debug.apk
           "$ANDROID_HOME/build-tools/35.0.1/apksigner" verify --verbose --print-certs build/retro-rental-debug.apk | tee build/signing-info.txt
           expected_cert="$(keytool -exportcert -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey | sha256sum | cut -d " " -f 1)"
