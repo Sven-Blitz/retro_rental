@@ -11,7 +11,12 @@ var full_stack: Array = []
 var full_queue: Array = []
 var full_request_id := -1
 var full_request_key := -1
-const FULL_POSTER_CONCURRENCY := 4
+const FULL_POSTER_CONCURRENCY := 50
+const DISPLAY_POSTER_CONCURRENCY := 4
+var tv_list_stack: Array[Dictionary] = []
+var tv_list_items: Array = []
+var tv_list_title := ""
+var tv_list_key := ""
 var full_workers: Array = []
 var full_worker_jobs: Array = []
 var full_background: Array[String] = []
@@ -681,6 +686,9 @@ func _open_plex() -> void:
 	plex.resume_or_signin()
 
 func _close_plex() -> void:
+	tv_list_key = ""
+	tv_list_stack.clear()
+	tv_list_items.clear()
 	load_phase = ""
 	if download_overlay:
 		download_overlay.hide()
@@ -995,7 +1003,7 @@ func _render_page() -> void:
 	var end := current_offset + page_items.size()
 	var sort_label := "Recently added" if current_sort == "addedAt:desc" else ("Newest releases" if current_sort == "originallyAvailableAt:desc" else "")
 	plex_text.text = current_title + ("  •  " + sort_label if not sort_label.is_empty() and not browse_children else "") + "  •  " + (str(current_offset + 1) + "–" + str(end) + (" of " + str(page_total) if page_total >= 0 else "") if not page_items.is_empty() else "No titles on this page")
-	if not page_items.is_empty():
+	if not page_items.is_empty() and not browse_children:
 		_browse_button("Enter the 3D store", _open_store).grab_focus()
 	if current_library_type == "movie" and not browse_children:
 		_browse_button("All movies", _choose_sort.bind(""))
@@ -1021,7 +1029,8 @@ func _render_page() -> void:
 			next.grab_focus()
 	if plex_list.get_child_count() == 0:
 		_browse_button("Back to libraries", _load_libraries).grab_focus()
-	_start_page_preload()
+	if not browse_children:
+		_start_page_preload()
 
 func _show_details(item: Dictionary, from_store: bool = false) -> void:
 	plex_screen = "detail"
@@ -1035,15 +1044,14 @@ func _show_details(item: Dictionary, from_store: bool = false) -> void:
 	var year := _format_year(item.get("year", null))
 	plex_text.text = str(item.get("title", "Untitled")) + "  •  " + year
 	if from_store:
-		_browse_button("Back to shelf", _return_store).grab_focus()
+		_browse_button("Back to episodes" if not tv_list_key.is_empty() else "Back to shelf", _render_tv_list if not tv_list_key.is_empty() else _return_store).grab_focus()
 	else:
 		_browse_button("Back to titles", _render_page).grab_focus()
 	var kind := str(item.get("type", ""))
 	var key := str(item.get("ratingKey", ""))
 	if kind in ["movie", "episode"] and key.is_valid_int():
 		_browse_button("Watch movie" if kind == "movie" else "Watch episode", _play_selected_media.bind(key, false)).grab_focus()
-	if kind in ["movie", "show", "season", "episode"] and key.is_valid_int():
-		_browse_button("Watch trailer", _play_selected_media.bind(key, true))
+	if kind in ["movie", "episode"] and key.is_valid_int():
 		playback_status = Label.new()
 		playback_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		plex_list.add_child(playback_status)
@@ -1091,13 +1099,11 @@ func _poster_ready(request_id: int, image: Image) -> void:
 
 func _open_children(key: String, title: String) -> void:
 	if full_store_session and full_store.visible:
-		full_stack.append({"sections": full_sections, "position": full_store.camera.position, "rotation": full_store.camera.rotation})
+		if not tv_list_key.is_empty():
+			tv_list_stack.append({"key": tv_list_key, "title": tv_list_title, "items": tv_list_items.duplicate()})
 		full_store.pause_room()
 		full_request_id = -1
-		plex_screen = "store_children_loading"
-		plex_text.text = "Loading " + title + "…"
-		_clear_plex_list()
-		plex.load_store_children(key, title)
+		_load_tv_list(key, title)
 		return
 	if store_room.visible:
 		_hide_store()
@@ -1121,6 +1127,12 @@ func _back_from_page() -> void:
 	_render_page()
 
 func _browse_error(text: String) -> void:
+	if plex_screen == "store_children_loading":
+		_clear_plex_list()
+		plex_text.text = text
+		_browse_button("Retry", _load_tv_list.bind(tv_list_key, tv_list_title)).grab_focus()
+		_browse_button("Back", _tv_list_back)
+		return
 	var failed_screen := plex_screen
 	plex_screen = "error"
 	plex_text.text = text
@@ -1132,6 +1144,10 @@ func _browse_error(text: String) -> void:
 func _plex_back() -> void:
 	plex.invalidate_browse()
 	match plex_screen:
+		"tv_episode":
+			_render_tv_list()
+		"tv_list", "store_children_loading":
+			_tv_list_back()
 		"store_detail":
 			_return_store()
 		"detail":
@@ -1180,7 +1196,8 @@ func _smoke_poster(request_id: int, image: Image) -> void:
 		smoke_poster_seen = true
 
 func _ensure_full_workers() -> void:
-	while full_workers.size() < FULL_POSTER_CONCURRENCY:
+	var limit := FULL_POSTER_CONCURRENCY if load_phase == "artwork" else DISPLAY_POSTER_CONCURRENCY
+	while full_workers.size() < limit:
 		var index := full_workers.size()
 		var worker = preload("res://scripts/plex_service.gd").new()
 		add_child(worker)
@@ -1253,7 +1270,8 @@ func _full_next_poster() -> void:
 		_check_loading_complete()
 		return
 	_ensure_full_workers()
-	for i in range(full_workers.size()):
+	var limit := FULL_POSTER_CONCURRENCY if load_phase == "artwork" else DISPLAY_POSTER_CONCURRENCY
+	for i in range(mini(full_workers.size(), limit)):
 		if not full_worker_jobs[i].is_empty():
 			continue
 		var request := _take_full_poster_request()
@@ -1303,19 +1321,64 @@ func _full_inspect(item: Dictionary) -> void:
 	plex_panel.visible = true
 	_show_details(item, true)
 
+func _load_tv_list(key: String, title: String) -> void:
+	tv_list_key = key
+	tv_list_title = title
+	tv_list_items = []
+	plex_screen = "store_children_loading"
+	plex_text.text = "Loading " + title + "…"
+	_clear_plex_list()
+	_browse_button("Back", _tv_list_back).grab_focus()
+	plex.load_store_children(key, title)
+
+
 func _store_children_ready(items: Array, title: String) -> void:
 	if plex_screen != "store_children_loading":
 		return
-	if items.is_empty():
-		plex_text.text = "No seasons or episodes found."
-		_browse_button("Back to store", _full_exit).grab_focus()
-		return
-	full_sections = [{"title": title, "items": items}]
+	tv_list_items = items
+	tv_list_title = title
+	_render_tv_list()
+
+
+func _render_tv_list() -> void:
+	plex_screen = "tv_list"
 	_clear_plex_list()
-	plex_panel.visible = false
-	full_request_id = -1
-	full_store.show_catalog(full_sections)
-	_full_next_poster.call_deferred()
+	plex_text.text = tv_list_title + "  •  " + str(tv_list_items.size()) + " titles"
+	_browse_button("Back", _tv_list_back).grab_focus()
+	for item in tv_list_items:
+		if not item is Dictionary:
+			continue
+		var kind := str(item.get("type", ""))
+		var key := str(item.get("ratingKey", ""))
+		var title := str(item.get("title", "Untitled"))
+		if kind == "episode":
+			title = "Episode " + str(item.get("index", "")) + "  •  " + title
+		if kind in ["show", "season"] and key.is_valid_int():
+			_browse_button(title, _open_children.bind(key, title))
+		else:
+			_browse_button(title, _show_tv_episode.bind(item))
+	if tv_list_items.is_empty():
+		plex_text.text += "\nNo seasons or episodes found."
+
+
+func _show_tv_episode(item: Dictionary) -> void:
+	_show_details(item, true)
+	plex_screen = "tv_episode"
+
+
+func _tv_list_back() -> void:
+	plex.invalidate_browse()
+	if not tv_list_stack.is_empty():
+		var previous: Dictionary = tv_list_stack.pop_back()
+		tv_list_key = previous["key"]
+		tv_list_title = previous["title"]
+		tv_list_items = previous["items"]
+		_render_tv_list()
+	else:
+		tv_list_key = ""
+		tv_list_items.clear()
+		_return_store()
+
 
 func _full_exit() -> void:
 	_cancel_full_workers()
@@ -1516,7 +1579,7 @@ func _play_selected_media(key: String, trailer: bool) -> void:
 	var server: String = plex.server_url
 	var token: String = plex.server_token
 	var result: Array = await plex._request(server + "/library/metadata/" + key + "?includeExtras=1", HTTPClient.METHOD_GET, token)
-	if not is_instance_valid(status) or status != playback_status or plex_screen not in ["detail", "store_detail"] or server != plex.server_url or token != plex.server_token:
+	if not is_instance_valid(status) or status != playback_status or plex_screen not in ["detail", "store_detail", "tv_episode"] or server != plex.server_url or token != plex.server_token:
 		return
 	if not result[0] or not result[1] is Dictionary:
 		status.text = "Unable to retrieve playback information from Plex."
