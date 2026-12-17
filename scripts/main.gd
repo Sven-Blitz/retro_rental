@@ -44,6 +44,9 @@ var preload_done := 0
 var preload_failed: Array[String] = []
 var fallback_paths: Dictionary = {}
 var loading_bar: ProgressBar
+var detail_backdrop: TextureRect
+var detail_background_path := ""
+var detail_background_request_id := -1
 var download_overlay: PanelContainer
 var download_progress: ProgressBar
 var download_status: Label
@@ -242,6 +245,8 @@ func _ready() -> void:
 		full_store.go_back()
 		assert(not full_store.browsing and full_store.active, "Back did not return to walking in the full store")
 		full_store.hide_room()
+		_test_lobby_displays()
+		full_store.hide_room()
 		full_queue.clear()
 		plex_screen = "store_loading"
 		_store_inventory_preview(fixture_items.slice(0, 20))
@@ -379,7 +384,9 @@ func _ready() -> void:
 		_show_title_check({"title": "Example", "originalTitle": "Original", "titleSort": "Example"})
 		assert(title_check_label.text.contains("Live Plex title: Example"), "Live title comparison missing")
 		_show_details({"type": "show", "ratingKey": "9", "title": "Example show"})
-		assert(plex_list.get_child_count() >= 3, "Show details or season navigation missing")
+		assert(plex_list.get_child_count() == 2 and is_instance_valid(poster_view), "Show title card did not build")
+		assert(plex_list.find_children("*", "Button", true, false).size() >= 2, "Season navigation missing")
+		_test_detail_artwork(fixture)
 		browse_stack.append({"key": "1", "title": "Movies", "offset": 0, "items": page_items, "total": page_total, "children": false})
 		_back_from_page()
 		assert(plex_screen == "page" and current_library == "1", "Parent page restoration failed")
@@ -389,6 +396,66 @@ func _ready() -> void:
 		get_tree().quit(0)
 	else:
 		plex.restore_session.call_deferred()
+
+func _test_lobby_displays() -> void:
+	var items: Array = []
+	for i in range(12):
+		items.append({"title": "Lobby Movie %02d" % i, "ratingKey": str(i), "type": "movie", "thumb": "/library/metadata/%d/thumb" % i, "addedAt": i, "audienceRating": float(12 - i)})
+	full_store.show_catalog([{"title": "DRAMA", "items": items}])
+	assert(full_store.lobby_displays.size() == 10, "Promotional stands must show five picks and five recent additions")
+	var keys: Dictionary = {}
+	var recent_seen := false
+	for display in full_store.lobby_displays:
+		assert(not keys.has(display["key"]), "New and recommended titles unnecessarily overlap")
+		keys[display["key"]] = true
+		if display["department"] == "NEW RELEASES":
+			recent_seen = true
+			assert(int(display["item"]["addedAt"]) >= 7, "New Releases did not use recently added movies")
+		else:
+			assert(int(display["item"]["audienceRating"]) >= 8, "Staff Picks did not prioritize ratings")
+	assert(recent_seen, "Recent additions stand missing")
+	var featured: Dictionary = full_store.lobby_displays.back()
+	var image := Image.create(32, 48, false, Image.FORMAT_RGB8)
+	image.fill(Color.SALMON)
+	full_store.set_cover(featured["key"], image)
+	for material in full_store.featured_materials[featured["key"]]:
+		assert(material.albedo_texture != null, "Featured artwork did not reuse shelf cover")
+	var position_value: Vector3 = featured["position"]
+	full_store.camera.position = Vector3(position_value.x, 3.4, position_value.z + 2.5)
+	full_store.camera.rotation = Vector3.ZERO
+	assert(full_store._aimed_lobby_display().get("key", -1) == featured["key"], "TV remote cannot aim at lobby display")
+	full_store._update_info()
+	assert(full_store.lobby_highlight.visible, "Aimed lobby case did not highlight")
+	assert(full_store._blocked(Vector3(full_store.NEW_DISPLAY_X, 3.4, full_store.DISPLAY_Z)), "Walk collision missing at new display")
+	full_store.camera.rotation.y = PI
+	assert(full_store._aimed_lobby_display().is_empty(), "Lobby case selected while facing away")
+	full_store.camera.rotation = Vector3.ZERO
+	full_store_session = true
+	full_store._inspect()
+	assert(plex_screen == "store_detail" and plex_text.text.contains(featured["item"]["title"]), "Lobby case did not open title details")
+	_plex_back()
+	assert(full_store.active and not plex_panel.visible, "Back from lobby display did not resume walking")
+	full_store_session = false
+	full_store.hide_room()
+	# Rebuild a catalog without poster paths; stale featured displays must not survive.
+	full_store.show_catalog([{"title": "TV SHOWS", "items": [{"title": "Show", "type": "show"}]}])
+	assert(full_store.lobby_displays.is_empty() and full_store.featured_materials.is_empty(), "Catalog rebuild retained stale promotional artwork")
+
+func _test_detail_artwork(image: Image) -> void:
+	_show_details({"title": "Cinematic Movie", "type": "movie", "ratingKey": "91", "thumb": "/library/metadata/91/thumb", "art": "/library/metadata/91/art", "duration": 6300000})
+	assert(detail_background_path.ends_with("/art"), "Movie background missing from title detail")
+	_poster_ready(poster_request_id, image)
+	assert(poster_view.texture != null and not poster_status.visible, "Detail cover art did not appear")
+	# Deliver a simulated successful background request without accessing Plex.
+	poster_request_id += 1
+	detail_background_request_id = poster_request_id
+	_poster_ready(poster_request_id, image)
+	assert(detail_backdrop.visible and detail_backdrop.texture != null, "Cinematic backdrop did not appear")
+	var stale := poster_request_id
+	_show_details({"title": "Episode", "type": "episode", "ratingKey": "92", "art": "/library/metadata/92/art"})
+	assert(detail_background_path.is_empty() and not detail_backdrop.visible, "Episode should use thumbnail only")
+	_poster_ready(stale, image)
+	assert(not detail_backdrop.visible, "Stale detail artwork leaked across titles")
 
 func _test_store_navigation() -> void:
 	var nav: Control = full_store.navigation
@@ -688,6 +755,14 @@ func _build_plex_interface() -> void:
 	plex_panel.add_theme_stylebox_override("panel", plex_background)
 	layer.add_child(plex_panel)
 	plex_panel.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	# A muted backdrop sits behind the entire detail page; it never captures input.
+	detail_backdrop = TextureRect.new()
+	detail_backdrop.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	detail_backdrop.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+	detail_backdrop.modulate = Color(0.35, 0.40, 0.50, 0.58)
+	detail_backdrop.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	detail_backdrop.hide()
+	plex_panel.add_child(detail_backdrop)
 	var margins := MarginContainer.new()
 	plex_panel.add_child(margins)
 	for edge in ["left", "top", "right", "bottom"]:
@@ -732,6 +807,10 @@ func _clear_plex_list() -> void:
 	plex.cancel_poster()
 	poster_view = null
 	poster_status = null
+	detail_background_path = ""
+	detail_background_request_id = -1
+	detail_backdrop.hide()
+	detail_backdrop.texture = null
 	title_check_label = null
 	for child in plex_list.get_children():
 		plex_list.remove_child(child)
@@ -867,14 +946,16 @@ func _plex_servers(items: Array) -> void:
 func _plex_connected(server_name: String) -> void:
 	_load_libraries()
 
-func _browse_button(text: String, action: Callable) -> Button:
+func _browse_button(text: String, action: Callable, parent: Container = null) -> Button:
 	var button := Button.new()
 	button.text = text
 	button.custom_minimum_size.y = 52
 	button.add_theme_font_size_override("font_size", 22)
 	_brand_button(button)
 	button.pressed.connect(action)
-	plex_list.add_child(button)
+	if parent == null:
+		parent = plex_list
+	parent.add_child(button)
 	return button
 
 func _load_libraries() -> void:
@@ -1140,7 +1221,7 @@ func _render_page() -> void:
 		_next_tv_thumb.call_deferred()
 
 func _show_details(item: Dictionary, from_store: bool = false) -> void:
-	plex_screen = "detail"
+	plex_screen = "store_detail" if from_store else "detail"
 	_clear_plex_list()
 	var genres := PackedStringArray()
 	var values = item.get("Genre", [])
@@ -1149,50 +1230,131 @@ func _show_details(item: Dictionary, from_store: bool = false) -> void:
 			if genre is Dictionary and genre.has("tag"):
 				genres.append(str(genre["tag"]))
 	var year := _format_year(item.get("year", null))
-	plex_text.text = str(item.get("title", "Untitled")) + "  •  " + year
-	if from_store:
-		_browse_button("Back to episodes" if not tv_list_key.is_empty() else "Back to shelf", _render_tv_list if not tv_list_key.is_empty() else _return_store).grab_focus()
-	else:
-		_browse_button("Back to titles", _render_page).grab_focus()
 	var kind := str(item.get("type", ""))
 	var key := str(item.get("ratingKey", ""))
-	if kind in ["movie", "episode"] and key.is_valid_int():
-		_browse_button("Watch movie" if kind == "movie" else "Watch episode", _play_selected_media.bind(key, false)).grab_focus()
-	if kind in ["movie", "episode"] and key.is_valid_int():
-		playback_status = Label.new()
-		playback_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		plex_list.add_child(playback_status)
-	if kind == "movie" and key.is_valid_int():
-		displayed_movie_title = str(item.get("title", ""))
-		_browse_button("Compare Plex title", _check_live_title.bind(key))
-		title_check_label = Label.new()
-		title_check_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		title_check_label.add_theme_font_size_override("font_size", 20)
-		plex_list.add_child(title_check_label)
-	if kind in ["show", "season"] and key.is_valid_int():
-		_browse_button("Browse seasons" if kind == "show" else "Browse episodes", _open_children.bind(key, str(item.get("title", "TV"))))
+	plex_text.text = str(item.get("title", "Untitled")) + ("  •  " + year if year != "Unknown" else "")
+	var back_button: Button
+	if from_store:
+		back_button = _browse_button("Back to episodes" if not tv_list_key.is_empty() else "Back to shelf", _render_tv_list if not tv_list_key.is_empty() else _return_store)
+	else:
+		back_button = _browse_button("Back to titles", _render_page)
+	back_button.grab_focus()
+	# A compact, responsive two-column title card puts the artwork alongside the
+	# primary action and synopsis rather than making users scroll past the cover.
+	var card := PanelContainer.new()
+	var card_style := StyleBoxFlat.new()
+	card_style.bg_color = Color(0.055, 0.09, 0.16, 0.86)
+	card_style.border_color = Color("41618c")
+	card_style.set_border_width_all(1)
+	card_style.set_corner_radius_all(14)
+	card_style.content_margin_left = 20
+	card_style.content_margin_right = 20
+	card_style.content_margin_top = 20
+	card_style.content_margin_bottom = 20
+	card.add_theme_stylebox_override("panel", card_style)
+	plex_list.add_child(card)
+	var columns := HBoxContainer.new()
+	columns.add_theme_constant_override("separation", 24)
+	card.add_child(columns)
+	var artwork := VBoxContainer.new()
+	artwork.add_theme_constant_override("separation", 8)
+	columns.add_child(artwork)
 	poster_view = TextureRect.new()
-	poster_view.custom_minimum_size = Vector2(180, 260)
-	poster_view.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	poster_view.custom_minimum_size = Vector2(260, 148) if kind == "episode" else Vector2(214, 316)
 	poster_view.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	poster_view.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	plex_list.add_child(poster_view)
+	artwork.add_child(poster_view)
+	var placeholder := Image.create(2, 2, false, Image.FORMAT_RGB8)
+	placeholder.fill(Color("244a80"))
+	poster_view.texture = ImageTexture.create_from_image(placeholder)
 	poster_status = Label.new()
 	poster_status.text = "Cover unavailable"
-	plex_list.add_child(poster_status)
-	var poster_path := str(item.get("thumb", ""))
-	if not poster_path.is_empty() and not ("--smoke-test" in OS.get_cmdline_user_args()):
-		plex.load_poster(poster_path, poster_request_id)
-	if from_store:
-		plex_screen = "store_detail"
+	poster_status.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	poster_status.add_theme_color_override("font_color", Color("a9bbd1"))
+	artwork.add_child(poster_status)
+	var content := VBoxContainer.new()
+	content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	content.add_theme_constant_override("separation", 12)
+	columns.add_child(content)
+	var properties := PackedStringArray()
+	if not kind.is_empty():
+		properties.append(kind.capitalize())
+	var certificate := str(item.get("contentRating", ""))
+	if not certificate.is_empty():
+		properties.append(certificate)
+	var duration = item.get("duration", 0)
+	if duration is int or duration is float:
+		var minutes := int(float(duration) / 60000.0)
+		if minutes > 0:
+			properties.append("%dh %02dm" % [minutes / 60, minutes % 60] if minutes >= 60 else "%d min" % minutes)
+	var metadata := Label.new()
+	metadata.text = "  •  ".join(properties)
+	metadata.visible = not properties.is_empty()
+	metadata.add_theme_font_size_override("font_size", 22)
+	metadata.add_theme_color_override("font_color", Color("efbd56"))
+	content.add_child(metadata)
+	if not genres.is_empty():
+		var genre_line := Label.new()
+		genre_line.text = "  •  ".join(genres)
+		genre_line.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		genre_line.add_theme_font_size_override("font_size", 18)
+		genre_line.add_theme_color_override("font_color", Color("a9bbd1"))
+		content.add_child(genre_line)
+	var primary: Button
+	if kind in ["movie", "episode"] and key.is_valid_int():
+		primary = _browse_button("Watch movie" if kind == "movie" else "Watch episode", _play_selected_media.bind(key, false), content)
+		playback_status = Label.new()
+		playback_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		content.add_child(playback_status)
+	elif kind in ["show", "season"] and key.is_valid_int():
+		primary = _browse_button("Browse seasons" if kind == "show" else "Browse episodes", _open_children.bind(key, str(item.get("title", "TV"))), content)
+	if is_instance_valid(primary):
+		primary.focus_neighbor_top = primary.get_path_to(back_button)
+		back_button.focus_neighbor_bottom = back_button.get_path_to(primary)
+		primary.grab_focus()
 	var details := Label.new()
 	details.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	details.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	details.add_theme_font_size_override("font_size", 22)
-	details.text = ("Genres: " + ", ".join(genres) if not genres.is_empty() else "Genres: Not available") + "\nID: " + str(item.get("ratingKey", "Not available")) + "\n\n" + str(item.get("summary", "No summary available."))
-	plex_list.add_child(details)
+	details.add_theme_color_override("font_color", Color("f2e6cf"))
+	var summary := str(item.get("summary", "")).strip_edges()
+	details.text = summary if not summary.is_empty() else "No summary available."
+	content.add_child(details)
+	if kind == "movie" and key.is_valid_int():
+		displayed_movie_title = str(item.get("title", ""))
+		_browse_button("Compare Plex title", _check_live_title.bind(key), content)
+		title_check_label = Label.new()
+		title_check_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		title_check_label.add_theme_font_size_override("font_size", 20)
+		content.add_child(title_check_label)
+	# Episode artwork remains thumbnail-only. Movie, series and season screens
+	# can use the existing cached background without changing the preload profile.
+	if kind in ["movie", "show", "season"]:
+		detail_background_path = str(item.get("art", "")).split("?")[0]
+	var poster_path := str(item.get("thumb", "")).split("?")[0]
+	if not ("--smoke-test" in OS.get_cmdline_user_args()):
+		if not poster_path.is_empty():
+			poster_status.text = "Loading cover…"
+			plex.load_poster(poster_path, poster_request_id)
+		else:
+			_next_detail_background.call_deferred(poster_request_id)
+
+func _next_detail_background(previous_request: int) -> void:
+	if previous_request != poster_request_id or plex_screen not in ["detail", "store_detail", "tv_episode"] or detail_background_path.is_empty():
+		return
+	var path := detail_background_path
+	detail_background_path = ""
+	poster_request_id += 1
+	detail_background_request_id = poster_request_id
+	plex.load_poster(path, detail_background_request_id)
 
 func _poster_ready(request_id: int, image: Image) -> void:
+	if request_id == detail_background_request_id and request_id == poster_request_id and plex_screen in ["detail", "store_detail", "tv_episode"]:
+		detail_background_request_id = -1
+		if image != null:
+			detail_backdrop.texture = ImageTexture.create_from_image(image)
+			detail_backdrop.show()
+		return
 	if request_id == poster_request_id and is_instance_valid(tv_thumb_button) and plex_screen in ["tv_list", "page"]:
 		if image != null:
 			image.resize(120, 68 if tv_thumb_episode else 180, Image.INTERPOLATE_BILINEAR)
@@ -1210,6 +1372,7 @@ func _poster_ready(request_id: int, image: Image) -> void:
 		poster_view.texture = ImageTexture.create_from_image(image)
 		if is_instance_valid(poster_status):
 			poster_status.visible = false
+		_next_detail_background.call_deferred(request_id)
 
 func _open_children(key: String, title: String) -> void:
 	if full_store_session and full_store.visible:
@@ -1755,6 +1918,13 @@ func _next_shelf_poster() -> void:
 	plex.load_poster(str(page_items[shelf_slot].get("thumb", "")), shelf_request_id)
 
 func _poster_failed(request_id: int) -> void:
+	if request_id == detail_background_request_id:
+		detail_background_request_id = -1
+		return
+	if request_id == poster_request_id and plex_screen in ["detail", "store_detail", "tv_episode"] and is_instance_valid(poster_status):
+		poster_status.text = "Cover unavailable"
+		_next_detail_background.call_deferred(request_id)
+		return
 	if request_id == poster_request_id and is_instance_valid(tv_thumb_button):
 		tv_thumb_button = null
 		_next_tv_thumb.call_deferred()

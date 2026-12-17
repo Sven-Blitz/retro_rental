@@ -43,6 +43,11 @@ var overlay: CanvasLayer
 var info: Label
 var diagnostics_label: Label
 var geometry: Node3D
+var lobby_displays: Array[Dictionary] = []
+var lobby_highlight: Node3D
+const STAFF_DISPLAY_X := -19.0
+const NEW_DISPLAY_X := -30.0
+const DISPLAY_Z := 12.0
 
 func _ready() -> void:
 	camera = Camera3D.new()
@@ -166,6 +171,7 @@ func _add_bay(title: String, items: Array, first: bool, wall: bool) -> void:
 
 func show_catalog(sections: Array) -> void:
 	bays.clear()
+	lobby_highlight = null
 	for child in geometry.get_children():
 		geometry.remove_child(child)
 		child.queue_free()
@@ -261,7 +267,7 @@ func show_catalog(sections: Array) -> void:
 	_store_sign("RETRO RENTAL", Vector3(0, 6.4, FRONT_Z - 0.16), PI, 64)
 	_store_sign("CHECKOUT", Vector3(19, 4.1, 12), 0.0, 48)
 	_box(Vector3(7, 0.7, 3), Vector3(-19, 0.35, 12), Color("193b89"))
-	_store_sign("STAFF PICKS", Vector3(-19, 3.6, 12), 0.0, 48)
+	_store_sign("STAFF PICKS", Vector3(STAFF_DISPLAY_X, 4.6, DISPLAY_Z + 1.1), 0.0, 48)
 	_store_sign("MOVIE COLLECTION", Vector3(0, 7.65, back_z + 0.35), 0.0, 56)
 	# Warm gold trim, carpet runner and branded checkout fixtures.
 	_box(Vector3(ROOM_HALF_WIDTH * 2.0 - 0.2, 0.12, 0.25), Vector3(0, 6.49, back_z + 0.17), Color("efbd56"))
@@ -290,6 +296,7 @@ func show_catalog(sections: Array) -> void:
 	_add_architectural_surfaces(back_z, depth)
 	_add_entrance_finish()
 	_build_featured_posters()
+	_build_lobby_displays()
 	if rack_count > 0:
 		_rack_meshes()
 	# Blue end panels on both ends of every freestanding rack.
@@ -436,10 +443,12 @@ func set_cover(key: int, image: Image) -> void:
 		return
 	var path := str(bays[key / SLOTS_PER_BAY]["items"][key % SLOTS_PER_BAY].get("thumb", ""))
 	if featured_materials.has(key):
-		var featured: StandardMaterial3D = featured_materials[key]
-		if featured.albedo_texture == null:
-			featured.albedo_texture = ImageTexture.create_from_image(image)
-			featured.albedo_color = Color.WHITE
+		var featured_surfaces: Array = featured_materials[key]
+		if not featured_surfaces.is_empty() and featured_surfaces[0].albedo_texture == null:
+			var featured_texture := ImageTexture.create_from_image(image)
+			for surface in featured_surfaces:
+				surface.albedo_texture = featured_texture
+				surface.albedo_color = Color.WHITE
 	var material: StandardMaterial3D = covers[n].material_override
 	if shared_cover_textures.has(path):
 		material.albedo_texture = shared_cover_textures[path]
@@ -534,7 +543,7 @@ func _browse_direction(direction: Vector2i) -> void:
 		_vertical(direction.y)
 
 func _blocked(destination: Vector3) -> bool:
-	if (absf(destination.x - 19.0) < 3.7 and absf(destination.z - 12.0) < 1.6) or (absf(destination.x + 19.0) < 4.0 and absf(destination.z - 12.0) < 2.0):
+	if (absf(destination.x - 19.0) < 3.7 and absf(destination.z - 12.0) < 1.6) or (absf(destination.x - STAFF_DISPLAY_X) < 4.0 and absf(destination.z - DISPLAY_Z) < 2.0) or (not lobby_displays.is_empty() and absf(destination.x - NEW_DISPLAY_X) < 4.0 and absf(destination.z - DISPLAY_Z) < 2.0):
 		return true
 	for rack in range(rack_count):
 		var center := _rack_center(rack)
@@ -583,6 +592,8 @@ func _update_info() -> void:
 		if highlighted_case >= 0:
 			(cases[highlighted_case].material_override as StandardMaterial3D).albedo_color = Color("efbd56")
 			cases[highlighted_case].scale = Vector3(1.08, 1.08, 1)
+	if is_instance_valid(lobby_highlight):
+		lobby_highlight.hide()
 	if bays.is_empty():
 		return
 	var bay := selected_bay if browsing else _nearest_bay()
@@ -590,6 +601,14 @@ func _update_info() -> void:
 		var item: Dictionary = bays[bay]["items"][selected_slot]
 		info.text = "BACK TO WALKING — press Select" if back_selected else str(bays[bay]["title"]) + "  •  " + str(item.get("title", "Untitled")) + "\nSelect: details  •  Back: walk  •  Arrows: cases"
 	else:
+		var lobby_target := _aimed_lobby_display()
+		if not lobby_target.is_empty():
+			if is_instance_valid(lobby_highlight):
+				lobby_highlight.position = lobby_target["position"]
+				lobby_highlight.show()
+			var title: String = str(lobby_target["item"].get("title", "Untitled"))
+			info.text = str(lobby_target["department"]) + "  •  " + title + "\nTap or Select: title details" if navigation.touch_mode else str(lobby_target["department"]) + "  •  " + title + "\nSelect/A: title details"
+			return
 		var hint := "Joystick: walk/strafe  •  Drag: look  •  Tap or Select: browse" if navigation.touch_mode else "D-pad: walk/turn  •  Controller: left stick move, right stick look  •  Select/A: browse"
 		info.text = str(bays[bay]["title"]) + ("  •  " + indexing_note if not indexing_note.is_empty() else "") + "\n" + hint
 
@@ -597,6 +616,10 @@ func _inspect() -> void:
 	if not active or not interaction_enabled:
 		return
 	if not browsing:
+		var lobby_target := _aimed_lobby_display()
+		if not lobby_target.is_empty():
+			inspect_requested.emit(lobby_target["item"])
+			return
 		var target := _aimed()
 		if target.x >= 0 and target.y >= 0:
 			selected_bay = target.x
@@ -709,9 +732,7 @@ func _build_store_finish(back_z: float, depth: float, center_z: float) -> void:
 	_box(Vector3(6.1, 0.65, 0.08), Vector3(19, 3.65, 12), Color("142541"))
 	_box(Vector3(6.2, 0.08, 0.12), Vector3(19, 3.28, 12), Color("efbd56"))
 	_store_sign("MEMBERSHIP  •  RETURNS", Vector3(19, 3.65, 12.08), 0.0, 30)
-	_box(Vector3(7.0, 2.5, 0.18), Vector3(-19, 2.0, 10.65), Color("142541"))
-	_store_sign("THE VIDEO CLUB", Vector3(-19, 2.55, 10.78), 0.0, 38)
-	_store_sign("DISCOVER YOUR NEXT FAVORITE", Vector3(-19, 1.8, 10.78), 0.0, 22)
+	_box(Vector3(7.0, 3.25, 0.18), Vector3(STAFF_DISPLAY_X, 2.36, DISPLAY_Z - 1.35), Color("142541"))
 
 # A small seamless procedural carpet texture, shared across the entire floor.
 var carpet_texture: ImageTexture
@@ -806,6 +827,15 @@ func _add_shelf_details() -> void:
 	_box(Vector3(0.92, 0.76, 0.64), Vector3(20.2, 2.54, 12.0), Color("bcb6a7"))
 	_box(Vector3(0.72, 0.54, 0.035), Vector3(20.2, 2.56, 12.34), Color("142541"), true)
 	_store_sign("RENTAL", Vector3(20.2, 2.56, 12.37), 0.0, 18)
+	# An unlit phosphor screen and scanlines evoke a rental POS, without a
+	# screen-wide postprocess or additional lights.
+	_box(Vector3(0.72, 0.54, 0.035), Vector3(20.2, 2.56, 11.66), Color("102e25"), true)
+	for line in range(7):
+		_box(Vector3(0.67, 0.012, 0.02), Vector3(20.2, 2.34 + float(line) * 0.07, 11.63), Color("234b35"), true)
+	_store_sign("RETRO POS", Vector3(20.2, 2.65, 11.59), PI, 12)
+	_store_sign("READY", Vector3(20.2, 2.46, 11.59), PI, 12)
+	_box(Vector3(0.06, 0.04, 0.03), Vector3(20.57, 2.22, 11.65), Color("72ca8c"), true)
+	_store_sign("CHECKOUT", Vector3(19, 4.1, 11.92), PI, 48)
 	_box(Vector3(0.85, 0.06, 0.32), Vector3(20.2, 2.18, 12.65), Color("bcb6a7"))
 
 func _wall_fixture(size: Vector3, location: Vector3, yaw: float, color: Color) -> void:
@@ -870,7 +900,7 @@ func _build_featured_posters() -> void:
 		poster.position = location + Vector3(0, 0, -0.18)
 		poster.rotation.y = PI
 		geometry.add_child(poster)
-		featured_materials[int(candidates[i]["key"])] = material
+		_register_featured_material(int(candidates[i]["key"]), material)
 		_box(Vector3(2.75, 0.12, 0.28), location + Vector3(0, 1.92, -0.12), Color("efbd56"), true)
 		_store_sign("FEATURED", location + Vector3(0, 2.04, -0.2), PI, 28)
 
@@ -914,3 +944,124 @@ func _add_entrance_finish() -> void:
 		_box(Vector3(9.7, 3.5, 0.16), Vector3(float(x), 2.5, FRONT_Z - 0.24), Color("142541"))
 		_store_sign("YOUR NEIGHBORHOOD VIDEO STORE", Vector3(float(x), 2.75, FRONT_Z - 0.36), PI, 24)
 		_store_sign("MOVIES  •  TV  •  COLLECTIONS", Vector3(float(x), 2.05, FRONT_Z - 0.36), PI, 20)
+
+# Promotional cases reuse a real catalog slot and its artwork. No extra HTTP
+# requests, new cache entries, or duplicate genre/collection rack assignments.
+func _register_featured_material(key: int, material: StandardMaterial3D) -> void:
+	if not featured_materials.has(key):
+		featured_materials[key] = []
+	featured_materials[key].append(material)
+
+func _build_lobby_displays() -> void:
+	lobby_displays.clear()
+	var candidates: Array[Dictionary] = []
+	for bay in range(bays.size()):
+		var items: Array = bays[bay]["items"]
+		for slot in range(items.size()):
+			var item: Dictionary = items[slot]
+			if str(item.get("type", "")) == "movie" and not str(item.get("thumb", "")).is_empty():
+				candidates.append({"key": bay * SLOTS_PER_BAY + slot, "item": item})
+	if candidates.is_empty():
+		return
+	var latest := candidates.duplicate()
+	# Date added describes new additions to the user's library, not theatrical releases.
+	latest.sort_custom(func(a, b):
+		return int(a["item"].get("addedAt", 0)) > int(b["item"].get("addedAt", 0)))
+	var recent := latest.slice(0, mini(5, latest.size()))
+	var picked := candidates.duplicate()
+	picked.sort_custom(func(a, b):
+		var score_a := _recommendation_score(a["item"])
+		var score_b := _recommendation_score(b["item"])
+		if not is_equal_approx(score_a, score_b):
+			return score_a > score_b
+		return str(a["item"].get("title", "")).naturalnocasecmp_to(str(b["item"].get("title", ""))) < 0)
+	var recent_keys: Array = []
+	for entry in recent:
+		recent_keys.append(entry["key"])
+	var staff: Array = []
+	for entry in picked:
+		if not recent_keys.has(entry["key"]):
+			staff.append(entry)
+			if staff.size() >= 5:
+				break
+	# Small libraries still have a populated recommendation stand.
+	if staff.is_empty():
+		staff = picked.slice(0, mini(5, picked.size()))
+	_box(Vector3(7.0, 0.72, 3.0), Vector3(NEW_DISPLAY_X, 0.36, DISPLAY_Z), Color("193b89"))
+	_box(Vector3(7.2, 0.12, 3.2), Vector3(NEW_DISPLAY_X, 0.76, DISPLAY_Z), Color("efbd56"))
+	_box(Vector3(7.0, 3.25, 0.18), Vector3(NEW_DISPLAY_X, 2.36, DISPLAY_Z - 1.35), Color("142541"))
+	_store_sign("NEW RELEASES", Vector3(NEW_DISPLAY_X, 4.6, DISPLAY_Z + 1.1), 0.0, 48)
+	_store_sign("RECENTLY ADDED", Vector3(NEW_DISPLAY_X, 4.02, DISPLAY_Z + 1.1), 0.0, 24)
+	_build_display_cases(STAFF_DISPLAY_X, staff, "STAFF PICKS")
+	_build_display_cases(NEW_DISPLAY_X, recent, "NEW RELEASES")
+	_build_lobby_highlight()
+
+func _recommendation_score(item: Dictionary) -> float:
+	var rating = item.get("audienceRating", item.get("rating", 0))
+	return float(rating) if rating is float or rating is int or (rating is String and rating.is_valid_float()) else 0.0
+
+func _build_display_cases(x: float, entries: Array, department: String) -> void:
+	# Wide, eye-level cases can be selected using a TV remote without pitch controls.
+	_box(Vector3(7.0, 0.74, 0.18), Vector3(x, 4.6, DISPLAY_Z + 0.95), Color("142541"))
+	_box(Vector3(7.1, 0.07, 0.22), Vector3(x, 4.98, DISPLAY_Z + 0.95), Color("efbd56"))
+	_box(Vector3(7.1, 0.07, 0.22), Vector3(x, 4.21, DISPLAY_Z + 0.95), Color("efbd56"))
+	for offset in [-3.35, 3.35]:
+		_box(Vector3(0.12, 0.57, 0.18), Vector3(x + float(offset), 4.17, DISPLAY_Z + 0.95), Color("244a80"))
+	_box(Vector3(7.0, 0.20, 2.9), Vector3(x, 2.52, DISPLAY_Z), Color("244a80"))
+	_box(Vector3(7.0, 0.075, 0.14), Vector3(x, 2.59, DISPLAY_Z + 1.46), Color("efbd56"))
+	_box(Vector3(7.0, 0.12, 2.9), Vector3(x, 3.92, DISPLAY_Z), Color("244a80"))
+	_box(Vector3(7.0, 0.06, 0.12), Vector3(x, 3.83, DISPLAY_Z + 1.46), Color("fff1cf"), true)
+	for offset in [-3.4, 3.4]:
+		_box(Vector3(0.16, 3.11, 2.7), Vector3(x + float(offset), 2.35, DISPLAY_Z), Color("244a80"))
+	for i in range(entries.size()):
+		var entry: Dictionary = entries[i]
+		var location := Vector3(x + (float(i) - float(entries.size() - 1) * 0.5) * 1.23, 3.22, DISPLAY_Z + 1.30)
+		_box(Vector3(1.06, 1.22, 0.18), location, Color("142541"))
+		var quad := QuadMesh.new()
+		quad.size = Vector2(0.85, 1.12)
+		var material := StandardMaterial3D.new()
+		material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		material.albedo_color = Color("b9c5dc")
+		var poster := MeshInstance3D.new()
+		poster.mesh = quad
+		poster.material_override = material
+		poster.position = location + Vector3(0, 0, 0.10)
+		geometry.add_child(poster)
+		_register_featured_material(int(entry["key"]), material)
+		lobby_displays.append({"item": entry["item"], "key": entry["key"], "department": department, "position": poster.position})
+
+func _aimed_lobby_display() -> Dictionary:
+	if lobby_displays.is_empty():
+		return {}
+	var direction := -camera.global_transform.basis.z
+	if direction.z >= -0.1:
+		return {}
+	var distance := (DISPLAY_Z + 1.40 - camera.position.z) / direction.z
+	if distance <= 0.0 or distance > 7.0:
+		return {}
+	var hit := camera.position + direction * distance
+	for display in lobby_displays:
+		var center: Vector3 = display["position"]
+		if absf(hit.x - center.x) <= 0.53 and absf(hit.y - center.y) <= 0.61:
+			return display
+	return {}
+
+func _build_lobby_highlight() -> void:
+	lobby_highlight = Node3D.new()
+	geometry.add_child(lobby_highlight)
+	var gold := StandardMaterial3D.new()
+	gold.albedo_color = Color("ffda74")
+	gold.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	for edge in range(4):
+		var bar := MeshInstance3D.new()
+		var mesh := BoxMesh.new()
+		if edge < 2:
+			mesh.size = Vector3(1.09, 0.035, 0.025)
+			bar.position = Vector3(0, -0.625 if edge == 0 else 0.625, 0.02)
+		else:
+			mesh.size = Vector3(0.035, 1.25, 0.025)
+			bar.position = Vector3(-0.54 if edge == 2 else 0.54, 0, 0.02)
+		mesh.material = gold
+		bar.mesh = mesh
+		lobby_highlight.add_child(bar)
+	lobby_highlight.hide()

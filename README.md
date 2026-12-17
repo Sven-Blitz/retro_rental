@@ -20,6 +20,16 @@ or Halcyon dependency. This is a startup/input test, not the full rental store.
   the screen. Movement stops when released, when a menu opens, or when
   the app loses focus.
 
+## Interactive lobby displays and title details (phase-2-plex)
+
+- New Releases shows recently added Plex movies, and Staff Picks prioritizes
+  audience ratings (then title), avoiding the same picks when possible.
+- Aim the center crosshair at a display case, then Select/A or tap to open
+  its title. A gold outline indicates the selected case; Back returns to the lobby.
+- Featured cases use the same cached covers as the catalog. Movie, series and
+  season detail pages show the cover, synopsis, metadata and background art;
+  episodes retain thumbnail-only artwork. Missing backgrounds are optional.
+
 ## Artwork loading (phase-2-plex)
 
 - Up to 50 concurrent artwork workers at startup. Three transient network
@@ -142,17 +152,16 @@ value; this tiny scene is not a performance prediction for the finished store.
    **Export With Debug** checked. Leave Compatibility selected in project settings.
 6. Commit/push edits to main to build another APK automatically.
 
-Each CI run generates a fresh disposable debug signing key. Updating an installed
-APK from a later run can therefore produce INSTALL_FAILED_UPDATE_INCOMPATIBLE.
-For Phase 1 uninstall `com.shawnmcdonald.retrorental` first, then reinstall:
+The Phase 2 workflow now uses the permanent private signing keystore stored in
+the repository Actions secret `RETRO_RENTAL_KEYSTORE_BASE64`. The Android
+version code increases with each new Actions run, and CI verifies the APK
+signature against that keystore. Keep the keystore backed up privately.
 
-```powershell
-.\adb.exe -s DEVICE_SERIAL uninstall com.shawnmcdonald.retrorental
-```
-
-Uninstalling deletes this app's local data. Before Phase 2 stores account state,
-configure a persistent private signing key through GitHub Actions secrets. Never
-commit keys or Plex tokens. This APK is for sideload testing, not Play Store release.
+When switching from a previous disposable-key APK, a one-time uninstall may
+be necessary; this deletes the old local Plex connection and artwork. After
+installing a permanently signed APK, use Android Update (or `adb install -r`) for
+each later build. Do not uninstall between those updates. Never commit keys or
+Plex tokens. This APK is for sideload testing, not Play Store release.
 
 ## Troubleshooting evidence
 
