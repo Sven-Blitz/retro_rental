@@ -42,6 +42,8 @@ jobs:
           mv /tmp/export-templates/templates/* "$HOME/.local/share/godot/export_templates/${GODOT_VERSION}.stable/"
           godot --version
       - name: Configure export environment
+        env:
+          RETRO_RENTAL_KEYSTORE_BASE64: ${{ secrets.RETRO_RENTAL_KEYSTORE_BASE64 }}
         shell: bash
         run: |
           set -euo pipefail
@@ -52,7 +54,15 @@ jobs:
           export/android/android_sdk_path = "$ANDROID_HOME"
           export/android/java_sdk_path = "$JAVA_HOME"
           EOF
-          keytool -genkeypair -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey -keypass android -dname 'CN=Android Debug,O=Android,C=US' -keyalg RSA -keysize 2048 -validity 10000
+          if [[ -z "$RETRO_RENTAL_KEYSTORE_BASE64" ]]; then
+            echo "::error::Configure RETRO_RENTAL_KEYSTORE_BASE64 in repository Actions secrets before building an installable APK."
+            exit 1
+          fi
+          umask 077
+          printf '%s' "$RETRO_RENTAL_KEYSTORE_BASE64" | base64 --decode > "$HOME/.android/debug.keystore"
+          keytool -list -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey >/dev/null
+          sed -i -E "s/^version\/code=.*/version\/code=$GITHUB_RUN_NUMBER/" export_presets.cfg
+          sed -i -E "s/^version\/name=.*/version\/name=\"0.1.$GITHUB_RUN_NUMBER\"/" export_presets.cfg
           echo "GODOT_ANDROID_KEYSTORE_DEBUG_PATH=$HOME/.android/debug.keystore" >> "$GITHUB_ENV"
           echo 'GODOT_ANDROID_KEYSTORE_DEBUG_USER=androiddebugkey' >> "$GITHUB_ENV"
           echo 'GODOT_ANDROID_KEYSTORE_DEBUG_PASSWORD=android' >> "$GITHUB_ENV"
@@ -80,7 +90,9 @@ jobs:
           python3 android-plugin/install_manifest.py android/build/src/main/AndroidManifest.xml
           godot --headless --verbose --path . --export-debug Android build/retro-rental-debug.apk 2>&1 | tee build/export.log
           test -s build/retro-rental-debug.apk
-          "$ANDROID_HOME/build-tools/35.0.1/apksigner" verify --verbose build/retro-rental-debug.apk
+          "$ANDROID_HOME/build-tools/35.0.1/apksigner" verify --verbose --print-certs build/retro-rental-debug.apk | tee build/signing-info.txt
+          expected_cert="$(keytool -exportcert -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey | sha256sum | cut -d " " -f 1)"
+          grep -qi "certificate SHA-256 digest: $expected_cert" build/signing-info.txt
           "$ANDROID_HOME/build-tools/35.0.1/aapt" dump badging build/retro-rental-debug.apk | tee build/apk-info.txt
           "$ANDROID_HOME/build-tools/35.0.1/aapt" dump xmltree build/retro-rental-debug.apk AndroidManifest.xml > build/manifest-info.txt
           grep -q 'android.intent.category.LEANBACK_LAUNCHER' build/manifest-info.txt
