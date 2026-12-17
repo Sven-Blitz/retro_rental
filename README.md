@@ -23,7 +23,10 @@ or Halcyon dependency. This is a startup/input test, not the full rental store.
 ## Interactive lobby displays and title details (phase-2-plex)
 
 - New Releases shows recently added Plex movies, and Staff Picks prioritizes
-  audience ratings (then title), avoiding the same picks when possible.
+  audience ratings (then title), avoiding the same picks when possible. Each
+  shallow double-sided stand shows up to ten movies, five on each face.
+  Both promotional headers and the Checkout sign have opaque backing and
+  readable, outward-facing lettering on both sides.
 - Aim the center crosshair at a display case, then Select/A or tap to open
   its title. A gold outline indicates the selected case; Back returns to the lobby.
 - Featured cases use the same cached covers as the catalog. Movie, series and

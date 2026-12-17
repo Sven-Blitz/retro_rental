@@ -451,47 +451,86 @@ func _test_visual_polish() -> void:
 
 func _test_lobby_displays() -> void:
 	var items: Array = []
-	for i in range(12):
-		items.append({"title": "Lobby Movie %02d" % i, "ratingKey": str(i), "type": "movie", "thumb": "/library/metadata/%d/thumb" % i, "addedAt": i, "audienceRating": float(12 - i)})
+	for i in range(24):
+		items.append({"title": "Lobby Movie %02d" % i, "ratingKey": str(i), "type": "movie", "thumb": "/library/metadata/%d/thumb" % i, "addedAt": i, "audienceRating": float(24 - i)})
 	full_store.show_catalog([{"title": "DRAMA", "items": items}])
-	assert(full_store.lobby_displays.size() == 10, "Promotional stands must show five picks and five recent additions")
+	assert(full_store.lobby_displays.size() == 20, "Promotional stands must show ten picks and ten recent additions")
 	var keys: Dictionary = {}
-	var recent_seen := false
+	var counts := {"STAFF PICKS": {1.0: 0, -1.0: 0}, "NEW RELEASES": {1.0: 0, -1.0: 0}}
 	for display in full_store.lobby_displays:
 		assert(not keys.has(display["key"]), "New and recommended titles unnecessarily overlap")
 		keys[display["key"]] = true
+		counts[display["department"]][display["side"]] += 1
 		if display["department"] == "NEW RELEASES":
-			recent_seen = true
-			assert(int(display["item"]["addedAt"]) >= 7, "New Releases did not use recently added movies")
+			assert(int(display["item"]["addedAt"]) >= 14, "New Releases did not use recently added movies")
 		else:
-			assert(int(display["item"]["audienceRating"]) >= 8, "Staff Picks did not prioritize ratings")
-	assert(recent_seen, "Recent additions stand missing")
-	var featured: Dictionary = full_store.lobby_displays.back()
+			assert(int(display["item"]["audienceRating"]) >= 15, "Staff Picks did not prioritize ratings")
+	for department in counts:
+		assert(counts[department][1.0] == 5 and counts[department][-1.0] == 5, "Display needs five titles on each face")
+	# Test actual sign geometry, not just the presence of two text strings.
+	for id in ["checkout", "staff_picks", "new_releases"]:
+		var backing: MeshInstance3D = full_store.geometry.find_child("SignBacking_" + id, true, false)
+		var front: Label3D = full_store.geometry.find_child("SignFront_" + id, true, false)
+		var back: Label3D = full_store.geometry.find_child("SignBack_" + id, true, false)
+		assert(is_instance_valid(backing) and is_instance_valid(front) and is_instance_valid(back), "Missing opaque double-sided sign: " + id)
+		var mesh: BoxMesh = backing.mesh
+		assert(mesh.size.z > 0.0 and front.position.z > backing.position.z + mesh.size.z * 0.5 and back.position.z < backing.position.z - mesh.size.z * 0.5, "Sign lettering is not separated by backing")
+		assert(not front.double_sided and not back.double_sided and not front.no_depth_test and not back.no_depth_test, "Reverse-side text can bleed through")
+		assert(is_equal_approx(front.rotation.y, 0.0) and is_equal_approx(absf(back.rotation.y), PI), "Sign does not face both aisles")
+		assert(front.text == back.text, "Front and back sign captions differ")
+	for id in ["staff_picks", "new_releases"]:
+		var base: MeshInstance3D = full_store.geometry.find_child("DisplayBase_" + id, true, false)
+		assert(is_instance_valid(base) and (base.mesh as BoxMesh).size.z < 1.5 and (base.mesh as BoxMesh).size.x < 7.0, "Promotional display is too deep or wide")
+	# Both faces remain eye-level and select the cover currently in front of the player.
 	var image := Image.create(32, 48, false, Image.FORMAT_RGB8)
 	image.fill(Color.SALMON)
-	full_store.set_cover(featured["key"], image)
-	for material in full_store.featured_materials[featured["key"]]:
-		assert(material.albedo_texture != null, "Featured artwork did not reuse shelf cover")
-	var position_value: Vector3 = featured["position"]
-	full_store.camera.position = Vector3(position_value.x, 3.4, position_value.z + 2.5)
-	full_store.camera.rotation = Vector3.ZERO
-	assert(full_store._aimed_lobby_display().get("key", -1) == featured["key"], "TV remote cannot aim at lobby display")
-	full_store._update_info()
-	assert(full_store.lobby_highlight.visible, "Aimed lobby case did not highlight")
-	assert(full_store._blocked(Vector3(full_store.NEW_DISPLAY_X, 3.4, full_store.DISPLAY_Z)), "Walk collision missing at new display")
-	full_store.camera.rotation.y = PI
-	assert(full_store._aimed_lobby_display().is_empty(), "Lobby case selected while facing away")
-	full_store.camera.rotation = Vector3.ZERO
+	var rear_choice: Dictionary = {}
+	for featured in full_store.lobby_displays:
+		full_store.set_cover(featured["key"], image)
+		for material in full_store.featured_materials[featured["key"]]:
+			assert(material.albedo_texture != null, "Featured artwork did not reuse shelf cover")
+		var position_value: Vector3 = featured["position"]
+		var facing: float = featured["side"]
+		full_store.camera.position = Vector3(position_value.x, 3.4, position_value.z + facing * 2.5)
+		full_store.camera.rotation = Vector3(0, 0.0 if facing > 0.0 else PI, 0)
+		assert(full_store._aimed_lobby_display().get("key", -1) == featured["key"], "TV remote cannot aim at a promotional case")
+		full_store._update_info()
+		assert(full_store.lobby_highlight.visible, "Aimed lobby case did not highlight")
+		assert(is_equal_approx(absf(full_store.lobby_highlight.rotation.y), 0.0 if facing > 0.0 else PI), "Highlight faces the wrong aisle")
+		full_store.camera.rotation.y += PI
+		assert(full_store._aimed_lobby_display().is_empty(), "Lobby case selected while facing away")
+		if facing < 0.0:
+			rear_choice = featured
+	for x in [full_store.STAFF_DISPLAY_X, full_store.NEW_DISPLAY_X]:
+		assert(full_store._blocked(Vector3(x, 3.4, full_store.DISPLAY_Z)), "Walk collision missing at promotional display")
+		assert(not full_store._blocked(Vector3(x, 3.4, full_store.DISPLAY_Z + 1.4)), "Old oversized collision blocks front aisle")
+		assert(not full_store._blocked(Vector3(x, 3.4, full_store.DISPLAY_Z - 1.4)), "Old oversized collision blocks rear aisle")
+	# Select a real rear-facing movie and verify its detail/back navigation.
+	assert(not rear_choice.is_empty(), "No rear-facing case available")
+	var rear_position: Vector3 = rear_choice["position"]
+	var walking_position := Vector3(rear_position.x, 3.4, rear_position.z - 2.5)
+	full_store.camera.position = walking_position
+	full_store.camera.rotation = Vector3(0, PI, 0)
 	full_store_session = true
 	full_store._inspect()
-	assert(plex_screen == "store_detail" and plex_text.text.contains(featured["item"]["title"]), "Lobby case did not open title details")
+	assert(plex_screen == "store_detail" and plex_text.text.contains(rear_choice["item"]["title"]), "Rear lobby case did not open title details")
 	_plex_back()
-	assert(full_store.active and not plex_panel.visible, "Back from lobby display did not resume walking")
+	assert(full_store.active and not plex_panel.visible and full_store.camera.position.is_equal_approx(walking_position), "Back from lobby display did not resume walking at the same position")
 	full_store_session = false
 	full_store.hide_room()
-	# Rebuild a catalog without poster paths; stale featured displays must not survive.
+	# A smaller collection still gets ten titles per stand when possible, without
+	# repeating a title on the same stand.
+	full_store.show_catalog([{"title": "DRAMA", "items": items.slice(0, 14)}])
+	assert(full_store.lobby_displays.size() == 20, "Small collection left avoidable empty promotional slots")
+	var per_department := {"STAFF PICKS": {}, "NEW RELEASES": {}}
+	for display in full_store.lobby_displays:
+		assert(not per_department[display["department"]].has(display["key"]), "Title repeated on the same stand")
+		per_department[display["department"]][display["key"]] = true
+	# Libraries with no movie artwork do not retain stale stands or collision.
 	full_store.show_catalog([{"title": "TV SHOWS", "items": [{"title": "Show", "type": "show"}]}])
 	assert(full_store.lobby_displays.is_empty() and full_store.featured_materials.is_empty(), "Catalog rebuild retained stale promotional artwork")
+	assert(not full_store._blocked(Vector3(full_store.STAFF_DISPLAY_X, 3.4, full_store.DISPLAY_Z)), "Absent stand left invisible collision")
+	print("RETRO_RENTAL_LOBBY_DISPLAYS_OK")
 
 func _test_detail_artwork(image: Image) -> void:
 	_show_details({"title": "Cinematic Movie", "type": "movie", "ratingKey": "91", "thumb": "/library/metadata/91/thumb", "art": "/library/metadata/91/art", "duration": 6300000})

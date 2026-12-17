@@ -55,6 +55,12 @@ var lobby_highlight: Node3D
 const STAFF_DISPLAY_X := -19.0
 const NEW_DISPLAY_X := -30.0
 const DISPLAY_Z := 12.0
+const DISPLAY_WIDTH := 6.8
+const DISPLAY_DEPTH := 1.42
+const DISPLAY_SIDE_TITLES := 5
+const DISPLAY_TITLE_LIMIT := DISPLAY_SIDE_TITLES * 2
+const DISPLAY_CASE_Z := 0.42
+const DISPLAY_COVER_Z := DISPLAY_CASE_Z + 0.10
 
 func _ready() -> void:
 	camera = Camera3D.new()
@@ -145,7 +151,7 @@ func _button(parent: HBoxContainer, title: String, callback: Callable) -> Button
 	parent.add_child(button)
 	return button
 
-func _box(size: Vector3, position_value: Vector3, color: Color, unlit: bool = false) -> void:
+func _box(size: Vector3, position_value: Vector3, color: Color, unlit: bool = false) -> MeshInstance3D:
 	var instance := MeshInstance3D.new()
 	var mesh := BoxMesh.new()
 	mesh.size = size
@@ -157,6 +163,7 @@ func _box(size: Vector3, position_value: Vector3, color: Color, unlit: bool = fa
 	instance.mesh = mesh
 	instance.position = position_value
 	geometry.add_child(instance)
+	return instance
 
 var rack_centers: Array[Vector3] = []
 
@@ -292,9 +299,6 @@ func show_catalog(sections: Array) -> void:
 	_box(Vector3(40, 4.5, 0.2), Vector3(24, 2.25, FRONT_Z), Color("eee4d1"))
 	_box(Vector3(8, 3.7, 0.2), Vector3(0, 6.35, FRONT_Z), Color("193b89"))
 	_store_sign("RETRO RENTAL", Vector3(0, 6.4, FRONT_Z - 0.16), PI, 64)
-	_store_sign("CHECKOUT", Vector3(19, 4.1, 12), 0.0, 48)
-	_box(Vector3(7, 0.7, 3), Vector3(-19, 0.35, 12), Color("193b89"))
-	_store_sign("STAFF PICKS", Vector3(STAFF_DISPLAY_X, 4.6, DISPLAY_Z + 1.1), 0.0, 48)
 	_store_sign("MOVIE COLLECTION", Vector3(0, 7.65, back_z + 0.35), 0.0, 56)
 	# Warm gold trim, carpet runner and branded checkout fixtures.
 	_box(Vector3(ROOM_HALF_WIDTH * 2.0 - 0.2, 0.12, 0.25), Vector3(0, 6.49, back_z + 0.17), Color("efbd56"))
@@ -308,7 +312,6 @@ func show_catalog(sections: Array) -> void:
 	_box(Vector3(0.8, 0.15, 0.65), Vector3(18, 2.2, 12), Color("30343b"))
 	_box(Vector3(0.72, 0.62, 0.48), Vector3(18, 2.55, 12), Color("30343b"))
 	_box(Vector3(0.57, 0.44, 0.025), Vector3(18, 2.55, 12.25), Color("244a80"), true)
-	_box(Vector3(7.2, 0.12, 3.2), Vector3(-19, 0.76, 12), Color("efbd56"))
 	var emblem := Sprite3D.new()
 	emblem.texture = preload("res://assets/retro_rental.svg")
 	emblem.pixel_size = 0.004
@@ -575,8 +578,12 @@ func _browse_direction(direction: Vector2i) -> void:
 		_vertical(direction.y)
 
 func _blocked(destination: Vector3) -> bool:
-	if (absf(destination.x - 19.0) < 3.7 and absf(destination.z - 12.0) < 1.6) or (absf(destination.x - STAFF_DISPLAY_X) < 4.0 and absf(destination.z - DISPLAY_Z) < 2.0) or (not lobby_displays.is_empty() and absf(destination.x - NEW_DISPLAY_X) < 4.0 and absf(destination.z - DISPLAY_Z) < 2.0):
+	if absf(destination.x - 19.0) < 3.7 and absf(destination.z - 12.0) < 1.6:
 		return true
+	if not lobby_displays.is_empty() and absf(destination.z - DISPLAY_Z) < DISPLAY_DEPTH * 0.5 + 0.40:
+		for x in [STAFF_DISPLAY_X, NEW_DISPLAY_X]:
+			if absf(destination.x - float(x)) < DISPLAY_WIDTH * 0.5 + 0.40:
+				return true
 	for rack in range(rack_count):
 		var center := _rack_center(rack)
 		if absf(destination.x - center.x) < 5.8 and absf(destination.z - center.z) < 1.65:
@@ -638,6 +645,7 @@ func _update_info() -> void:
 		if not lobby_target.is_empty():
 			if is_instance_valid(lobby_highlight):
 				lobby_highlight.position = lobby_target["position"]
+				lobby_highlight.rotation.y = 0.0 if float(lobby_target["side"]) > 0.0 else PI
 				lobby_highlight.show()
 			var title: String = str(lobby_target["item"].get("title", "Untitled"))
 			info.text = str(lobby_target["department"]) + "  •  " + title
@@ -704,16 +712,35 @@ func _ensure_cover_slots(count: int) -> void:
 		covers.append(front)
 		pool_keys.append(-1)
 
-func _store_sign(caption: String, location: Vector3, yaw: float, font: int) -> void:
+func _store_sign(caption: String, location: Vector3, yaw: float, font: int, outline: int = 8) -> Label3D:
 	var sign_label := Label3D.new()
 	sign_label.text = caption
 	sign_label.font_size = font
 	sign_label.pixel_size = 0.012
 	sign_label.modulate = Color("fff1cf")
-	sign_label.outline_size = 8
+	sign_label.outline_size = outline
+	# Never draw mirrored letters through the reverse side of a sign.
+	sign_label.double_sided = false
+	sign_label.no_depth_test = false
 	sign_label.position = location
 	sign_label.rotation.y = yaw
 	geometry.add_child(sign_label)
+	return sign_label
+
+func _double_sided_sign(caption: String, location: Vector3, width: float, height: float, font: int, subtitle: String = "") -> void:
+	var sign_id := caption.to_lower().replace(" ", "_")
+	var backing := _box(Vector3(width, height, 0.22), location, Color("142541"))
+	backing.name = "SignBacking_" + sign_id
+	for y in [-1.0, 1.0]:
+		_box(Vector3(width + 0.08, 0.06, 0.27), location + Vector3(0, float(y) * (height * 0.5), 0), RetroTheme.GOLD)
+	for side in [1.0, -1.0]:
+		var yaw := 0.0 if side > 0.0 else PI
+		var face := location + Vector3(0, 0.13 if not subtitle.is_empty() else 0.0, float(side) * 0.15)
+		var label := _store_sign(caption, face, yaw, font, 4)
+		label.name = ("SignFront_" if side > 0.0 else "SignBack_") + sign_id
+		if not subtitle.is_empty():
+			var sublabel := _store_sign(subtitle, location + Vector3(0, -0.25, float(side) * 0.15), yaw, 21, 3)
+			sublabel.name = ("SignSubtitleFront_" if side > 0.0 else "SignSubtitleBack_") + sign_id
 
 # Shared meshes keep repeated architectural details inexpensive on mobile GPUs.
 func _repeat_fixture(size: Vector3, positions: Array[Vector3], color: Color, unlit: bool = false) -> void:
@@ -770,11 +797,10 @@ func _build_store_finish(back_z: float, depth: float, center_z: float) -> void:
 	_repeat_fixture(Vector3(10.8, 0.065, 0.055), lips, Color("efbd56"))
 	_repeat_fixture(Vector3(10.8, 0.30, 2.1), bases, Color("142541"))
 	_repeat_fixture(Vector3(10.9, 0.20, 1.6), crowns, Color("244a80"))
-	# Checkout fascia and promotional signage, outside the walking aisles.
-	_box(Vector3(6.1, 0.65, 0.08), Vector3(19, 3.65, 12), Color("142541"))
-	_box(Vector3(6.2, 0.08, 0.12), Vector3(19, 3.28, 12), Color("efbd56"))
-	_store_sign("MEMBERSHIP  •  RETURNS", Vector3(19, 3.65, 12.08), 0.0, 30)
-	_box(Vector3(7.0, 3.25, 0.18), Vector3(STAFF_DISPLAY_X, 2.36, DISPLAY_Z - 1.35), Color("142541"))
+	# A single opaque sign board with independent outward-facing text.
+	_double_sided_sign("CHECKOUT", Vector3(19, 4.10, 12), 6.50, 0.92, 48)
+	for x in [16.05, 21.95]:
+		_box(Vector3(0.14, 1.50, 0.18), Vector3(float(x), 2.90, 12), Color("244a80"))
 
 # Quad UVs map one continuous tiling across the floor or ceiling.
 func _surface_floor(size: Vector3, location: Vector3) -> void:
@@ -859,7 +885,6 @@ func _add_shelf_details() -> void:
 	_store_sign("RETRO POS", Vector3(20.2, 2.65, 11.59), PI, 12)
 	_store_sign("READY", Vector3(20.2, 2.46, 11.59), PI, 12)
 	_box(Vector3(0.06, 0.04, 0.03), Vector3(20.57, 2.22, 11.65), Color("72ca8c"), true)
-	_store_sign("CHECKOUT", Vector3(19, 4.1, 11.92), PI, 48)
 	_box(Vector3(0.85, 0.06, 0.32), Vector3(20.2, 2.18, 12.65), Color("bcb6a7"))
 
 func _wall_fixture(size: Vector3, location: Vector3, yaw: float, color: Color) -> void:
@@ -998,8 +1023,12 @@ func _build_lobby_displays() -> void:
 	var latest := candidates.duplicate()
 	# Date added describes new additions to the user's library, not theatrical releases.
 	latest.sort_custom(func(a, b):
-		return int(a["item"].get("addedAt", 0)) > int(b["item"].get("addedAt", 0)))
-	var recent := latest.slice(0, mini(5, latest.size()))
+		var date_a := int(a["item"].get("addedAt", 0))
+		var date_b := int(b["item"].get("addedAt", 0))
+		if date_a != date_b:
+			return date_a > date_b
+		return str(a["item"].get("title", "")).naturalnocasecmp_to(str(b["item"].get("title", ""))) < 0)
+	var recent := latest.slice(0, mini(DISPLAY_TITLE_LIMIT, latest.size()))
 	var picked := candidates.duplicate()
 	picked.sort_custom(func(a, b):
 		var score_a := _recommendation_score(a["item"])
@@ -1007,23 +1036,25 @@ func _build_lobby_displays() -> void:
 		if not is_equal_approx(score_a, score_b):
 			return score_a > score_b
 		return str(a["item"].get("title", "")).naturalnocasecmp_to(str(b["item"].get("title", ""))) < 0)
-	var recent_keys: Array = []
+	var recent_keys: Dictionary = {}
 	for entry in recent:
-		recent_keys.append(entry["key"])
+		recent_keys[entry["key"]] = true
 	var staff: Array = []
+	var staff_keys: Dictionary = {}
 	for entry in picked:
 		if not recent_keys.has(entry["key"]):
 			staff.append(entry)
-			if staff.size() >= 5:
+			staff_keys[entry["key"]] = true
+			if staff.size() >= DISPLAY_TITLE_LIMIT:
 				break
-	# Small libraries still have a populated recommendation stand.
-	if staff.is_empty():
-		staff = picked.slice(0, mini(5, picked.size()))
-	_box(Vector3(7.0, 0.72, 3.0), Vector3(NEW_DISPLAY_X, 0.36, DISPLAY_Z), Color("193b89"))
-	_box(Vector3(7.2, 0.12, 3.2), Vector3(NEW_DISPLAY_X, 0.76, DISPLAY_Z), Color("efbd56"))
-	_box(Vector3(7.0, 3.25, 0.18), Vector3(NEW_DISPLAY_X, 2.36, DISPLAY_Z - 1.35), Color("142541"))
-	_store_sign("NEW RELEASES", Vector3(NEW_DISPLAY_X, 4.6, DISPLAY_Z + 1.1), 0.0, 48)
-	_store_sign("RECENTLY ADDED", Vector3(NEW_DISPLAY_X, 4.02, DISPLAY_Z + 1.1), 0.0, 24)
+	# Fill the stand even in libraries with fewer than 20 eligible movies.
+	# Prefer non-overlap; only share titles between stands when necessary.
+	for entry in picked:
+		if staff.size() >= DISPLAY_TITLE_LIMIT:
+			break
+		if not staff_keys.has(entry["key"]):
+			staff.append(entry)
+			staff_keys[entry["key"]] = true
 	_build_display_cases(STAFF_DISPLAY_X, staff, "STAFF PICKS")
 	_build_display_cases(NEW_DISPLAY_X, recent, "NEW RELEASES")
 	_build_lobby_highlight()
@@ -1033,50 +1064,69 @@ func _recommendation_score(item: Dictionary) -> float:
 	return float(rating) if rating is float or rating is int or (rating is String and rating.is_valid_float()) else 0.0
 
 func _build_display_cases(x: float, entries: Array, department: String) -> void:
-	# Wide, eye-level cases can be selected using a TV remote without pitch controls.
-	_box(Vector3(7.0, 0.74, 0.18), Vector3(x, 4.6, DISPLAY_Z + 0.95), Color("142541"))
-	_box(Vector3(7.1, 0.07, 0.22), Vector3(x, 4.98, DISPLAY_Z + 0.95), Color("efbd56"))
-	_box(Vector3(7.1, 0.07, 0.22), Vector3(x, 4.21, DISPLAY_Z + 0.95), Color("efbd56"))
-	for offset in [-3.35, 3.35]:
-		_box(Vector3(0.12, 0.57, 0.18), Vector3(x + float(offset), 4.17, DISPLAY_Z + 0.95), Color("244a80"))
-	_box(Vector3(7.0, 0.20, 2.9), Vector3(x, 2.52, DISPLAY_Z), Color("244a80"))
-	_box(Vector3(7.0, 0.075, 0.14), Vector3(x, 2.59, DISPLAY_Z + 1.46), Color("efbd56"))
-	_box(Vector3(7.0, 0.12, 2.9), Vector3(x, 3.92, DISPLAY_Z), Color("244a80"))
-	_box(Vector3(7.0, 0.06, 0.12), Vector3(x, 3.83, DISPLAY_Z + 1.46), Color("fff1cf"), true)
-	for offset in [-3.4, 3.4]:
-		_box(Vector3(0.16, 3.11, 2.7), Vector3(x + float(offset), 2.35, DISPLAY_Z), Color("244a80"))
-	for i in range(entries.size()):
-		var entry: Dictionary = entries[i]
-		var location := Vector3(x + (float(i) - float(entries.size() - 1) * 0.5) * 1.23, 3.22, DISPLAY_Z + 1.30)
-		_box(Vector3(1.06, 1.22, 0.18), location, Color("142541"))
-		var quad := QuadMesh.new()
-		quad.size = Vector2(0.85, 1.12)
-		var material := StandardMaterial3D.new()
-		material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		material.albedo_color = Color("b9c5dc")
-		var poster := MeshInstance3D.new()
-		poster.mesh = quad
-		poster.material_override = material
-		poster.position = location + Vector3(0, 0, 0.10)
-		geometry.add_child(poster)
-		_register_featured_material(int(entry["key"]), material)
-		lobby_displays.append({"item": entry["item"], "key": entry["key"], "department": department, "position": poster.position})
+	# A slim two-sided display: five titles face each aisle in a full stand.
+	# All centers remain at eye level for a TV remote with no pitch controls.
+	var stem := Vector3(x, 0, DISPLAY_Z)
+	var base := _box(Vector3(DISPLAY_WIDTH, 0.72, DISPLAY_DEPTH), stem + Vector3(0, 0.36, 0), Color("193b89"))
+	base.name = "DisplayBase_" + department.to_lower().replace(" ", "_")
+	_box(Vector3(DISPLAY_WIDTH, 0.10, DISPLAY_DEPTH), stem + Vector3(0, 0.77, 0), RetroTheme.GOLD)
+	_box(Vector3(DISPLAY_WIDTH - 0.18, 3.10, 0.22), stem + Vector3(0, 2.35, 0), Color("142541"))
+	_box(Vector3(DISPLAY_WIDTH, 0.16, DISPLAY_DEPTH - 0.08), stem + Vector3(0, 2.52, 0), Color("244a80"))
+	_box(Vector3(DISPLAY_WIDTH, 0.12, DISPLAY_DEPTH - 0.08), stem + Vector3(0, 3.92, 0), Color("244a80"))
+	for offset in [-3.26, 3.26]:
+		_box(Vector3(0.14, 3.11, DISPLAY_DEPTH - 0.14), stem + Vector3(float(offset), 2.35, 0), Color("244a80"))
+		_box(Vector3(0.12, 0.23, 0.18), stem + Vector3(float(offset), 4.08, 0), Color("244a80"))
+	_double_sided_sign(department, stem + Vector3(0, 4.62, 0), DISPLAY_WIDTH - 0.10, 0.96, 42, "RECENTLY ADDED" if department == "NEW RELEASES" else "")
+	var front_count := mini(DISPLAY_SIDE_TITLES, (entries.size() + 1) / 2)
+	var back_count := entries.size() - front_count
+	for side in [1.0, -1.0]:
+		var facing := float(side)
+		_box(Vector3(DISPLAY_WIDTH, 0.075, 0.10), stem + Vector3(0, 2.61, facing * (DISPLAY_DEPTH * 0.5 - 0.05)), RetroTheme.GOLD)
+		_box(Vector3(DISPLAY_WIDTH, 0.055, 0.10), stem + Vector3(0, 3.83, facing * (DISPLAY_DEPTH * 0.5 - 0.05)), Color("fff1cf"), true)
+		var count := front_count if side > 0 else back_count
+		var offset := 0 if side > 0 else front_count
+		var yaw := 0.0 if side > 0 else PI
+		for i in range(count):
+			var entry: Dictionary = entries[offset + i]
+			var location := stem + Vector3(facing * (float(i) - float(count - 1) * 0.5) * 1.23, 3.22, facing * DISPLAY_CASE_Z)
+			_box(Vector3(1.06, 1.22, 0.18), location, Color("142541"))
+			var quad := QuadMesh.new()
+			quad.size = Vector2(0.85, 1.12)
+			var material := StandardMaterial3D.new()
+			material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+			material.albedo_color = Color("b9c5dc")
+			var poster := MeshInstance3D.new()
+			poster.mesh = quad
+			poster.material_override = material
+			poster.position = location + Vector3(0, 0, facing * 0.10)
+			poster.rotation.y = yaw
+			geometry.add_child(poster)
+			_register_featured_material(int(entry["key"]), material)
+			lobby_displays.append({"item": entry["item"], "key": entry["key"], "department": department, "position": poster.position, "side": facing})
 
 func _aimed_lobby_display() -> Dictionary:
 	if lobby_displays.is_empty():
 		return {}
 	var direction := -camera.global_transform.basis.z
-	if direction.z >= -0.1:
+	if absf(direction.z) < 0.1:
 		return {}
-	var distance := (DISPLAY_Z + 1.40 - camera.position.z) / direction.z
-	if distance <= 0.0 or distance > 7.0:
-		return {}
-	var hit := camera.position + direction * distance
+	var selected: Dictionary = {}
+	var nearest := 7.0
 	for display in lobby_displays:
+		var facing: float = display["side"]
+		# Only the outward-facing near side can be selected, never cases
+		# hidden behind the central panel or facing away from the player.
+		if direction.z * facing >= -0.1:
+			continue
 		var center: Vector3 = display["position"]
+		var distance := (center.z - camera.position.z) / direction.z
+		if distance <= 0.0 or distance > nearest:
+			continue
+		var hit := camera.position + direction * distance
 		if absf(hit.x - center.x) <= 0.53 and absf(hit.y - center.y) <= 0.61:
-			return display
-	return {}
+			nearest = distance
+			selected = display
+	return selected
 
 func _build_lobby_highlight() -> void:
 	lobby_highlight = Node3D.new()
