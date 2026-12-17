@@ -114,6 +114,7 @@ func _build_download_overlay(layer: CanvasLayer) -> void:
 	download_cancel = Button.new()
 	download_cancel.text = "Cancel download"
 	download_cancel.custom_minimum_size.y = 56
+	_brand_button(download_cancel)
 	download_cancel.pressed.connect(_close_plex)
 	layout.add_child(download_cancel)
 	download_overlay.hide()
@@ -497,9 +498,24 @@ func _build_interface() -> void:
 	var layout := VBoxContainer.new()
 	margin.add_child(layout)
 	var heading := Label.new()
-	heading.text = "RETRO RENTAL  |  Phase 2D"
-	heading.add_theme_font_size_override("font_size", 32)
-	layout.add_child(heading)
+	heading.text = "RETRO RENTAL"
+	heading.add_theme_color_override("font_color", Color("efbd56"))
+	heading.add_theme_font_size_override("font_size", 48)
+	var brand := HBoxContainer.new()
+	brand.add_theme_constant_override("separation", 20)
+	var logo := TextureRect.new()
+	logo.texture = preload("res://assets/retro_rental.svg")
+	logo.custom_minimum_size = Vector2(100, 100)
+	logo.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	logo.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	brand.add_child(logo)
+	brand.add_child(heading)
+	layout.add_child(brand)
+	var tagline := Label.new()
+	tagline.text = "YOUR COLLECTION. YOUR VIDEO STORE."
+	tagline.add_theme_color_override("font_color", Color("f2e6cf"))
+	tagline.add_theme_font_size_override("font_size", 18)
+	layout.add_child(tagline)
 	status = Label.new()
 	status.text = "Connect Plex to authorize and select your server."
 	status.add_theme_font_size_override("font_size", 22)
@@ -529,6 +545,7 @@ func _button(text: String, callback: Callable) -> Button:
 	button.custom_minimum_size = Vector2(400, 56)
 	button.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	button.add_theme_font_size_override("font_size", 24)
+	_brand_button(button)
 	button.pressed.connect(callback)
 	menu.add_child(button)
 	return button
@@ -624,7 +641,7 @@ func _build_plex_interface() -> void:
 	add_child(layer)
 	plex_panel = PanelContainer.new()
 	var plex_background := StyleBoxFlat.new()
-	plex_background.bg_color = Color(0.045, 0.055, 0.09, 1.0)
+	plex_background.bg_color = Color("142541")
 	plex_panel.add_theme_stylebox_override("panel", plex_background)
 	layer.add_child(plex_panel)
 	plex_panel.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -637,7 +654,8 @@ func _build_plex_interface() -> void:
 	margins.add_child(layout)
 	plex_text = Label.new()
 	plex_text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	plex_text.add_theme_font_size_override("font_size", 28)
+	plex_text.add_theme_font_size_override("font_size", 32)
+	plex_text.add_theme_color_override("font_color", Color("efbd56"))
 	layout.add_child(plex_text)
 	loading_bar = ProgressBar.new()
 	loading_bar.custom_minimum_size.y = 26
@@ -650,10 +668,12 @@ func _build_plex_interface() -> void:
 	layout.add_child(scroll)
 	plex_list = VBoxContainer.new()
 	plex_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	plex_list.add_theme_constant_override("separation", 8)
 	scroll.add_child(plex_list)
 	var close := Button.new()
 	close.text = "Back"
 	close.custom_minimum_size = Vector2(320, 56)
+	_brand_button(close)
 	close.pressed.connect(_plex_back)
 	layout.add_child(close)
 	_build_download_overlay(layer)
@@ -794,6 +814,7 @@ func _browse_button(text: String, action: Callable) -> Button:
 	button.text = text
 	button.custom_minimum_size.y = 52
 	button.add_theme_font_size_override("font_size", 22)
+	_brand_button(button)
 	button.pressed.connect(action)
 	plex_list.add_child(button)
 	return button
@@ -1670,3 +1691,20 @@ func _next_tv_thumb() -> void:
 		poster_request_id += 1
 		plex.load_poster(str(entry["path"]), poster_request_id)
 		return
+
+func _brand_button(button: Button) -> void:
+	for state in ["normal", "hover", "pressed", "focus"]:
+		var style := StyleBoxFlat.new()
+		style.bg_color = Color("244a80") if state == "normal" else Color("345d94")
+		style.set_corner_radius_all(9)
+		style.set_border_width_all(2)
+		style.border_color = Color("efbd56") if state != "normal" else Color("41618c")
+		style.content_margin_left = 18
+		style.content_margin_right = 18
+		style.content_margin_top = 8
+		style.content_margin_bottom = 8
+		if state == "focus":
+			style.draw_center = false
+		button.add_theme_stylebox_override(state, style)
+	button.add_theme_color_override("font_color", Color("f2e6cf"))
+	button.add_theme_color_override("font_focus_color", Color("ffffff"))
