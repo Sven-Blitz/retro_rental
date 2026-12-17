@@ -21,7 +21,6 @@ var device_preferences: Dictionary = DeviceSettings.DEFAULTS.duplicate()
 var settings_path := DeviceSettings.PATH
 var settings_origin := ""
 var store_music: AudioStreamPlayer
-var lobby_promo: VideoStreamPlayer
 var app_in_foreground := true
 ## Phase 1: native rendering, input and Android packaging baseline.
 
@@ -252,14 +251,6 @@ func _ready() -> void:
 	music.loop = true
 	store_music.stream = music
 	add_child(store_music)
-	lobby_promo = VideoStreamPlayer.new()
-	lobby_promo.name = "LobbyPromo"
-	lobby_promo.stream = preload("res://assets/lobby_promo.ogv")
-	lobby_promo.loop = true
-	lobby_promo.volume_db = -80.0
-	lobby_promo.position = Vector2(-512, -512)
-	lobby_promo.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(lobby_promo)
 	settings_panel = preload("res://scripts/settings_panel.gd").new()
 	add_child(settings_panel)
 	settings_panel.apply_requested.connect(_save_settings)
@@ -293,7 +284,6 @@ func _ready() -> void:
 		_test_visual_polish()
 		_test_device_settings()
 		_test_store_music()
-		await _test_lobby_promo()
 		_test_beta_features()
 		_test_playback_sources()
 		_test_playback_bridge()
@@ -479,10 +469,18 @@ func _ready() -> void:
 		assert(plex_list.find_children("*", "Button", true, false).filter(func(button): return "subtitle" in button.text.to_lower()).is_empty(), "Subtitle search must only be in playback")
 		_show_title_check({"title": "Example", "originalTitle": "Original", "titleSort": "Example"})
 		assert(title_check_label.text.contains("Live Plex title: Example"), "Live title comparison missing")
+		assert(is_instance_valid(detail_trailer_button) and not detail_trailer_button.visible, "Movie trailer must wait for Plex")
+		var old_trailer_button := detail_trailer_button
 		_show_details({"type": "show", "ratingKey": "9", "title": "Example show"})
 		assert(plex_list.get_child_count() == 2 and is_instance_valid(poster_view), "Show title card did not build")
 		assert(plex_list.find_children("*", "Button", true, false).size() >= 2, "Season navigation missing")
+		assert(is_instance_valid(detail_trailer_button) and not detail_trailer_button.visible, "Series details must support optional trailers")
+		assert(not _trailer_detail_current(old_trailer_button, plex.server_url, plex.server_token), "Old trailer query can update another title")
+		_set_detail_trailer({"path": "/services/iva/assets/42/video.mp4?fmt=4&bitrate=1500"}, plex.server_url, plex.server_token)
+		assert(detail_trailer_button.visible and detail_trailer_button.text == "Watch Trailer", "Available series trailer is not actionable")
 		_test_detail_artwork(fixture)
+		assert(detail_trailer_button == null and detail_trailer_source.is_empty(), "Episode detail inherited a series trailer")
+
 		browse_stack.append({"key": "1", "title": "Movies", "offset": 0, "items": page_items, "total": page_total, "children": false})
 		_back_from_page()
 		assert(plex_screen == "page" and current_library == "1", "Parent page restoration failed")
@@ -1102,7 +1100,7 @@ func _unhandled_input(event: InputEvent) -> void:
 func _notification(what: int) -> void:
 	if what in [NOTIFICATION_APPLICATION_PAUSED, NOTIFICATION_APPLICATION_RESUMED]:
 		app_in_foreground = what == NOTIFICATION_APPLICATION_RESUMED
-		_refresh_store_atmosphere()
+		_refresh_store_music()
 	elif what == NOTIFICATION_WM_GO_BACK_REQUEST:
 		if settings_panel != null and settings_panel.visible:
 			_close_settings()
@@ -1123,45 +1121,6 @@ func _focus_exit() -> void:
 
 func _store_atmosphere_active() -> bool:
 	return app_in_foreground and full_store.active and full_store.interaction_enabled and not plex_panel.visible
-
-func _refresh_store_atmosphere() -> void:
-	_refresh_store_music()
-	_refresh_lobby_promo()
-
-func _refresh_lobby_promo() -> void:
-	if not is_instance_valid(lobby_promo):
-		return
-	var enabled: bool = bool(device_preferences.get("store_promos", false)) and _store_atmosphere_active()
-	if enabled:
-		if not lobby_promo.is_playing():
-			lobby_promo.play()
-		full_store.show_lobby_promo(lobby_promo.get_video_texture())
-	else:
-		if lobby_promo.is_playing():
-			lobby_promo.stop()
-		full_store.show_lobby_promo(null)
-
-func _test_lobby_promo() -> void:
-	assert(DeviceSettings.validate({"store_promos": "true"})["store_promos"] == false, "Invalid promo preference must default to Off")
-	assert(not full_store.promo_surface.visible and not lobby_promo.is_playing(), "Lobby TV must be static until enabled")
-	device_preferences["store_promos"] = true
-	_refresh_lobby_promo()
-	assert(full_store.promo_surface.visible and lobby_promo.is_playing() and not store_music.playing, "Lobby TV did not start independently")
-	await get_tree().create_timer(0.6).timeout
-	assert(lobby_promo.stream_position > 0.0, "Lobby TV did not advance the video stream")
-	assert(full_store.promo_surface.mesh.material.albedo_texture == lobby_promo.get_video_texture(), "Lobby TV is not mapped to the video frame")
-	_notification(NOTIFICATION_APPLICATION_PAUSED)
-	assert(not lobby_promo.is_playing() and not full_store.promo_surface.visible, "Lobby TV decoded in background")
-	_notification(NOTIFICATION_APPLICATION_RESUMED)
-	assert(lobby_promo.is_playing() and full_store.promo_surface.visible, "Lobby TV did not resume")
-	full_store.pause_room()
-	_refresh_lobby_promo()
-	assert(not lobby_promo.is_playing(), "Lobby TV decoded during detail screens or native playback")
-	full_store.resume_room()
-	device_preferences["store_promos"] = false
-	_refresh_lobby_promo()
-	assert(not lobby_promo.is_playing() and not full_store.promo_surface.visible, "Turning off animation did not restore static signage")
-	print("RETRO_RENTAL_LOBBY_PROMO_OK")
 
 func _refresh_store_music() -> void:
 	if not is_instance_valid(store_music):
@@ -1210,7 +1169,7 @@ func _test_store_music() -> void:
 	print("RETRO_RENTAL_STORE_MUSIC_OK")
 
 func _process(delta: float) -> void:
-	_refresh_store_atmosphere()
+	_refresh_store_music()
 	_refresh_download_overlay()
 	if not retry_queue.is_empty() and _full_active_count() < _poster_worker_limit():
 		for request in retry_queue:
@@ -1324,6 +1283,9 @@ func _build_plex_interface() -> void:
 	plex_panel.visible = false
 
 func _clear_plex_list() -> void:
+	detail_trailer_button = null
+	detail_trailer_notice = null
+	detail_trailer_source = {}
 	playback_status = null
 	playback_requesting = false
 	resume_button = null
@@ -1879,8 +1841,8 @@ func _show_details(item: Dictionary, from_store: bool = false) -> void:
 		content.add_child(genre_line)
 	var primary: Button
 	if kind in ["movie", "episode"] and key.is_valid_int():
-		resume_button = _browse_button("Resume playback", _play_selected_media.bind(key, false, "resume"), content)
-		watch_button = _browse_button("Watch movie" if kind == "movie" else "Watch episode", _play_selected_media.bind(key, false, "restart"), content)
+		resume_button = _browse_button("Resume playback", _play_selected_media.bind(key, "resume"), content)
+		watch_button = _browse_button("Watch movie" if kind == "movie" else "Watch episode", _play_selected_media.bind(key, "restart"), content)
 		primary = watch_button
 		playback_status = Label.new()
 		playback_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -1895,14 +1857,23 @@ func _show_details(item: Dictionary, from_store: bool = false) -> void:
 			_sync_rental_scope()
 			var rental_button := _browse_button("Remove from rental queue" if rental_keys.has(key) else "Add to rental queue", func(): pass, content)
 			rental_button.pressed.connect(_toggle_rental.bind(key, rental_button, playback_status))
-		if kind == "movie":
-			_browse_button("Watch trailer (if available)", _play_selected_media.bind(key, true, "restart"), content)
 		resume_button.focus_neighbor_top = resume_button.get_path_to(back_button)
 		resume_button.focus_neighbor_bottom = resume_button.get_path_to(watch_button)
 		if not ("--smoke-test" in OS.get_cmdline_user_args()):
 			_refresh_resume_preview.call_deferred(key, playback_status)
 	elif kind in ["show", "season"] and key.is_valid_int():
 		primary = _browse_button("Browse seasons" if kind == "show" else "Browse episodes", _open_children.bind(key, str(item.get("title", "TV"))), content)
+	if kind in ["movie", "show"] and key.is_valid_int():
+		var trailer_button := _browse_button("Watch Trailer", _play_detail_trailer, content)
+		trailer_button.hide()
+		var trailer_notice := Label.new()
+		trailer_notice.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		trailer_notice.hide()
+		content.add_child(trailer_notice)
+		detail_trailer_button = trailer_button
+		detail_trailer_notice = trailer_notice
+		if not ("--smoke-test" in OS.get_cmdline_user_args()):
+			_refresh_detail_trailer.call_deferred(key, str(item.get("title", "Untitled")), trailer_button)
 	if full_store_session and kind in ["movie", "show", "episode"] and not full_store.find_shelf(_guide_key(item)).is_empty():
 		_browse_button("Guide to shelf", _guide_to_item.bind(item), content)
 	if is_instance_valid(primary):
@@ -2022,7 +1993,7 @@ func _browse_error(text: String) -> void:
 
 func _plex_back() -> void:
 	plex.invalidate_browse()
-	if plex_screen in ["phase3_hub", "phase3_search", "phase3_checkout", "phase3_trailers"] or (plex_screen == "continue_watching" and not phase3_entry.is_empty()):
+	if plex_screen in ["phase3_hub", "phase3_search", "phase3_checkout"] or (plex_screen == "continue_watching" and not phase3_entry.is_empty()):
 		_phase3_back()
 		return
 	if plex_screen in ["continue_watching", "beta_manage", "beta_libraries", "beta_servers"]:
@@ -2831,6 +2802,104 @@ func _set_resume_display(position: int) -> void:
 func _detail_request_current(status: Label, server: String, token: String) -> bool:
 	return is_instance_valid(status) and status == playback_status and plex_panel.visible and plex_screen in ["detail", "store_detail", "tv_episode"] and server == plex.server_url and token == plex.server_token
 
+# Trailer discovery is scoped to the visible detail card and signed-in server.
+var detail_trailer_button: Button
+var detail_trailer_notice: Label
+var detail_trailer_source: Dictionary = {}
+var plex_trailer_path := RegEx.create_from_string("^/services/iva/assets/[0-9]{1,18}/video[.]mp4([?](fmt|bitrate)=[0-9]{1,8}(&(fmt|bitrate)=[0-9]{1,8})?)?$")
+
+func _plex_online_trailer_path(path: String) -> bool:
+	var match_value := plex_trailer_path.search(path)
+	return match_value != null and match_value.get_string() == path
+
+func _is_trailer_extra(extra) -> bool:
+	return extra is Dictionary and (str(extra.get("subtype", "")).to_lower() == "trailer" or str(extra.get("extraType", "")) in ["1", "1.0"])
+
+func _trailer_detail_current(button: Button, server: String, token: String) -> bool:
+	return is_instance_valid(button) and button == detail_trailer_button and plex_panel.visible and plex_screen in ["detail", "store_detail"] and server == plex.server_url and token == plex.server_token
+
+func _trailer_rating_key(path: String) -> String:
+	var key := _plex_rating_key(path.trim_prefix("/library/metadata/"))
+	return key if path == "/library/metadata/" + key else ""
+
+func _trailer_candidates(container: Dictionary, key: String, title: String) -> Dictionary:
+	var result := {"sources": [], "keys": []}
+	var candidates: Array = []
+	var entries = container.get("Metadata")
+	if not entries is Array:
+		return result
+	for entry in entries:
+		if _is_trailer_extra(entry):
+			candidates.append(entry)
+		elif entry is Dictionary and _plex_rating_key(entry.get("ratingKey", key)) == key:
+			var extras = entry.get("Extras")
+			if extras is Dictionary and extras.get("Metadata") is Array:
+				candidates.append_array(extras["Metadata"])
+			var primary := _trailer_rating_key(str(entry.get("primaryExtraKey", "")))
+			if not primary.is_empty() and primary != key:
+				result["keys"].append(primary)
+	for candidate in candidates:
+		if not _is_trailer_extra(candidate):
+			continue
+		var extra_key := _trailer_rating_key(str(candidate.get("key", "")))
+		if not extra_key.is_empty() and extra_key != key and not result["keys"].has(extra_key):
+			result["keys"].append(extra_key)
+	result["sources"] = _playback_sources({"Metadata": [{"title": title, "Extras": {"Metadata": candidates}}]}, true)
+	return result
+
+func _trailer_container(response: Array) -> Dictionary:
+	if response[0] and response[1] is Dictionary:
+		var container = response[1].get("MediaContainer")
+		if container is Dictionary:
+			return container
+	return {}
+
+func _set_detail_trailer(source: Dictionary, server: String, token: String) -> void:
+	detail_trailer_source = {"media": source, "server": server, "token": token}
+	detail_trailer_button.show()
+
+func _refresh_detail_trailer(key: String, title: String, button: Button) -> void:
+	var server: String = plex.server_url
+	var token: String = plex.server_token
+	if server.is_empty() or token.is_empty() or not _trailer_detail_current(button, server, token):
+		return
+	var extra_keys: Array = []
+	for route in ["?includeExtras=1", "/extras"]:
+		var response: Array = await plex._request(server + "/library/metadata/" + key + route, HTTPClient.METHOD_GET, token)
+		if not _trailer_detail_current(button, server, token):
+			return
+		var found := _trailer_candidates(_trailer_container(response), key, title)
+		if not found["sources"].is_empty():
+			_set_detail_trailer(found["sources"][0], server, token)
+			return
+		for extra_key in found["keys"]:
+			if not extra_keys.has(extra_key):
+				extra_keys.append(extra_key)
+	for index in range(mini(2, extra_keys.size())):
+		var extra_key: String = extra_keys[index]
+		var response: Array = await plex._request(server + "/library/metadata/" + extra_key, HTTPClient.METHOD_GET, token)
+		if not _trailer_detail_current(button, server, token):
+			return
+		var extra := _metadata_item(response, extra_key)
+		var found := _trailer_candidates({"Metadata": [extra]}, key, title)
+		if not found["sources"].is_empty():
+			_set_detail_trailer(found["sources"][0], server, token)
+			return
+
+func _play_detail_trailer() -> void:
+	if detail_trailer_source.is_empty():
+		return
+	var server: String = detail_trailer_source["server"]
+	var token: String = detail_trailer_source["token"]
+	if not _trailer_detail_current(detail_trailer_button, server, token):
+		return
+	var player = Engine.get_singleton("RetroRentalVault") if Engine.has_singleton("RetroRentalVault") else null
+	var source: Dictionary = detail_trailer_source["media"].duplicate()
+	source.merge({"rating_key": "", "resume_mode": "restart", "quality": "direct", "autoplay": false, "is_trailer": true}, true)
+	var opened: bool = _native_has_method(player, &"playAdvancedMedia") and player.playAdvancedMedia(server, token, plex.client_id, JSON.stringify(source))
+	detail_trailer_notice.text = "Couldn’t open the trailer in the Android player." if not opened else ""
+	detail_trailer_notice.visible = not opened
+
 func _metadata_item(result: Array, key: String) -> Dictionary:
 	if not result[0] or not result[1] is Dictionary:
 		return {}
@@ -2887,7 +2956,7 @@ func _playback_sources(container: Dictionary, trailer: bool, requested_key: Stri
 		var extras = item.get("Extras", {})
 		if extras is Dictionary and extras.get("Metadata", []) is Array:
 			for extra in extras.get("Metadata", []):
-				if extra is Dictionary and (str(extra.get("subtype", "")).to_lower() == "trailer" or str(extra.get("extraType", "")) == "1"):
+				if _is_trailer_extra(extra):
 					candidates.append(extra)
 	else:
 		candidates.append(item)
@@ -2898,7 +2967,7 @@ func _playback_sources(container: Dictionary, trailer: bool, requested_key: Stri
 			continue
 		for media_index in range(media_entries.size()):
 			var media = media_entries[media_index]
-			if not media is Dictionary or not media.get("Part", []) is Array:
+			if not media is Dictionary or not media.get("Part") is Array:
 				continue
 			for part_index in range(media["Part"].size()):
 				var part = media["Part"][part_index]
@@ -2906,7 +2975,7 @@ func _playback_sources(container: Dictionary, trailer: bool, requested_key: Stri
 					continue
 				var path := str(part.get("key", ""))
 				# Keep the existing same-server direct-play allowlist and header-only token.
-				if not _safe_media_path(path, "/library/parts/") or seen.has(path):
+				if seen.has(path) or not (_safe_media_path(path, "/library/parts/") or (trailer and _plex_online_trailer_path(path))):
 					continue
 				seen[path] = true
 				var caption: String = _playback_caption(candidate, trailer)
@@ -2957,9 +3026,21 @@ func _test_playback_sources() -> void:
 	assert(omitted.size() == 1 and omitted[0]["rating_key"] == "123", "Requested identity must survive omitted optional fields")
 	var mismatched := _playback_sources(single, false, "456", "episode")
 	assert(mismatched[0]["rating_key"] == "", "Mismatched title must not record progress")
+	var online := {"title": "Series preview", "extraType": 1.0, "ratingKey": "88", "key": "/library/metadata/88",
+		"Media": [{"Part": [{"key": "/services/iva/assets/419842/video.mp4?fmt=4&bitrate=2500"},
+			{"key": "/services/iva/assets/419842/video.mp4?X-Plex-Token=secret"},
+			{"key": "https://untrusted.invalid/video.mp4"}]}, {}]}
+	var discovered := _trailer_candidates({"Metadata": [online]}, "9", "Example Series")
+	assert(discovered["sources"].size() == 1 and discovered["keys"] == ["88"], "Expected one authenticated Plex-hosted trailer")
+	assert(discovered["sources"][0]["rating_key"].is_empty() and discovered["sources"][0]["title"] == "Series preview — Trailer", "Trailer must not write title progress")
+	assert(_trailer_candidates({"Metadata": [{"ratingKey": "9", "primaryExtraKey": "/library/metadata/88"}]}, "9", "")["keys"] == ["88"], "Primary extra lookup missing")
+	assert(_trailer_candidates({"Metadata": [{"ratingKey": "10", "primaryExtraKey": "/library/metadata/88", "Extras": {"Metadata": [online]}}]}, "9", "")["sources"].is_empty(), "Other title's extras must be ignored")
+	assert(_trailer_candidates({"Metadata": [{"subtype": "featurette", "Media": online["Media"]}]}, "9", "")["sources"].is_empty(), "Non-trailers must not be offered")
+	assert(_trailer_candidates({}, "9", "")["sources"].is_empty(), "Unavailable extras must not offer playback")
+	assert(DeviceSettings.validate({"store_promos": true}).has("store_promos") == false, "Retired lobby animation restores from an old setting")
 	print("RETRO_RENTAL_PLAYBACK_SOURCES_OK")
 
-func _play_selected_media(key: String, trailer: bool, mode: String = "auto") -> void:
+func _play_selected_media(key: String, mode: String = "auto") -> void:
 	var status := playback_status
 	if playback_requesting or not is_instance_valid(status) or not key.is_valid_int():
 		return
@@ -2968,10 +3049,10 @@ func _play_selected_media(key: String, trailer: bool, mode: String = "auto") -> 
 		return
 	var requested_position := resume_position
 	playback_requesting = true
-	status.text = "Finding trailer…" if trailer else "Preparing playback…"
+	status.text = "Preparing playback…"
 	var server: String = plex.server_url
 	var token: String = plex.server_token
-	var result: Array = await plex._request(server + "/library/metadata/" + key + "?includeExtras=1&includeMarkers=1", HTTPClient.METHOD_GET, token)
+	var result: Array = await plex._request(server + "/library/metadata/" + key + "?includeMarkers=1", HTTPClient.METHOD_GET, token)
 	if not is_instance_valid(status) or status != playback_status:
 		return
 	playback_requesting = false
@@ -2996,27 +3077,22 @@ func _play_selected_media(key: String, trailer: bool, mode: String = "auto") -> 
 	if bridge_mode == "unavailable":
 		status.text = "Resume is unavailable in the installed playback bridge." if mode == "resume" else "Native playback is unavailable in this installation."
 		return
-	var sources := _playback_sources(container, trailer, key, resume_kind)
+	var sources := _playback_sources(container, false, key, resume_kind)
 	# Prefer a complete single-part version with a stable identity if available.
-	if not trailer:
-		sources.sort_custom(func(a, b): return not str(a["rating_key"]).is_empty() and str(b["rating_key"]).is_empty())
+	sources.sort_custom(func(a, b): return not str(a["rating_key"]).is_empty() and str(b["rating_key"]).is_empty())
 	for source in sources:
 		if mode == "resume" and source["rating_key"] != key:
 			continue
-		if not trailer and source["rating_key"] != key:
+		if source["rating_key"] != key:
 			source["rating_key"] = ""
 			source["resume_ms"] = 0
 		source["scope"] = _playback_scope()
 		for option in ["quality", "autoplay", "audio_language", "subtitle_language", "subtitle_size", "subtitle_color", "subtitle_position"]:
 			source[option] = device_preferences[option]
-		if trailer:
-			source["quality"] = "direct"
-			source["autoplay"] = false
-		else:
-			source["markers"] = live_item.get("Marker", [])
-			var neighbors: Dictionary = beta_neighbors.get(key, {})
-			source["previous_key"] = neighbors.get("previous", "")
-			source["next_key"] = neighbors.get("next", "")
+		source["markers"] = live_item.get("Marker", [])
+		var neighbors: Dictionary = beta_neighbors.get(key, {})
+		source["previous_key"] = neighbors.get("previous", "")
+		source["next_key"] = neighbors.get("next", "")
 		source["resume_mode"] = mode
 		source["preview_ms"] = requested_position if mode == "resume" and not source["rating_key"].is_empty() else 0
 		var opened: bool = false
@@ -3029,7 +3105,7 @@ func _play_selected_media(key: String, trailer: bool, mode: String = "auto") -> 
 		if opened:
 			status.text = "" if bridge_mode == "advanced" else "Basic playback only — progress and online subtitles are unavailable."
 			return
-	status.text = "No locally playable trailer is available from Plex." if trailer else "No compatible media source was found."
+	status.text = "No compatible media source was found."
 
 
 func _poster_worker_limit() -> int:
@@ -3124,7 +3200,7 @@ func _poll_episode_navigation() -> void:
 	_show_details(beta_items[parts[2]], true)
 	if not beta_continue_origin:
 		plex_screen = "tv_episode" if not tv_list_key.is_empty() else "store_detail"
-	_play_selected_media.call_deferred(parts[2], false, parts[3])
+	_play_selected_media.call_deferred(parts[2], parts[3])
 
 func _beta_return_menu() -> void:
 	_reset_phase3_navigation()
@@ -3355,7 +3431,7 @@ func _open_phase3_menu() -> void:
 		_phase3_begin("menu", "hub")
 
 func _open_store_station(station: String) -> void:
-	if not full_store.active or not full_store_session or not station in ["search", "checkout", "continue", "trailers"]:
+	if not full_store.active or not full_store_session or not station in ["search", "checkout", "continue"]:
 		return
 	_cancel_full_workers()
 	full_store.pause_room()
@@ -3389,8 +3465,6 @@ func _phase3_render() -> void:
 		_render_directory()
 	elif phase3_section == "checkout":
 		_render_checkout()
-	elif phase3_section == "trailers":
-		_render_trailer_tv()
 	else:
 		plex_screen = "phase3_hub"
 		plex_text.text = "Retro Rental • Library & rentals"
@@ -3398,32 +3472,6 @@ func _phase3_render() -> void:
 		_browse_button("Search or browse library", _phase3_choose.bind("search"))
 		_browse_button("Rental queue (%d)" % rental_keys.size(), _phase3_choose.bind("checkout"))
 		_browse_button("Continue Watching", _phase3_choose.bind("continue"))
-		_browse_button("Trailer TV", _phase3_choose.bind("trailers"))
-
-func _render_trailer_tv() -> void:
-	plex_screen = "phase3_trailers"
-	var movies: Array = StoreDirectory.recent_movies(beta_items)
-	plex_text.text = "Trailer TV • Select a movie to check Plex for a local trailer"
-	_browse_button("Back", _phase3_back).grab_focus()
-	if movies.is_empty():
-		plex_text.text = "Trailer TV • No movies in the selected Plex libraries"
-		return
-	phase3_offset = clampi(phase3_offset, 0, ((movies.size() - 1) / DIRECTORY_PAGE_SIZE) * DIRECTORY_PAGE_SIZE)
-	_directory_pagination(movies.size())
-	for index in range(phase3_offset, mini(movies.size(), phase3_offset + DIRECTORY_PAGE_SIZE)):
-		var item: Dictionary = movies[index]
-		var year := _format_year(item.get("year"))
-		var title := str(item.get("title", "Untitled"))
-		if year != "Unknown":
-			title += " (" + year + ")"
-		_browse_button(title, _play_trailer_tv.bind(item)).clip_text = true
-
-func _play_trailer_tv(item: Dictionary) -> void:
-	var key := _plex_rating_key(item.get("ratingKey", ""))
-	if plex_screen != "phase3_trailers" or key.is_empty() or str(item.get("type", "")) != "movie":
-		return
-	_phase3_detail(item)
-	_play_selected_media(key, true, "restart")
 
 func _phase3_detail(item: Dictionary) -> void:
 	_show_details(item, true)
@@ -3577,7 +3625,7 @@ func _play_next_rental(key: String) -> void:
 	if not beta_items.has(key):
 		return
 	_phase3_detail(beta_items[key])
-	_play_selected_media.call_deferred(key, false, "auto")
+	_play_selected_media.call_deferred(key, "auto")
 
 func _guide_key(item: Dictionary) -> String:
 	return _plex_rating_key(item.get("grandparentRatingKey", "")) if str(item.get("type", "")) == "episode" else _plex_rating_key(item.get("ratingKey", ""))
@@ -3628,6 +3676,7 @@ func _test_phase3_features(fixtures: Array) -> void:
 	# Both station-facing controls must use the same actual screen ray.
 	full_store_session = true
 	for station in full_store.interactive_stations:
+		assert(station["station"] in ["search", "checkout", "continue"], "Retired kiosk still present")
 		var position_value: Vector3 = station["position"]
 		var side: float = station["side"]
 		full_store.camera.position = Vector3(position_value.x, 3.4, position_value.z + side * 3.0)
@@ -3636,20 +3685,6 @@ func _test_phase3_features(fixtures: Array) -> void:
 		assert(full_store._station_hit(full_store.camera.global_position, -full_store.camera.global_transform.basis.z).get("station", "") == station["station"], "Remote could not aim at station")
 		var picked: Dictionary = full_store._touch_target(full_store.camera.unproject_position(position_value))
 		assert(picked.get("station", "") == station["station"], "Touch could not pick station")
-	# Trailer TV uses the live station UI and restores the same walking position.
-	var tv_position: Vector3 = full_store.camera.position
-	_open_store_station("trailers")
-	assert(plex_screen == "phase3_trailers" and not full_store.active, "Trailer TV did not open")
-	assert(StoreDirectory.recent_movies(beta_items)[0]["ratingKey"] == "399", "Trailer TV did not prioritize recently added movies")
-	assert(plex_list.get_child_count() == DIRECTORY_PAGE_SIZE + 2, "Trailer TV result paging mismatch")
-	_directory_page(DIRECTORY_PAGE_SIZE)
-	assert(plex_screen == "phase3_trailers" and phase3_offset == DIRECTORY_PAGE_SIZE, "Trailer pagination left the station")
-	_play_trailer_tv(beta_items["399"])
-	assert(plex_screen == "store_detail" and plex_text.text.contains("Test Movie 399"), "Trailer selection did not open the matching movie")
-	_plex_back()
-	assert(plex_screen == "phase3_trailers" and phase3_offset == DIRECTORY_PAGE_SIZE, "Back from a trailer lost the list position")
-	get_tree().root.propagate_notification(NOTIFICATION_WM_GO_BACK_REQUEST)
-	assert(full_store.active and not plex_panel.visible and full_store.camera.position.is_equal_approx(tv_position), "Back from Trailer TV did not resume walking")
 	# Start at the entrance; all test routes must remain walkable along each
 	# segment and reach real title locations on different sides of the store.
 	full_store.camera.position = Vector3(0, 3.4, 15)

@@ -6,6 +6,17 @@ import java.util.Locale;
 final class PlaybackMath {
     private PlaybackMath() {}
 
+    private static final java.util.regex.Pattern PLEX_ONLINE_TRAILER = java.util.regex.Pattern.compile(
+            "/services/iva/assets/[0-9]{1,18}/video[.]mp4([?](fmt|bitrate)=[0-9]{1,8}(&(fmt|bitrate)=[0-9]{1,8})?)?");
+
+    static boolean validOnlineTrailerPath(String path) {
+        return PLEX_ONLINE_TRAILER.matcher(path).matches();
+    }
+
+    static boolean sameOrigin(String scheme, String host, int port, String otherScheme, String otherHost, int otherPort) {
+        return scheme.equals(otherScheme) && host.equalsIgnoreCase(otherHost) && port == otherPort;
+    }
+
     static int seekTarget(int positionMs, int deltaMs, int durationMs) {
         if (durationMs <= 0) return 0;
         long requested = (long) positionMs + deltaMs;

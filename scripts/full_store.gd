@@ -63,7 +63,6 @@ var lobby_displays: Array[Dictionary] = []
 var lobby_highlight: Node3D
 var interactive_stations: Array[Dictionary] = []
 var checkout_count_labels: Array[Label3D] = []
-var promo_surface: MeshInstance3D
 var rental_count := 0
 var route_grid: AStarGrid2D
 var route_target: Dictionary = {}
@@ -76,7 +75,6 @@ const ROUTE_COLOR := Color("62f4ce")
 const KIOSK_Z := 10.6
 const SEARCH_KIOSK_X := 8.3
 const CONTINUE_KIOSK_X := 12.4
-const TRAILER_KIOSK_X := -8.3
 const STAFF_DISPLAY_X := -19.0
 const NEW_DISPLAY_X := -30.0
 const DISPLAY_Z := 12.0
@@ -237,7 +235,6 @@ func show_catalog(sections: Array) -> void:
 	route_grid = null
 	bays.clear()
 	interactive_stations.clear()
-	promo_surface = null
 	checkout_count_labels.clear()
 	lobby_highlight = null
 	for child in geometry.get_children():
@@ -619,7 +616,7 @@ func _browse_direction(direction: Vector2i) -> void:
 
 func _blocked(destination: Vector3) -> bool:
 	if not interactive_stations.is_empty() and absf(destination.z - KIOSK_Z) < 0.9:
-		for x in [SEARCH_KIOSK_X, CONTINUE_KIOSK_X, TRAILER_KIOSK_X]:
+		for x in [SEARCH_KIOSK_X, CONTINUE_KIOSK_X]:
 			if absf(destination.x - float(x)) < 1.35:
 				return true
 	if absf(destination.x - 19.0) < 3.7 and absf(destination.z - 12.0) < 1.6:
@@ -1380,7 +1377,7 @@ func _watch_badge(item: Dictionary) -> String:
 	return "  •  Watched" if int(item.get("viewCount", 0)) > 0 else "  •  Unwatched"
 
 # These props use the same touch/remote interaction and low-cost primitive
-# geometry as the store; the optional lobby promo uses one shared texture.
+# geometry as the store.
 func _build_interactive_stations() -> void:
 	for side in [-1.0, 1.0]:
 		var facing := float(side)
@@ -1390,26 +1387,6 @@ func _build_interactive_stations() -> void:
 	set_rental_count(rental_count)
 	_build_kiosk(SEARCH_KIOSK_X, "FIND A MOVIE", "Search & browse", "search")
 	_build_kiosk(CONTINUE_KIOSK_X, "CONTINUE WATCHING", "Resume your rentals", "continue")
-	_build_kiosk(TRAILER_KIOSK_X, "TRAILER TV", "Plex previews", "trailers")
-	var material := StandardMaterial3D.new()
-	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	var quad := QuadMesh.new()
-	quad.size = Vector2(1.70, 1.70 * 9.0 / 16.0)
-	quad.material = material
-	promo_surface = MeshInstance3D.new()
-	promo_surface.name = "LobbyTVVideoSurface"
-	promo_surface.mesh = quad
-	promo_surface.position = Vector3(TRAILER_KIOSK_X, 2.85, KIOSK_Z + 0.50)
-	promo_surface.hide()
-	geometry.add_child(promo_surface)
-
-func show_lobby_promo(texture: Texture2D) -> void:
-	if not is_instance_valid(promo_surface):
-		return
-	var material: StandardMaterial3D = promo_surface.mesh.material
-	if material.albedo_texture != texture:
-		material.albedo_texture = texture
-	promo_surface.visible = texture != null
 
 func _build_kiosk(x: float, title: String, subtitle: String, station: String) -> void:
 	var pos := Vector3(x, 0, KIOSK_Z)

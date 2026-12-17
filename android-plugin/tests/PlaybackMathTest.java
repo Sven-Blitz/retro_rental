@@ -43,6 +43,14 @@ public final class PlaybackMathTest {
         expect(!PlaybackMath.subtitleMatch("Release A","eng","Unrelated","eng",false,false), "unrelated subtitle rejected");
         expect(!PlaybackMath.subtitleMatch("Release A","eng","Release A","eng",false,true), "old unselected stream not mistaken for new attachment");
         expect(PlaybackMath.subtitleMatch("Release A","eng","", "eng", true, false), "new selected matching language");
+        expect(PlaybackMath.validOnlineTrailerPath("/services/iva/assets/419842/video.mp4?fmt=4&bitrate=2500"), "Plex online trailer path");
+        expect(!PlaybackMath.validOnlineTrailerPath("/services/iva/assets/419842/video.mp4?redirect=https://example.com"), "reject trailer query injection");
+        expect(!PlaybackMath.validOnlineTrailerPath("/services/iva/assets/../video.mp4") &&
+               !PlaybackMath.validOnlineTrailerPath("https://example.com/services/iva/assets/42/video.mp4"), "no arbitrary provider paths");
+        expect(PlaybackMath.sameOrigin("https", "plex.example", 32400, "https", "PLEX.example", 32400), "same Plex origin");
+        expect(!PlaybackMath.sameOrigin("http", "plex.example", 32400, "https", "plex.example", 32400) &&
+               !PlaybackMath.sameOrigin("https", "plex.example", 32400, "https", "plex.example", 443) &&
+               !PlaybackMath.sameOrigin("https", "plex.example", 32400, "https", "plex.example.net", 32400), "no credentials across scheme, port, or host changes");
         System.out.println("RETRO_RENTAL_PLAYBACK_MATH_OK");
     }
 }

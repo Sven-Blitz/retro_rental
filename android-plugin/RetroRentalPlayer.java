@@ -40,7 +40,12 @@ import androidx.media3.common.Player;
 import androidx.media3.common.TrackSelectionOverride;
 import androidx.media3.common.Tracks;
 import androidx.media3.common.util.UnstableApi;
+import androidx.media3.datasource.DataSource;
 import androidx.media3.datasource.DefaultHttpDataSource;
+import androidx.media3.datasource.okhttp.OkHttpDataSource;
+import okhttp3.HttpUrl;
+import okhttp3.OkHttpClient;
+import okhttp3.Request;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
 import androidx.media3.ui.PlayerView;
@@ -361,6 +366,26 @@ final class RetroRentalPlayer extends Dialog {
         }
     }
 
+    private DataSource.Factory trailerDataSource() {
+        HttpUrl serverUrl = HttpUrl.get(request.server);
+        // Supply Plex credentials only on a network hop to this Plex origin.
+        // Provider redirects (including HTTP Plex -> HTTPS CDN) never get them.
+        OkHttpClient client = new OkHttpClient.Builder().addNetworkInterceptor(chain -> {
+            Request current = chain.request();
+            HttpUrl url = current.url();
+            boolean plexOrigin = PlaybackMath.sameOrigin(serverUrl.scheme(), serverUrl.host(), serverUrl.port(),
+                    url.scheme(), url.host(), url.port());
+            if (!plexOrigin && !url.isHttps()) throw new java.io.IOException("Insecure trailer redirect");
+            Request.Builder outbound = current.newBuilder();
+            for (Map.Entry<String, String> header : headers.entrySet()) {
+                outbound.removeHeader(header.getKey());
+                if (plexOrigin) outbound.header(header.getKey(), header.getValue());
+            }
+            return chain.proceed(outbound.build());
+        }).build();
+        return new OkHttpDataSource.Factory(client).setUserAgent("Retro Rental");
+    }
+
     private void startAt(int offset) {
         if (released || player != null) return;
         lastPosition = offset;
@@ -371,7 +396,7 @@ final class RetroRentalPlayer extends Dialog {
         showMessage("Preparing playback…", true);
         exit.requestFocus();
         try {
-            DefaultHttpDataSource.Factory http = new DefaultHttpDataSource.Factory()
+            DataSource.Factory http = request.isTrailer ? trailerDataSource() : new DefaultHttpDataSource.Factory()
                     .setDefaultRequestProperties(headers)
                     .setAllowCrossProtocolRedirects(false)
                     .setUserAgent("Retro Rental");
@@ -940,7 +965,8 @@ final class RetroRentalPlayer extends Dialog {
         refreshControls();
         choiceMode = "";
         choicePanel.setVisibility(View.GONE);
-        showMessage("Playback unavailable. Try a different quality in More, or exit playback.", false);
+        showMessage(request.isTrailer ? "This trailer couldn’t be played from Plex." :
+                "Playback unavailable. Try a different quality in More, or exit playback.", false);
         revealControls(true);
         (more.isEnabled() ? more : exit).requestFocus();
     }

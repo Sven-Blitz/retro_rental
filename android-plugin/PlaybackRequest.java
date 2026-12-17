@@ -14,7 +14,7 @@ final class PlaybackRequest {
     final Uri uri;
     final int resumeMs, durationMs, viewCount, previewMs;
     final long viewedAt;
-    final boolean enableSubtitles, autoplay;
+    final boolean enableSubtitles, autoplay, isTrailer;
     final String quality, audioLanguage, subtitleLanguage, subtitleSize, subtitleColor, subtitlePosition, nextKey, previousKey;
     final int mediaIndex, partIndex;
     final List<Marker> markers = new ArrayList<>();
@@ -32,13 +32,14 @@ final class PlaybackRequest {
         this.subtitles = subtitles; this.scope = scope; this.viewCount = viewCount;
         this.viewedAt = viewedAt; this.enableSubtitles = enableSubtitles;
         this.resumeMode = resumeMode; this.previewMs = previewMs; this.partPath = partPath;
-        this.quality = allowed(options.optString("quality"), "auto", "auto", "direct", "1080p", "720p", "480p");
+        this.isTrailer = options.optBoolean("is_trailer", false);
+        this.quality = isTrailer ? "direct" : allowed(options.optString("quality"), "auto", "auto", "direct", "1080p", "720p", "480p");
         this.audioLanguage = language(options.optString("audio_language"));
         this.subtitleLanguage = allowed(options.optString("subtitle_language"), "automatic", "off", "automatic", "en", "es", "fr", "de", "ja");
         this.subtitleSize = allowed(options.optString("subtitle_size"), "normal", "small", "normal", "large");
         this.subtitleColor = allowed(options.optString("subtitle_color"), "white", "white", "yellow");
         this.subtitlePosition = allowed(options.optString("subtitle_position"), "lower", "lower", "raised");
-        this.autoplay = options.optBoolean("autoplay", false);
+        this.autoplay = !isTrailer && options.optBoolean("autoplay", false);
         this.mediaIndex = Math.max(0, Math.min(100, options.optInt("media_index")));
         this.partIndex = Math.max(0, Math.min(100, options.optInt("part_index")));
         this.nextKey = PlaybackMath.validRatingKey(options.optString("next_key")) ? options.optString("next_key") : "";
@@ -69,8 +70,9 @@ final class PlaybackRequest {
         if (server.endsWith("/")) server = server.substring(0, server.length()-1);
         JSONObject data = new JSONObject(payload);
         String path = data.optString("path");
-        if (!safePath(path, "/library/parts/")) return null;
-        String ratingKey = data.optString("rating_key");
+        boolean trailer = data.optBoolean("is_trailer", false);
+        if (!safePath(path, "/library/parts/") && !(trailer && PlaybackMath.validOnlineTrailerPath(path))) return null;
+        String ratingKey = trailer ? "" : data.optString("rating_key");
         if (!PlaybackMath.validRatingKey(ratingKey)) ratingKey = "";
         // Client identification is required only for the remote timeline, not
         // the local bookmark or subtitle search.

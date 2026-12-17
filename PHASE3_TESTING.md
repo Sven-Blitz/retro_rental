@@ -41,8 +41,8 @@ playback, Plex connection, store controls, and download settings are unchanged.
   a 2D directory, checkout, and Continue Watching after catalog preparation.
 - Recommendations prioritize unwatched movies using cached watched-genre
   affinity and Plex ratings.
-- Movie details include Watch trailer (if available), using locally available
-  Plex extras in the existing native player.
+- Movie and TV series details show **Watch Trailer** when Plex supplies a
+  recognized local or online trailer. The existing Android player opens it.
 
 ## Beta checks
 
@@ -56,20 +56,20 @@ playback, Plex connection, store controls, and download settings are unchanged.
    settings. Verify warm-cache reentry does not re-download the entire library.
 5. Confirm floor arrows and cover outline are visible on phone and Shield TV.
 
-## Trailer TV and store music
+## Detail trailers and store music
 
-- Turn left from the entrance to find **Trailer TV**. Select it with the Shield
-  remote or tap it on a phone. Browse movies by most recently added, then select
-  one to check your Plex server for a local trailer. Test a title with a trailer
-  and one without. If a trailer is available, it opens in the existing native
-  player, not on the 3D screen. Verify that it does not change movie progress.
-- Back from the movie returns you to the same list page. Back again returns you
-  to the same place in the store. The 2D Library & rentals menu also has Trailer TV.
-- In **Settings → Store atmosphere → Store music**, cycle from Off (default) to
-  Low or Medium and save. Confirm that music plays in the 3D store, pauses in
-  Settings, on detail screens, during playback, and in the background, and
-  resumes when you return to the store. Relaunch and confirm the setting persists.
-- Separately try **Animated lobby TV** (Off by default). Confirm the CRT shows
-  an original silent promo when enabled and static signage otherwise. Compare
-  Shield/phone frame rate with the animation on and off, then leave and reenter
-  the store. No promo video should run during playback or in the background.
+- The front-of-store Trailer TV and its animated promo setting are removed.
+  Search, Continue Watching, checkout, and the separate store soundtrack remain.
+- Open a movie and a TV series with a known trailer in the official Plex app,
+  including an online-only trailer and, if available, a local trailer. Verify
+  Watch Trailer appears after Plex responds. Use touch and the Shield remote.
+- Test a title with no trailer and switch between detail cards quickly. The
+  button must not show the previous title's trailer. Finish or exit a trailer
+  and verify the title's watch progress and the rental queue are unchanged.
+- Repeat the online-only test under a free shared account. Retro Rental does
+  not check the viewer's Plex Pass status, but does require Plex to expose the
+  trailer and allow it to play for that account. When Plex doesn't return a
+  supported trailer, no button is shown.
+- In **Settings → Store atmosphere → Store music**, test Off, Low, and Medium,
+  saving and relaunching. Music should pause in Settings, on detail screens,
+  during playback, and in the background.

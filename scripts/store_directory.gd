@@ -57,20 +57,6 @@ static func find_titles(catalog: Dictionary, query: String, filter: String = "al
 			return order < 0)
 	return result
 
-static func recent_movies(catalog: Dictionary) -> Array:
-	var movies: Array = []
-	for item in catalog.values():
-		if item is Dictionary and str(item.get("type", "")) == "movie":
-			movies.append(item)
-	movies.sort_custom(func(a, b):
-		var added_a := number(a.get("addedAt", 0))
-		var added_b := number(b.get("addedAt", 0))
-		if added_a != added_b:
-			return added_a > added_b
-		var order := str(a.get("title", "")).naturalnocasecmp_to(str(b.get("title", "")))
-		return order < 0 if order != 0 else str(a.get("ratingKey", "")) < str(b.get("ratingKey", "")))
-	return movies
-
 static func recommendation_score(item: Dictionary, affinity: Dictionary) -> float:
 	var score := number(item.get("audienceRating", item.get("rating", 0)))
 	for tag in genres(item):
