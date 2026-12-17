@@ -195,7 +195,7 @@ func show_catalog(sections: Array) -> void:
 			bays[i]["side"] = 1.0 if (i - wall_count) % 2 == 0 else -1.0
 	var depth := FRONT_Z - back_z
 	var center_z := (back_z + FRONT_Z) * 0.5
-	_box(Vector3(ROOM_HALF_WIDTH * 2.0, 0.2, depth), Vector3(0, -0.1, center_z), Color("263e68"))
+	_surface_floor(Vector3(ROOM_HALF_WIDTH * 2.0, 0.2, depth), Vector3(0, -0.1, center_z))
 	_box(Vector3(ROOM_HALF_WIDTH * 2.0, 8.2, 0.2), Vector3(0, 4.1, back_z), Color("eee4d1"))
 	_box(Vector3(0.2, 8.2, depth), Vector3(-ROOM_HALF_WIDTH, 4.1, center_z), Color("e1e6ee"))
 	_box(Vector3(0.2, 8.2, depth), Vector3(ROOM_HALF_WIDTH, 4.1, center_z), Color("e1e6ee"))
@@ -242,6 +242,7 @@ func show_catalog(sections: Array) -> void:
 	emblem.scale = Vector3(0.65, 0.65, 0.65)
 	geometry.add_child(emblem)
 	_build_store_finish(back_z, depth, center_z)
+	_add_lobby_details()
 	_rack_meshes()
 	# Blue end panels on both ends of every freestanding rack.
 	var endcaps := MultiMesh.new()
@@ -657,3 +658,58 @@ func _build_store_finish(back_z: float, depth: float, center_z: float) -> void:
 	_box(Vector3(7.0, 2.5, 0.18), Vector3(-19, 2.0, 10.65), Color("142541"))
 	_store_sign("THE VIDEO CLUB", Vector3(-19, 2.55, 10.78), 0.0, 38)
 	_store_sign("DISCOVER YOUR NEXT FAVORITE", Vector3(-19, 1.8, 10.78), 0.0, 22)
+
+# A small seamless procedural carpet texture, shared across the entire floor.
+var carpet_texture: ImageTexture
+
+func _surface_floor(size: Vector3, location: Vector3) -> void:
+	if carpet_texture == null:
+		var image := Image.create(128, 128, false, Image.FORMAT_RGB8)
+		var rng := RandomNumberGenerator.new()
+		rng.seed = 1995
+		for y in range(128):
+			for x in range(128):
+				var noise := rng.randf_range(-0.035, 0.035)
+				var color := Color("263e68")
+				var dx := posmod(x + (y / 32) * 16, 32) - 16
+				var dy := posmod(y, 32) - 16
+				if abs(dx) + abs(dy) < 5:
+					color = Color("a68a50")
+				elif abs(dx) + abs(dy) < 9:
+					color = Color("36547c")
+				image.set_pixel(x, y, Color(color.r + noise, color.g + noise, color.b + noise))
+		image.generate_mipmaps()
+		carpet_texture = ImageTexture.create_from_image(image)
+	var material := StandardMaterial3D.new()
+	material.albedo_texture = carpet_texture
+	material.roughness = 1.0
+	material.uv1_scale = Vector3(size.x / 4.0, size.z / 4.0, 1.0)
+	var mesh := BoxMesh.new()
+	mesh.size = size
+	mesh.material = material
+	var instance := MeshInstance3D.new()
+	instance.mesh = mesh
+	instance.position = location
+	geometry.add_child(instance)
+
+func _add_lobby_details() -> void:
+	# Framed entrance glazing and branded door headers.
+	for x in [-3.8, 0.0, 3.8]:
+		_box(Vector3(0.16, 4.5, 0.22), Vector3(x, 2.25, FRONT_Z), Color("30343b"))
+	_box(Vector3(8.0, 0.16, 0.24), Vector3(0, 4.5, FRONT_Z), Color("30343b"))
+	for x in [-2.0, 2.0]:
+		_box(Vector3(0.8, 0.10, 0.14), Vector3(x, 2.1, FRONT_Z - 0.18), Color("efbd56"))
+	# Decorative counter cabinetry and return slot.
+	for x in [16.8, 19.0, 21.2]:
+		_box(Vector3(1.9, 0.72, 0.07), Vector3(x, 0.62, 10.86), Color("d2d9e2"))
+		_box(Vector3(0.45, 0.065, 0.10), Vector3(x, 0.86, 10.79), Color("30343b"))
+	_box(Vector3(1.8, 0.25, 0.09), Vector3(20.9, 1.65, 10.77), Color("30343b"))
+	_store_sign("RETURNS", Vector3(20.9, 1.95, 10.7), PI, 20)
+	# Framed wall advertising panels with original store branding.
+	for side in [-1.0, 1.0]:
+		var x := side * (ROOM_HALF_WIDTH - 0.18)
+		for z in [8.0, -5.0]:
+			_box(Vector3(0.14, 3.6, 4.6), Vector3(x, 3.8, z), Color("efbd56"))
+			_box(Vector3(0.16, 3.38, 4.38), Vector3(x - side * 0.09, 3.8, z), Color("142541"))
+			_store_sign("RETRO RENTAL", Vector3(x - side * 0.21, 4.25, z), -side * PI / 2.0, 36)
+			_store_sign("MOVIE NIGHT STARTS HERE", Vector3(x - side * 0.21, 3.45, z), -side * PI / 2.0, 22)
