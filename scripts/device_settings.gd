@@ -5,7 +5,7 @@ const DEFAULTS := {"graphics": "balanced", "fps": 0, "walk": 1.0, "look": 1.0,
 	"invert_y": false, "cover_resolution": 128, "distance": 220, "shadows": "preset",
 	"msaa": 0, "lighting": "standard", "cache_budget_mb": 0, "download_workers": 50, "display_workers": 45, "background_workers": 8,
 	"retries": 3, "timeout": 10, "artwork": "standard", "rack_fill": 40, "sort": "title",
-	"departments": "collections and genres", "quality": "auto", "autoplay": true,
+	"departments": "collections and genres", "store_music": "off", "store_promos": false, "quality": "auto", "autoplay": true,
 	"audio_language": "automatic", "subtitle_language": "off", "subtitle_size": "normal",
 	"subtitle_color": "white", "subtitle_position": "lower"}
 const GROUPS := {
@@ -13,6 +13,7 @@ const GROUPS := {
 	"Navigation": ["walk", "look", "invert_y"],
 	"Network & artwork": ["download_workers", "display_workers", "background_workers", "retries", "timeout", "artwork", "cache_budget_mb"],
 	"Store layout (next store load)": ["rack_fill", "sort", "departments"],
+	"Store atmosphere": ["store_music", "store_promos"],
 	"Playback": ["quality", "autoplay", "audio_language", "subtitle_language", "subtitle_size", "subtitle_color", "subtitle_position"]}
 const OPTIONS := {
 	"graphics": ["performance", "balanced", "quality"], "fps": [0, 30, 60, 120],
@@ -24,6 +25,7 @@ const OPTIONS := {
 	"background_workers": [4, 8, 12], "retries": [1, 3, 5], "timeout": [10, 20, 30],
 	"artwork": ["compact", "standard", "high"], "rack_fill": [20, 30, 40],
 	"sort": ["title", "recent", "rating"], "departments": ["collections and genres", "genres only"],
+	"store_music": ["off", "low", "medium"], "store_promos": [false, true],
 	"quality": ["auto", "direct", "1080p", "720p", "480p"], "autoplay": [false, true],
 	"audio_language": ["automatic", "en", "es", "fr", "de", "ja"],
 	"subtitle_language": ["off", "automatic", "en", "es", "fr", "de", "ja"],
@@ -35,7 +37,7 @@ const LABELS := {"graphics": "Graphics preset", "fps": "Frame rate limit", "walk
 	"cache_budget_mb": "Artwork cache limit (trim on exit)", "download_workers": "Artwork download maximum",
 	"display_workers": "Store preparation workers", "background_workers": "Background workers", "retries": "Artwork retries",
 	"timeout": "Network timeout", "artwork": "Quality of new artwork downloads", "rack_fill": "Titles per rack face",
-	"sort": "Title ordering", "departments": "Departments", "quality": "Video quality (beta)", "autoplay": "Auto-play next episode",
+	"sort": "Title ordering", "departments": "Departments", "store_music": "Store music", "store_promos": "Animated lobby TV", "quality": "Video quality (beta)", "autoplay": "Auto-play next episode",
 	"audio_language": "Preferred audio language", "subtitle_language": "Preferred subtitles", "subtitle_size": "Subtitle size",
 	"subtitle_color": "Subtitle color", "subtitle_position": "Subtitle position"}
 const GRAPHICS := ["performance", "balanced", "quality"]

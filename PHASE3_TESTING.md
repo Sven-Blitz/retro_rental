@@ -1,4 +1,4 @@
-# Retro Rental — Phase 3 interactive store, first beta
+# Retro Rental — Phase 3 interactive store
 
 This update builds on the signed Phase 1/2 beta (Build 109). Existing direct
 playback, Plex connection, store controls, and download settings are unchanged.
@@ -42,8 +42,7 @@ playback, Plex connection, store controls, and download settings are unchanged.
 - Recommendations prioritize unwatched movies using cached watched-genre
   affinity and Plex ratings.
 - Movie details include Watch trailer (if available), using locally available
-  Plex extras in the existing native player. In-world TV video surfaces and
-  ambient audio remain future Phase 3 work.
+  Plex extras in the existing native player.
 
 ## Beta checks
 
@@ -56,3 +55,21 @@ playback, Plex connection, store controls, and download settings are unchanged.
 4. Check direct Watch/Resume, episode navigation, subtitles and all previous
    settings. Verify warm-cache reentry does not re-download the entire library.
 5. Confirm floor arrows and cover outline are visible on phone and Shield TV.
+
+## Trailer TV and store music
+
+- Turn left from the entrance to find **Trailer TV**. Select it with the Shield
+  remote or tap it on a phone. Browse movies by most recently added, then select
+  one to check your Plex server for a local trailer. Test a title with a trailer
+  and one without. If a trailer is available, it opens in the existing native
+  player, not on the 3D screen. Verify that it does not change movie progress.
+- Back from the movie returns you to the same list page. Back again returns you
+  to the same place in the store. The 2D Library & rentals menu also has Trailer TV.
+- In **Settings → Store atmosphere → Store music**, cycle from Off (default) to
+  Low or Medium and save. Confirm that music plays in the 3D store, pauses in
+  Settings, on detail screens, during playback, and in the background, and
+  resumes when you return to the store. Relaunch and confirm the setting persists.
+- Separately try **Animated lobby TV** (Off by default). Confirm the CRT shows
+  an original silent promo when enabled and static signage otherwise. Compare
+  Shield/phone frame rate with the animation on and off, then leave and reenter
+  the store. No promo video should run during playback or in the background.

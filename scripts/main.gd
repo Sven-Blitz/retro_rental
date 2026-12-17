@@ -20,6 +20,9 @@ var settings_button: Button
 var device_preferences: Dictionary = DeviceSettings.DEFAULTS.duplicate()
 var settings_path := DeviceSettings.PATH
 var settings_origin := ""
+var store_music: AudioStreamPlayer
+var lobby_promo: VideoStreamPlayer
+var app_in_foreground := true
 ## Phase 1: native rendering, input and Android packaging baseline.
 
 var full_store: Node3D
@@ -243,6 +246,20 @@ func _ready() -> void:
 	_build_interface()
 	_build_plex_interface()
 	_build_store()
+	store_music = AudioStreamPlayer.new()
+	store_music.name = "StoreMusic"
+	var music: AudioStreamOggVorbis = preload("res://assets/after_closing.ogg").duplicate()
+	music.loop = true
+	store_music.stream = music
+	add_child(store_music)
+	lobby_promo = VideoStreamPlayer.new()
+	lobby_promo.name = "LobbyPromo"
+	lobby_promo.stream = preload("res://assets/lobby_promo.ogv")
+	lobby_promo.loop = true
+	lobby_promo.volume_db = -80.0
+	lobby_promo.position = Vector2(-512, -512)
+	lobby_promo.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(lobby_promo)
 	settings_panel = preload("res://scripts/settings_panel.gd").new()
 	add_child(settings_panel)
 	settings_panel.apply_requested.connect(_save_settings)
@@ -275,6 +292,8 @@ func _ready() -> void:
 		assert(actual_covers == expected_covers, "Not all catalog covers are assigned")
 		_test_visual_polish()
 		_test_device_settings()
+		_test_store_music()
+		await _test_lobby_promo()
 		_test_beta_features()
 		_test_playback_sources()
 		_test_playback_bridge()
@@ -1081,7 +1100,10 @@ func _unhandled_input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 
 func _notification(what: int) -> void:
-	if what == NOTIFICATION_WM_GO_BACK_REQUEST:
+	if what in [NOTIFICATION_APPLICATION_PAUSED, NOTIFICATION_APPLICATION_RESUMED]:
+		app_in_foreground = what == NOTIFICATION_APPLICATION_RESUMED
+		_refresh_store_atmosphere()
+	elif what == NOTIFICATION_WM_GO_BACK_REQUEST:
 		if settings_panel != null and settings_panel.visible:
 			_close_settings()
 		elif full_store != null and full_store.active and full_store.interaction_enabled:
@@ -1099,7 +1121,96 @@ func _focus_exit() -> void:
 	exit_button.grab_focus()
 	status.text = "Select Exit to close Retro Rental."
 
+func _store_atmosphere_active() -> bool:
+	return app_in_foreground and full_store.active and full_store.interaction_enabled and not plex_panel.visible
+
+func _refresh_store_atmosphere() -> void:
+	_refresh_store_music()
+	_refresh_lobby_promo()
+
+func _refresh_lobby_promo() -> void:
+	if not is_instance_valid(lobby_promo):
+		return
+	var enabled: bool = bool(device_preferences.get("store_promos", false)) and _store_atmosphere_active()
+	if enabled:
+		if not lobby_promo.is_playing():
+			lobby_promo.play()
+		full_store.show_lobby_promo(lobby_promo.get_video_texture())
+	else:
+		if lobby_promo.is_playing():
+			lobby_promo.stop()
+		full_store.show_lobby_promo(null)
+
+func _test_lobby_promo() -> void:
+	assert(DeviceSettings.validate({"store_promos": "true"})["store_promos"] == false, "Invalid promo preference must default to Off")
+	assert(not full_store.promo_surface.visible and not lobby_promo.is_playing(), "Lobby TV must be static until enabled")
+	device_preferences["store_promos"] = true
+	_refresh_lobby_promo()
+	assert(full_store.promo_surface.visible and lobby_promo.is_playing() and not store_music.playing, "Lobby TV did not start independently")
+	await get_tree().create_timer(0.6).timeout
+	assert(lobby_promo.stream_position > 0.0, "Lobby TV did not advance the video stream")
+	assert(full_store.promo_surface.mesh.material.albedo_texture == lobby_promo.get_video_texture(), "Lobby TV is not mapped to the video frame")
+	_notification(NOTIFICATION_APPLICATION_PAUSED)
+	assert(not lobby_promo.is_playing() and not full_store.promo_surface.visible, "Lobby TV decoded in background")
+	_notification(NOTIFICATION_APPLICATION_RESUMED)
+	assert(lobby_promo.is_playing() and full_store.promo_surface.visible, "Lobby TV did not resume")
+	full_store.pause_room()
+	_refresh_lobby_promo()
+	assert(not lobby_promo.is_playing(), "Lobby TV decoded during detail screens or native playback")
+	full_store.resume_room()
+	device_preferences["store_promos"] = false
+	_refresh_lobby_promo()
+	assert(not lobby_promo.is_playing() and not full_store.promo_surface.visible, "Turning off animation did not restore static signage")
+	print("RETRO_RENTAL_LOBBY_PROMO_OK")
+
+func _refresh_store_music() -> void:
+	if not is_instance_valid(store_music):
+		return
+	var music_level: String = device_preferences.get("store_music", "off")
+	if music_level == "off":
+		if store_music.playing or store_music.stream_paused:
+			store_music.stop()
+			store_music.stream_paused = false
+		return
+	var walking := _store_atmosphere_active()
+	if not walking:
+		if store_music.playing and not store_music.stream_paused:
+			store_music.stream_paused = true
+		return
+	store_music.volume_db = -15.0 if music_level == "medium" else -23.0
+	if store_music.stream_paused:
+		store_music.stream_paused = false
+	elif not store_music.playing:
+		store_music.play()
+
+func _test_store_music() -> void:
+	assert(DeviceSettings.validate({"store_music": "invalid"})["store_music"] == "off", "Invalid music preference must default to Off")
+	assert(DeviceSettings.validate({"store_music": "medium"})["store_music"] == "medium", "Music level was not retained")
+	assert(store_music.stream is AudioStreamOggVorbis and store_music.stream.loop and store_music.stream.get_length() > 10.0, "Original music must be a looping audio asset")
+	device_preferences["store_music"] = "low"
+	_refresh_store_music()
+	assert(store_music.playing and is_equal_approx(store_music.volume_db, -23.0), "Store music did not start at the Low level")
+	_open_settings()
+	_refresh_store_music()
+	assert(store_music.stream_paused, "Music leaked into Settings")
+	_close_settings()
+	_refresh_store_music()
+	assert(not store_music.stream_paused, "Music did not resume after Settings")
+	_notification(NOTIFICATION_APPLICATION_PAUSED)
+	assert(store_music.stream_paused, "Music leaked into the background")
+	_notification(NOTIFICATION_APPLICATION_RESUMED)
+	assert(not store_music.stream_paused, "Music did not resume in the foreground")
+	full_store.pause_room()
+	_refresh_store_music()
+	assert(store_music.stream_paused, "Music leaked into Plex screens or native playback")
+	full_store.resume_room()
+	device_preferences["store_music"] = "off"
+	_refresh_store_music()
+	assert(not store_music.playing and not store_music.stream_paused, "Turning off music did not clear playback")
+	print("RETRO_RENTAL_STORE_MUSIC_OK")
+
 func _process(delta: float) -> void:
+	_refresh_store_atmosphere()
 	_refresh_download_overlay()
 	if not retry_queue.is_empty() and _full_active_count() < _poster_worker_limit():
 		for request in retry_queue:
@@ -1911,7 +2022,7 @@ func _browse_error(text: String) -> void:
 
 func _plex_back() -> void:
 	plex.invalidate_browse()
-	if plex_screen in ["phase3_hub", "phase3_search", "phase3_checkout"] or (plex_screen == "continue_watching" and not phase3_entry.is_empty()):
+	if plex_screen in ["phase3_hub", "phase3_search", "phase3_checkout", "phase3_trailers"] or (plex_screen == "continue_watching" and not phase3_entry.is_empty()):
 		_phase3_back()
 		return
 	if plex_screen in ["continue_watching", "beta_manage", "beta_libraries", "beta_servers"]:
@@ -3244,7 +3355,7 @@ func _open_phase3_menu() -> void:
 		_phase3_begin("menu", "hub")
 
 func _open_store_station(station: String) -> void:
-	if not full_store.active or not full_store_session or not station in ["search", "checkout", "continue"]:
+	if not full_store.active or not full_store_session or not station in ["search", "checkout", "continue", "trailers"]:
 		return
 	_cancel_full_workers()
 	full_store.pause_room()
@@ -3278,6 +3389,8 @@ func _phase3_render() -> void:
 		_render_directory()
 	elif phase3_section == "checkout":
 		_render_checkout()
+	elif phase3_section == "trailers":
+		_render_trailer_tv()
 	else:
 		plex_screen = "phase3_hub"
 		plex_text.text = "Retro Rental • Library & rentals"
@@ -3285,6 +3398,32 @@ func _phase3_render() -> void:
 		_browse_button("Search or browse library", _phase3_choose.bind("search"))
 		_browse_button("Rental queue (%d)" % rental_keys.size(), _phase3_choose.bind("checkout"))
 		_browse_button("Continue Watching", _phase3_choose.bind("continue"))
+		_browse_button("Trailer TV", _phase3_choose.bind("trailers"))
+
+func _render_trailer_tv() -> void:
+	plex_screen = "phase3_trailers"
+	var movies: Array = StoreDirectory.recent_movies(beta_items)
+	plex_text.text = "Trailer TV • Select a movie to check Plex for a local trailer"
+	_browse_button("Back", _phase3_back).grab_focus()
+	if movies.is_empty():
+		plex_text.text = "Trailer TV • No movies in the selected Plex libraries"
+		return
+	phase3_offset = clampi(phase3_offset, 0, ((movies.size() - 1) / DIRECTORY_PAGE_SIZE) * DIRECTORY_PAGE_SIZE)
+	_directory_pagination(movies.size())
+	for index in range(phase3_offset, mini(movies.size(), phase3_offset + DIRECTORY_PAGE_SIZE)):
+		var item: Dictionary = movies[index]
+		var year := _format_year(item.get("year"))
+		var title := str(item.get("title", "Untitled"))
+		if year != "Unknown":
+			title += " (" + year + ")"
+		_browse_button(title, _play_trailer_tv.bind(item)).clip_text = true
+
+func _play_trailer_tv(item: Dictionary) -> void:
+	var key := _plex_rating_key(item.get("ratingKey", ""))
+	if plex_screen != "phase3_trailers" or key.is_empty() or str(item.get("type", "")) != "movie":
+		return
+	_phase3_detail(item)
+	_play_selected_media(key, true, "restart")
 
 func _phase3_detail(item: Dictionary) -> void:
 	_show_details(item, true)
@@ -3497,6 +3636,20 @@ func _test_phase3_features(fixtures: Array) -> void:
 		assert(full_store._station_hit(full_store.camera.global_position, -full_store.camera.global_transform.basis.z).get("station", "") == station["station"], "Remote could not aim at station")
 		var picked: Dictionary = full_store._touch_target(full_store.camera.unproject_position(position_value))
 		assert(picked.get("station", "") == station["station"], "Touch could not pick station")
+	# Trailer TV uses the live station UI and restores the same walking position.
+	var tv_position: Vector3 = full_store.camera.position
+	_open_store_station("trailers")
+	assert(plex_screen == "phase3_trailers" and not full_store.active, "Trailer TV did not open")
+	assert(StoreDirectory.recent_movies(beta_items)[0]["ratingKey"] == "399", "Trailer TV did not prioritize recently added movies")
+	assert(plex_list.get_child_count() == DIRECTORY_PAGE_SIZE + 2, "Trailer TV result paging mismatch")
+	_directory_page(DIRECTORY_PAGE_SIZE)
+	assert(plex_screen == "phase3_trailers" and phase3_offset == DIRECTORY_PAGE_SIZE, "Trailer pagination left the station")
+	_play_trailer_tv(beta_items["399"])
+	assert(plex_screen == "store_detail" and plex_text.text.contains("Test Movie 399"), "Trailer selection did not open the matching movie")
+	_plex_back()
+	assert(plex_screen == "phase3_trailers" and phase3_offset == DIRECTORY_PAGE_SIZE, "Back from a trailer lost the list position")
+	get_tree().root.propagate_notification(NOTIFICATION_WM_GO_BACK_REQUEST)
+	assert(full_store.active and not plex_panel.visible and full_store.camera.position.is_equal_approx(tv_position), "Back from Trailer TV did not resume walking")
 	# Start at the entrance; all test routes must remain walkable along each
 	# segment and reach real title locations on different sides of the store.
 	full_store.camera.position = Vector3(0, 3.4, 15)
