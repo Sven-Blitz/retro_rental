@@ -3,7 +3,7 @@ extends Node3D
 signal cover_requested(slot: int, item: Dictionary)
 signal inspect_requested(item: Dictionary)
 signal exit_requested
-const SLOTS_PER_BAY := 50
+const SLOTS_PER_BAY := 40
 const WINDOW_BAYS := 4
 const WALK_STEP := 0.7
 const WALK_SPEED := 6.0
@@ -136,25 +136,25 @@ func _rack_meshes() -> void:
 		var multi := MultiMesh.new()
 		multi.transform_format = MultiMesh.TRANSFORM_3D
 		var mesh := BoxMesh.new()
-		mesh.size = Vector3(10.7, 6.3, 0.12) if part == 0 else Vector3(10.8, 0.12, 0.68)
+		mesh.size = Vector3(10.7, 5.1, 0.12) if part == 0 else Vector3(10.8, 0.12, 0.68)
 		var material := StandardMaterial3D.new()
 		material.albedo_color = Color("c8c1b1") if part == 0 else Color("eee5d4")
 		material.roughness = 0.82
 		mesh.material = material
 		multi.mesh = mesh
-		multi.instance_count = rack_count * (2 if part == 0 else 10)
+		multi.instance_count = rack_count * (2 if part == 0 else 8)
 		for rack in range(rack_count):
 			var center := _rack_center(rack)
 			for side_index in range(2):
 				var side := 1.0 if side_index == 0 else -1.0
 				if part == 0:
 					var panel_basis := Basis(Vector3.RIGHT, side * 0.085)
-					multi.set_instance_transform(rack * 2 + side_index, Transform3D(panel_basis, center + Vector3(0, 3.15, side * 0.62)))
+					multi.set_instance_transform(rack * 2 + side_index, Transform3D(panel_basis, center + Vector3(0, 2.55, side * 0.62)))
 				else:
-					for level in range(5):
+					for level in range(4):
 						var y := 0.38 + float(level) * 1.2
-						var z := side * (0.87 + float(4 - level) * 0.09)
-						multi.set_instance_transform(rack * 10 + side_index * 5 + level, Transform3D(Basis.IDENTITY, center + Vector3(0, y, z)))
+						var z := side * (0.87 + float(3 - level) * 0.09)
+						multi.set_instance_transform(rack * 8 + side_index * 4 + level, Transform3D(Basis.IDENTITY, center + Vector3(0, y, z)))
 		var instance := MultiMeshInstance3D.new()
 		instance.multimesh = multi
 		geometry.add_child(instance)
@@ -256,7 +256,7 @@ func show_catalog(sections: Array) -> void:
 	var endcaps := MultiMesh.new()
 	endcaps.transform_format = MultiMesh.TRANSFORM_3D
 	var end_mesh := BoxMesh.new()
-	end_mesh.size = Vector3(0.22, 5.9, 2.0)
+	end_mesh.size = Vector3(0.22, 4.9, 2.0)
 	var end_material := StandardMaterial3D.new()
 	end_material.albedo_color = Color("244a80")
 	end_mesh.material = end_material
@@ -266,7 +266,7 @@ func show_catalog(sections: Array) -> void:
 		for end in range(2):
 			var center := _rack_center(rack)
 			var offset := -5.48 if end == 0 else 5.48
-			endcaps.set_instance_transform(rack * 2 + end, Transform3D(Basis.IDENTITY, center + Vector3(offset, 3.0, 0)))
+			endcaps.set_instance_transform(rack * 2 + end, Transform3D(Basis.IDENTITY, center + Vector3(offset, 2.5, 0)))
 	var endcaps_instance := MultiMeshInstance3D.new()
 	endcaps_instance.multimesh = endcaps
 	geometry.add_child(endcaps_instance)
@@ -274,17 +274,17 @@ func show_catalog(sections: Array) -> void:
 		var origin: Vector3 = bays[wall]["origin"]
 		var yaw: float = bays[wall]["yaw"]
 		var basis := Basis(Vector3.UP, yaw)
-		for level in range(5):
+		for level in range(4):
 			_wall_fixture(Vector3(10.8, 0.12, 0.68), origin + basis * Vector3(0, 0.38 + float(level) * 1.2, 1.05), yaw, Color("eee5d4"))
-		_wall_fixture(Vector3(10.8, 6.3, 0.12), origin + basis * Vector3(0, 3.15, 0.45), yaw, Color("c8c1b1"))
+		_wall_fixture(Vector3(10.8, 5.1, 0.12), origin + basis * Vector3(0, 2.55, 0.45), yaw, Color("c8c1b1"))
 	for i in range(bays.size()):
 		if not bays[i]["first"] and not bays[i]["wall"]:
 			continue
 		var origin: Vector3 = bays[i]["origin"]
 		var yaw: float = bays[i]["yaw"]
 		var basis := Basis(Vector3.UP, yaw)
-		_wall_fixture(Vector3(10.5, 0.62, 0.12), origin + basis * Vector3(0, 7.2, 0.72), yaw, Color("244a80"))
-		_store_sign(str(bays[i]["title"]), origin + basis * Vector3(0, 7.2, 0.82), yaw, 36)
+		_wall_fixture(Vector3(10.5, 0.62, 0.12), origin + basis * Vector3(0, 5.95, 0.72), yaw, Color("244a80"))
+		_store_sign(str(bays[i]["title"]), origin + basis * Vector3(0, 5.95, 0.82), yaw, 36)
 	camera.position = Vector3(0, 3.4, 15.0)
 	camera.rotation = Vector3.ZERO
 	browsing = false
@@ -344,7 +344,7 @@ func _case_position(bay: int, slot: int) -> Vector3:
 	var origin: Vector3 = bays[bay]["origin"]
 	var row := slot / 10
 	var x := (float(slot % 10) - 4.5) * 1.05
-	var y := 5.75 - float(row) * 1.2
+	var y := 4.55 - float(row) * 1.2
 	var z := 0.82 + float(row) * 0.09
 	return origin + Basis(Vector3.UP, float(bays[bay]["yaw"])) * Vector3(x, y, z)
 
@@ -649,10 +649,10 @@ func _build_store_finish(back_z: float, depth: float, center_z: float) -> void:
 	for rack in range(rack_count):
 		var center := _rack_center(rack)
 		bases.append(center + Vector3(0, 0.16, 0))
-		crowns.append(center + Vector3(0, 6.45, 0))
+		crowns.append(center + Vector3(0, 5.25, 0))
 		for side in [-1.0, 1.0]:
-			for level in range(5):
-				lips.append(center + Vector3(0, 0.38 + float(level) * 1.2, side * (1.22 + float(4 - level) * 0.09)))
+			for level in range(4):
+				lips.append(center + Vector3(0, 0.38 + float(level) * 1.2, side * (1.22 + float(3 - level) * 0.09)))
 	_repeat_fixture(Vector3(10.8, 0.065, 0.055), lips, Color("efbd56"))
 	_repeat_fixture(Vector3(10.8, 0.30, 2.1), bases, Color("142541"))
 	_repeat_fixture(Vector3(10.9, 0.20, 1.6), crowns, Color("244a80"))
@@ -745,12 +745,12 @@ func _add_shelf_details() -> void:
 		for side in [-1.0, 1.0]:
 			var facing: float = float(side)
 			for x in [-5.3, 5.3]:
-				uprights.append(center + Vector3(float(x), 3.25, facing * 1.0))
-			for level in range(5):
+				uprights.append(center + Vector3(float(x), 2.65, facing * 1.0))
+			for level in range(4):
 				var y: float = 0.47 + float(level) * 1.2
-				rails.append(center + Vector3(0, y, facing * (1.24 + float(4 - level) * 0.09)))
-			panels.append(center + Vector3(0, 6.43, facing * 0.86))
-	_repeat_fixture(Vector3(0.12, 6.15, 0.13), uprights, Color("30343b"))
+				rails.append(center + Vector3(0, y, facing * (1.24 + float(3 - level) * 0.09)))
+			panels.append(center + Vector3(0, 5.23, facing * 0.86))
+	_repeat_fixture(Vector3(0.12, 4.95, 0.13), uprights, Color("30343b"))
 	_repeat_fixture(Vector3(10.5, 0.055, 0.035), rails, Color("c8c1b1"))
 	_repeat_fixture(Vector3(10.5, 0.09, 0.08), panels, Color("efbd56"))
 	# A retro CRT display and keyboard on the existing checkout counter.
