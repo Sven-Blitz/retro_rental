@@ -128,8 +128,10 @@ func _box(size: Vector3, position_value: Vector3, color: Color, unlit: bool = fa
 	instance.position = position_value
 	geometry.add_child(instance)
 
+var rack_centers: Array[Vector3] = []
+
 func _rack_center(rack: int) -> Vector3:
-	return Vector3(float(rack % RACK_COLUMNS - 2) * RACK_X, 0, RACK_START_Z - float(rack / RACK_COLUMNS) * RACK_Z)
+	return rack_centers[rack]
 
 func _rack_meshes() -> void:
 	for part in range(2):
@@ -179,25 +181,32 @@ func show_catalog(sections: Array) -> void:
 	rack_rows = 2
 	while RACK_COLUMNS + rack_rows * 2 + rack_rows * RACK_COLUMNS * 2 < bays.size():
 		rack_rows += 1
-	var wall_count := mini(bays.size(), RACK_COLUMNS + rack_rows * 2)
-	rack_count = int(ceil(float(bays.size() - wall_count) / 2.0))
 	var back_z := RACK_START_Z - float(rack_rows - 1) * RACK_Z - 10.0
+	# Walk a continuous serpentine route, keeping each department contiguous.
+	var locations: Array[Dictionary] = []
+	rack_centers.clear()
+	for column in range(RACK_COLUMNS):
+		locations.append({"origin": Vector3(float(column - 2) * RACK_X, 0, back_z + 0.2), "yaw": 0.0, "wall": true})
+	for step in range(rack_rows):
+		var row: int = rack_rows - 1 - step
+		var z: float = RACK_START_Z - float(row) * RACK_Z
+		var direction: float = -1.0 if step % 2 == 0 else 1.0
+		locations.append({"origin": Vector3(-direction * (ROOM_HALF_WIDTH - 0.2), 0, z), "yaw": direction * PI / 2.0, "wall": true})
+		for c in range(RACK_COLUMNS):
+			var column: int = RACK_COLUMNS - 1 - c if direction < 0.0 else c
+			var center := Vector3(float(column - 2) * RACK_X, 0, z)
+			if locations.size() < bays.size():
+				rack_centers.append(center)
+			locations.append({"origin": center, "yaw": PI, "wall": false})
+			locations.append({"origin": center, "yaw": 0.0, "wall": false})
+		locations.append({"origin": Vector3(direction * (ROOM_HALF_WIDTH - 0.2), 0, z), "yaw": -direction * PI / 2.0, "wall": true})
+	rack_count = rack_centers.size()
 	for i in range(bays.size()):
-		bays[i]["wall"] = i < wall_count
-		bays[i]["yaw"] = 0.0
-		bays[i]["side"] = 1.0
-		if i < RACK_COLUMNS:
-			bays[i]["origin"] = Vector3(float(i - 2) * RACK_X, 0, back_z + 0.2)
-		elif i < wall_count:
-			var wall_index: int = i - RACK_COLUMNS
-			var facing: float = 1.0 if wall_index % 2 == 0 else -1.0
-			bays[i]["origin"] = Vector3(-facing * (ROOM_HALF_WIDTH - 0.2), 0, RACK_START_Z - float(wall_index / 2) * RACK_Z)
-			bays[i]["yaw"] = facing * PI / 2.0
-		else:
-			var rack: int = (i - wall_count) / 2
-			bays[i]["origin"] = _rack_center(rack)
-			bays[i]["side"] = 1.0 if (i - wall_count) % 2 == 0 else -1.0
-			bays[i]["yaw"] = 0.0 if (i - wall_count) % 2 == 0 else PI
+		var location: Dictionary = locations[i]
+		bays[i]["wall"] = location["wall"]
+		bays[i]["origin"] = location["origin"]
+		bays[i]["yaw"] = location["yaw"]
+		bays[i]["side"] = -1.0 if is_equal_approx(float(location["yaw"]), PI) else 1.0
 	var depth := FRONT_Z - back_z
 	var center_z := (back_z + FRONT_Z) * 0.5
 	_surface_floor(Vector3(ROOM_HALF_WIDTH * 2.0, 0.2, depth), Vector3(0, -0.1, center_z))
@@ -271,7 +280,9 @@ func show_catalog(sections: Array) -> void:
 	var endcaps_instance := MultiMeshInstance3D.new()
 	endcaps_instance.multimesh = endcaps
 	geometry.add_child(endcaps_instance)
-	for wall in range(wall_count):
+	for wall in range(bays.size()):
+		if not bays[wall]["wall"]:
+			continue
 		var origin: Vector3 = bays[wall]["origin"]
 		var yaw: float = bays[wall]["yaw"]
 		var basis := Basis(Vector3.UP, yaw)
@@ -279,13 +290,15 @@ func show_catalog(sections: Array) -> void:
 			_wall_fixture(Vector3(10.8, 0.12, 0.68), origin + basis * Vector3(0, 0.38 + float(level) * 1.2, 1.05), yaw, Color("eee5d4"))
 		_wall_fixture(Vector3(10.8, 5.1, 0.12), origin + basis * Vector3(0, 2.55, 0.45), yaw, Color("c8c1b1"))
 	for i in range(bays.size()):
-		if not bays[i]["first"] and not bays[i]["wall"]:
-			continue
 		var origin: Vector3 = bays[i]["origin"]
 		var yaw: float = bays[i]["yaw"]
 		var basis := Basis(Vector3.UP, yaw)
 		_wall_fixture(Vector3(10.5, 0.62, 0.12), origin + basis * Vector3(0, 5.95, 0.72), yaw, Color("244a80"))
-		_store_sign(str(bays[i]["title"]), origin + basis * Vector3(0, 5.95, 0.82), yaw, 36)
+		_wall_fixture(Vector3(10.5, 0.065, 0.16), origin + basis * Vector3(0, 6.29, 0.74), yaw, Color("efbd56"))
+		_wall_fixture(Vector3(10.5, 0.065, 0.16), origin + basis * Vector3(0, 5.61, 0.74), yaw, Color("efbd56"))
+		var caption: String = str(bays[i]["title"])
+		var font: int = clampi(int(850.0 / maxf(1.0, float(caption.length()))), 14, 42)
+		_store_sign(caption, origin + basis * Vector3(0, 5.95, 0.82), yaw, font)
 	camera.position = Vector3(0, 3.4, 15.0)
 	camera.rotation = Vector3.ZERO
 	browsing = false
