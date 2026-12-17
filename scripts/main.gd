@@ -1040,6 +1040,13 @@ func _show_details(item: Dictionary, from_store: bool = false) -> void:
 		_browse_button("Back to titles", _render_page).grab_focus()
 	var kind := str(item.get("type", ""))
 	var key := str(item.get("ratingKey", ""))
+	if kind in ["movie", "episode"] and key.is_valid_int():
+		_browse_button("Watch movie" if kind == "movie" else "Watch episode", _play_selected_media.bind(key, false)).grab_focus()
+	if kind in ["movie", "show", "season", "episode"] and key.is_valid_int():
+		_browse_button("Watch trailer", _play_selected_media.bind(key, true))
+		playback_status = Label.new()
+		playback_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		plex_list.add_child(playback_status)
 	if kind == "movie" and key.is_valid_int():
 		displayed_movie_title = str(item.get("title", ""))
 		_browse_button("Compare Plex title", _check_live_title.bind(key))
@@ -1495,3 +1502,50 @@ func _artwork_profile_report() -> String:
 		if counts.has(profile):
 			counts[profile] += 1
 	return "\nSelected covers: %d | Backgrounds: %d | Episode thumbnails: %d" % [counts["cover"], counts["background"], counts["episode"]]
+
+var playback_status: Label
+
+func _play_selected_media(key: String, trailer: bool) -> void:
+	var status := playback_status
+	if not is_instance_valid(status) or not key.is_valid_int():
+		return
+	if not Engine.has_singleton("RetroRentalVault"):
+		status.text = "Native playback is available in the Android app."
+		return
+	status.text = "Finding trailer…" if trailer else "Preparing playback…"
+	var server: String = plex.server_url
+	var token: String = plex.server_token
+	var result: Array = await plex._request(server + "/library/metadata/" + key + "?includeExtras=1", HTTPClient.METHOD_GET, token)
+	if not is_instance_valid(status) or status != playback_status or plex_screen not in ["detail", "store_detail"] or server != plex.server_url or token != plex.server_token:
+		return
+	if not result[0] or not result[1] is Dictionary:
+		status.text = "Unable to retrieve playback information from Plex."
+		return
+	var container: Dictionary = result[1].get("MediaContainer", {})
+	var entries: Array = container.get("Metadata", [])
+	var candidates: Array = []
+	if not entries.is_empty() and entries[0] is Dictionary:
+		var item: Dictionary = entries[0]
+		if trailer:
+			var extras = item.get("Extras", {})
+			if extras is Dictionary:
+				for extra in extras.get("Metadata", []):
+					if extra is Dictionary and (str(extra.get("subtype", "")).to_lower() == "trailer" or str(extra.get("extraType", "")) == "1"):
+						candidates.append(extra)
+		else:
+			candidates.append(item)
+	for candidate in candidates:
+		for media in candidate.get("Media", []):
+			if not media is Dictionary:
+				continue
+			for part in media.get("Part", []):
+				if not part is Dictionary:
+					continue
+				var path := str(part.get("key", ""))
+				if not path.begins_with("/library/parts/") or ".." in path or "?" in path or "#" in path or "\r" in path or "\n" in path:
+					continue
+				var player = Engine.get_singleton("RetroRentalVault")
+				if player.playMedia(server + path, token):
+					status.text = ""
+					return
+	status.text = "No locally playable trailer is available from Plex." if trailer else "No compatible direct-play media was found."
