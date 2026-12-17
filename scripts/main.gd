@@ -254,6 +254,7 @@ func _ready() -> void:
 		_test_visual_polish()
 		_test_device_settings()
 		_test_playback_sources()
+		_test_playback_bridge()
 		_test_store_navigation()
 		var visible_key: int = full_store.pool_keys[0]
 		full_queue = [{"key": -99, "path": "stale"}, {"key": visible_key, "path": "same"}, {"key": visible_key, "path": "same"}]
@@ -1017,6 +1018,10 @@ func _update_diagnostics() -> void:
 		str(device_preferences["graphics"]).capitalize(),
 		roundi(get_viewport().scaling_3d_scale * 100.0),
 		"Display default" if Engine.max_fps == 0 else str(Engine.max_fps)]
+	if OS.get_name() == "Android":
+		var bridge = Engine.get_singleton("RetroRentalVault") if Engine.has_singleton("RetroRentalVault") else null
+		diagnostics.text += "\nPlayback bridge: " + _playback_bridge_mode(bridge, "restart").capitalize()
+		diagnostics.text += " | Resume lookup: " + ("Ready" if _native_has_method(bridge, &"previewResume") else "Unavailable")
 	if not last_artwork_summary.is_empty():
 		diagnostics.text += "\n" + last_artwork_summary
 
@@ -2430,6 +2435,45 @@ func _resume_time_label(ms: int) -> String:
 	var minutes := int(seconds / 60.0)
 	return "%d:%02d:%02d" % [int(minutes / 60.0), minutes % 60, seconds % 60] if minutes >= 60 else "%d:%02d" % [minutes, seconds % 60]
 
+# Java plugin methods are dynamically registered on JNISingleton; Object.has_method
+# does not reliably enumerate them. Godot 4.6 exposes has_java_method specifically
+# for this purpose. Ordinary Object reflection remains useful for desktop test doubles.
+func _native_has_method(bridge, method: StringName) -> bool:
+	if not is_instance_valid(bridge):
+		return false
+	if bridge.is_class("JNISingleton") or bridge.has_method(&"has_java_method"):
+		return bridge.has_java_method(method)
+	return bridge.has_method(method)
+
+func _playback_bridge_mode(bridge, mode: String) -> String:
+	if _native_has_method(bridge, &"playAdvancedMedia"):
+		return "advanced"
+	# Never silently restart from zero when a user explicitly requests Resume.
+	if mode != "resume" and _native_has_method(bridge, &"playMediaWithTitle"):
+		return "basic"
+	return "unavailable"
+
+# Model the JNI bridge's separate Java method table: these Java methods are
+# deliberately absent from the ordinary GDScript method table of this fixture.
+class PlaybackBridgeFixture extends RefCounted:
+	var java_methods: Array[StringName] = []
+	func has_java_method(method: StringName) -> bool:
+		return method in java_methods
+
+func _test_playback_bridge() -> void:
+	var bridge := PlaybackBridgeFixture.new()
+	bridge.java_methods = [&"playAdvancedMedia", &"previewResume", &"playMediaWithTitle"]
+	assert(not bridge.has_method(&"playAdvancedMedia"), "Fixture must reproduce the JNI reflection mismatch")
+	assert(_native_has_method(bridge, &"playAdvancedMedia") and _native_has_method(bridge, &"previewResume"), "Registered Java methods were not recognized")
+	assert(_playback_bridge_mode(bridge, "restart") == "advanced" and _playback_bridge_mode(bridge, "resume") == "advanced", "Advanced playback must not be bypassed")
+	bridge.java_methods = [&"playAdvancedMedia"]
+	assert(_playback_bridge_mode(bridge, "restart") == "advanced", "Optional resume preview must not block playback")
+	bridge.java_methods = [&"playMediaWithTitle"]
+	assert(_playback_bridge_mode(bridge, "restart") == "basic", "Basic playback recovery unavailable")
+	assert(_playback_bridge_mode(bridge, "resume") == "unavailable", "Resume must not silently restart through basic playback")
+	assert(not _native_has_method(null, &"previewResume"), "Missing bridge must be handled")
+	print("RETRO_RENTAL_PLAYBACK_BRIDGE_OK")
+
 func _update_resume_button() -> void:
 	if not is_instance_valid(resume_button):
 		return
@@ -2455,7 +2499,7 @@ func _update_resume_button() -> void:
 	var position := _resume_offset(descriptor["resume_ms"], descriptor["duration_ms"])
 	if Engine.has_singleton("RetroRentalVault"):
 		var vault = Engine.get_singleton("RetroRentalVault")
-		if vault.has_method("previewResume"):
+		if _native_has_method(vault, &"previewResume"):
 			position = vault.previewResume(_playback_scope(), resume_key, JSON.stringify(descriptor))
 	_set_resume_display(position)
 
@@ -2645,8 +2689,9 @@ func _play_selected_media(key: String, trailer: bool, mode: String = "auto") -> 
 	if not live_item.is_empty():
 		resume_preview = live_item
 		_update_resume_button()
-	if not player.has_method("playAdvancedMedia") or not player.has_method("previewResume"):
-		status.text = "Playback bridge is outdated. Install the latest Retro Rental build."
+	var bridge_mode := _playback_bridge_mode(player, mode)
+	if bridge_mode == "unavailable":
+		status.text = "Resume is unavailable in the installed playback bridge." if mode == "resume" else "Native playback is unavailable in this installation."
 		return
 	var sources := _playback_sources(container, trailer, key, resume_kind)
 	# Prefer a complete single-part version with a stable identity if available.
@@ -2661,9 +2706,15 @@ func _play_selected_media(key: String, trailer: bool, mode: String = "auto") -> 
 		source["scope"] = _playback_scope()
 		source["resume_mode"] = mode
 		source["preview_ms"] = requested_position if mode == "resume" and not source["rating_key"].is_empty() else 0
-		var opened: bool = player.playAdvancedMedia(server, token, plex.client_id, JSON.stringify(source))
+		var opened: bool = false
+		if bridge_mode == "advanced":
+			opened = player.playAdvancedMedia(server, token, plex.client_id, JSON.stringify(source))
+		else:
+			# Only use basic playback if the actual Java method table lacks the
+			# advanced entry point, never on a false Object.has_method result.
+			opened = player.playMediaWithTitle(server + source["path"], token, source["title"])
 		if opened:
-			status.text = ""
+			status.text = "" if bridge_mode == "advanced" else "Basic playback only — progress and online subtitles are unavailable."
 			return
 	status.text = "No locally playable trailer is available from Plex." if trailer else "No compatible direct-play media was found."
 
