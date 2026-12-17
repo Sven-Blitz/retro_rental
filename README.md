@@ -46,6 +46,22 @@ or Halcyon dependency. This is a startup/input test, not the full rental store.
 - Touch, TV remote and controller navigation, automatic store preparation,
   Plex session storage and APK signing are unchanged.
 
+## Device settings (phase-2-plex)
+
+- Open Settings from the title menu, the store's touch toolbar, or controller
+  Start / remote Menu (when available). TV remotes without a Menu key can
+  use Back while walking to reach the title menu.
+- Performance: render 3D at 75% scale and hide baked rack contact shadows.
+  Balanced: original 100% store appearance. Quality: 125% supersampling
+  with contact shadows, for devices with spare GPU capacity. 2D menus and
+  Plex artwork downloads are unchanged.
+- Limit the app to 30/60/120 FPS or use the original display default.
+  Set walking and look sensitivity independently (slow, normal or fast).
+- Save & return applies preferences immediately, without rebuilding the
+  store. Cancel/Back discards the draft; Reset defaults restores the
+  original options after saving. Preferences are stored per installation,
+  separate from Plex session and artwork data.
+
 ## Artwork loading (phase-2-plex)
 
 - Up to 50 concurrent artwork workers at startup. Three transient network

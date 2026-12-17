@@ -5,6 +5,10 @@ const StoreSurfaces = preload("res://scripts/store_surfaces.gd")
 signal cover_requested(slot: int, item: Dictionary)
 signal inspect_requested(item: Dictionary)
 signal exit_requested
+signal settings_requested
+var walk_multiplier := 1.0
+var look_multiplier := 1.0
+var contact_shadows_enabled := true
 const SLOTS_PER_BAY := 40
 const WINDOW_BAYS := 4
 const WALK_STEP := 0.7
@@ -119,6 +123,7 @@ func _ready() -> void:
 	_button(controls, "Select", _inspect)
 	_button(controls, "Previous", func(): jump_rack(-1))
 	_button(controls, "Next", func(): jump_rack(1))
+	_button(controls, "Settings", func(): settings_requested.emit())
 	_button(controls, "Back", go_back)
 	navigation = preload("res://scripts/store_navigation.gd").new()
 	overlay.add_child(navigation)
@@ -126,6 +131,7 @@ func _ready() -> void:
 	navigation.browse_requested.connect(_browse_direction)
 	navigation.select_requested.connect(_inspect)
 	navigation.back_requested.connect(go_back)
+	navigation.settings_requested.connect(func(): settings_requested.emit())
 	navigation.jump_requested.connect(jump_rack)
 	navigation.touch_mode_changed.connect(func(_value): _update_info())
 	hide_room()
@@ -593,9 +599,9 @@ func _blocked(destination: Vector3) -> bool:
 func _move_camera(move: Vector2, look_degrees: Vector2, delta: float) -> void:
 	if not active or not interaction_enabled or browsing:
 		return
-	camera.rotation_degrees.y -= look_degrees.x
-	camera.rotation_degrees.x = clampf(camera.rotation_degrees.x - look_degrees.y, -50.0, 50.0)
-	var displacement := Basis(Vector3.UP, camera.rotation.y) * Vector3(move.x, 0, move.y) * WALK_SPEED * delta
+	camera.rotation_degrees.y -= look_degrees.x * look_multiplier
+	camera.rotation_degrees.x = clampf(camera.rotation_degrees.x - look_degrees.y * look_multiplier, -50.0, 50.0)
+	var displacement := Basis(Vector3.UP, camera.rotation.y) * Vector3(move.x, 0, move.y) * WALK_SPEED * walk_multiplier * delta
 	# Resolve each axis separately so you can slide around shelf corners.
 	var destination := camera.position
 	destination.x = clampf(destination.x + displacement.x, -ROOM_HALF_WIDTH + 2.0, ROOM_HALF_WIDTH - 2.0)
@@ -1201,6 +1207,12 @@ func _add_wayfinding() -> void:
 
 # One batched, baked contact-shadow plane per rack. Provides grounding without
 # real-time shadow maps, SSAO, screen-space effects or per-rack lights.
+func set_contact_shadows_enabled(value: bool) -> void:
+	contact_shadows_enabled = value
+	var shadows := geometry.find_child("BakedRackContactShadows", true, false) as MultiMeshInstance3D
+	if is_instance_valid(shadows):
+		shadows.visible = value
+
 func _add_contact_shadows() -> void:
 	if rack_count == 0:
 		return
@@ -1230,6 +1242,7 @@ func _add_contact_shadows() -> void:
 		multi.set_instance_transform(i, Transform3D(Basis(Vector3.RIGHT, -PI / 2.0), _rack_center(i) + Vector3(0, 0.008, 0)))
 	var instance := MultiMeshInstance3D.new()
 	instance.name = "BakedRackContactShadows"
+	instance.visible = contact_shadows_enabled
 	instance.multimesh = multi
 	instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	geometry.add_child(instance)

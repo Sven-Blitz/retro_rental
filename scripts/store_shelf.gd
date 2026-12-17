@@ -4,6 +4,9 @@ const RetroTheme = preload("res://scripts/retro_theme.gd")
 signal cover_requested(index: int)
 signal inspect_requested(index: int)
 signal exit_requested
+signal settings_requested
+var walk_multiplier := 1.0
+var look_multiplier := 1.0
 var active := false
 var browsing := false
 const WALK_STEP := 0.7
@@ -114,6 +117,7 @@ func _ready() -> void:
 	direction_buttons.append(_button(row, "↑", func(): _vertical(-1)))
 	direction_buttons.append(_button(row, "↓", func(): _vertical(1)))
 	_button(row, "Select", _inspect)
+	_button(row, "Settings", func(): settings_requested.emit())
 	back_button = _button(row, "Back to titles", go_back)
 	navigation = preload("res://scripts/store_navigation.gd").new()
 	overlay.add_child(navigation)
@@ -121,6 +125,7 @@ func _ready() -> void:
 	navigation.browse_requested.connect(func(direction): move_selection(direction.x, direction.y))
 	navigation.select_requested.connect(_inspect)
 	navigation.back_requested.connect(go_back)
+	navigation.settings_requested.connect(func(): settings_requested.emit())
 	navigation.touch_mode_changed.connect(func(_value): _update_selection())
 	hide_room()
 
@@ -136,9 +141,9 @@ func _sync_navigation() -> void:
 func _move_camera(move: Vector2, look_degrees: Vector2, delta: float) -> void:
 	if not active or browsing:
 		return
-	store_camera.rotation_degrees.y -= look_degrees.x
-	store_camera.rotation_degrees.x = clampf(store_camera.rotation_degrees.x - look_degrees.y, -50.0, 50.0)
-	var destination := store_camera.position + Basis(Vector3.UP, store_camera.rotation.y) * Vector3(move.x, 0, move.y) * WALK_SPEED * delta
+	store_camera.rotation_degrees.y -= look_degrees.x * look_multiplier
+	store_camera.rotation_degrees.x = clampf(store_camera.rotation_degrees.x - look_degrees.y * look_multiplier, -50.0, 50.0)
+	var destination := store_camera.position + Basis(Vector3.UP, store_camera.rotation.y) * Vector3(move.x, 0, move.y) * WALK_SPEED * walk_multiplier * delta
 	store_camera.position.x = clampf(destination.x, -14.2, 14.2)
 	store_camera.position.z = clampf(destination.z, 5.8, 11.5)
 	_update_selection()

@@ -1,0 +1,151 @@
+extends CanvasLayer
+const RetroTheme = preload("res://scripts/retro_theme.gd")
+const DeviceSettings = preload("res://scripts/device_settings.gd")
+
+signal apply_requested(values: Dictionary)
+signal cancel_requested
+
+var draft: Dictionary = {}
+var choices: Dictionary = {}
+var description: Label
+var error_label: Label
+var apply_button: Button
+var reset_button: Button
+var cancel_button: Button
+var panel: PanelContainer
+
+func _ready() -> void:
+	layer = 4
+	var background := ColorRect.new()
+	background.color = Color(0.025, 0.045, 0.08, 0.94)
+	add_child(background)
+	background.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var center := CenterContainer.new()
+	add_child(center)
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	panel = PanelContainer.new()
+	panel.custom_minimum_size.x = 760
+	panel.add_theme_stylebox_override("panel", RetroTheme.surface(RetroTheme.NAVY, RetroTheme.BORDER, 14, 24))
+	center.add_child(panel)
+	var content := VBoxContainer.new()
+	content.add_theme_constant_override("separation", 12)
+	panel.add_child(content)
+	var header := HBoxContainer.new()
+	header.add_child(RetroTheme.logo(56))
+	var heading := Label.new()
+	heading.text = "Device settings"
+	heading.add_theme_font_size_override("font_size", 32)
+	heading.add_theme_color_override("font_color", RetroTheme.CREAM)
+	header.add_child(heading)
+	content.add_child(header)
+	var hint := Label.new()
+	hint.text = "Select a setting to cycle through its options. Changes apply on save."
+	hint.add_theme_font_size_override("font_size", 18)
+	hint.add_theme_color_override("font_color", RetroTheme.MUTED)
+	content.add_child(hint)
+	_add_choice(content, "graphics", "Graphics preset", DeviceSettings.GRAPHICS)
+	description = Label.new()
+	description.custom_minimum_size.y = 48
+	description.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	description.add_theme_font_size_override("font_size", 17)
+	description.add_theme_color_override("font_color", RetroTheme.MUTED)
+	content.add_child(description)
+	_add_choice(content, "fps", "Frame rate limit", DeviceSettings.FPS)
+	_add_choice(content, "walk", "Walking speed", DeviceSettings.SPEEDS)
+	_add_choice(content, "look", "Look sensitivity", DeviceSettings.LOOK_SPEEDS)
+	error_label = Label.new()
+	error_label.add_theme_color_override("font_color", Color("ffb08c"))
+	error_label.add_theme_font_size_override("font_size", 17)
+	error_label.hide()
+	content.add_child(error_label)
+	var footer := HBoxContainer.new()
+	footer.add_theme_constant_override("separation", 10)
+	content.add_child(footer)
+	reset_button = _button("Reset defaults", _reset)
+	footer.add_child(reset_button)
+	var spacer := Control.new()
+	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	footer.add_child(spacer)
+	cancel_button = _button("Cancel", func(): cancel_requested.emit())
+	footer.add_child(cancel_button)
+	apply_button = _button("Save & return", func(): apply_requested.emit(draft.duplicate()), true)
+	footer.add_child(apply_button)
+	# Explicit vertical navigation for TV remotes, with horizontal movement in footer.
+	var ordered: Array[Button] = [choices["graphics"], choices["fps"], choices["walk"], choices["look"], apply_button]
+	for i in range(ordered.size()):
+		ordered[i].focus_neighbor_top = ordered[i].get_path_to(ordered[maxi(i - 1, 0)])
+		ordered[i].focus_neighbor_bottom = ordered[i].get_path_to(ordered[mini(i + 1, ordered.size() - 1)])
+	for button in [reset_button, cancel_button]:
+		button.focus_neighbor_top = button.get_path_to(choices["look"])
+		button.focus_neighbor_bottom = button.get_path_to(button)
+	reset_button.focus_neighbor_right = reset_button.get_path_to(cancel_button)
+	cancel_button.focus_neighbor_left = cancel_button.get_path_to(reset_button)
+	cancel_button.focus_neighbor_right = cancel_button.get_path_to(apply_button)
+	apply_button.focus_neighbor_left = apply_button.get_path_to(cancel_button)
+	visible = false
+
+func _button(caption: String, action: Callable, primary: bool = false) -> Button:
+	var button := Button.new()
+	button.text = caption
+	button.custom_minimum_size.y = 48
+	button.add_theme_font_size_override("font_size", 21)
+	RetroTheme.button(button, primary)
+	button.pressed.connect(action)
+	return button
+
+func _add_choice(parent: VBoxContainer, key: String, caption: String, options: Array) -> void:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 20)
+	parent.add_child(row)
+	var label := Label.new()
+	label.text = caption
+	label.add_theme_font_size_override("font_size", 22)
+	label.add_theme_color_override("font_color", RetroTheme.CREAM)
+	label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(label)
+	var button := _button("", func(): _cycle(key, options))
+	button.custom_minimum_size.x = 280
+	row.add_child(button)
+	choices[key] = button
+
+func open(values: Dictionary) -> void:
+	draft = DeviceSettings.validate(values)
+	error_label.hide()
+	_refresh()
+	visible = true
+	choices["graphics"].grab_focus()
+
+func _cycle(key: String, options: Array) -> void:
+	var index := options.find(draft[key])
+	draft[key] = options[(index + 1) % options.size()]
+	error_label.hide()
+	_refresh()
+
+func _reset() -> void:
+	draft = DeviceSettings.DEFAULTS.duplicate()
+	error_label.hide()
+	_refresh()
+
+func show_error(message: String) -> void:
+	error_label.text = message
+	error_label.show()
+
+func _speed_label(value: float) -> String:
+	if is_equal_approx(value, 0.65):
+		return "Slow"
+	if is_equal_approx(value, 1.35):
+		return "Fast"
+	return "Normal"
+
+func _refresh() -> void:
+	choices["graphics"].text = str(draft["graphics"]).capitalize() + "  ›"
+	match draft["graphics"]:
+		"performance":
+			description.text = "75% 3D resolution; rack contact shadows off. Reduces GPU workload."
+		"balanced":
+			description.text = "100% 3D resolution and contact shadows. Original store appearance."
+		"quality":
+			description.text = "125% 3D resolution and contact shadows. Sharper edges; more GPU work."
+	choices["fps"].text = ("Display default" if int(draft["fps"]) == 0 else "%d FPS" % draft["fps"]) + "  ›"
+	choices["walk"].text = _speed_label(float(draft["walk"])) + "  ›"
+	choices["look"].text = _speed_label(float(draft["look"])) + "  ›"

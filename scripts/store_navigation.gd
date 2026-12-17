@@ -5,6 +5,7 @@ signal browse_requested(direction: Vector2i)
 signal select_requested
 signal back_requested
 signal jump_requested(direction: int)
+signal settings_requested
 signal touch_mode_changed(enabled: bool)
 
 const STICK_DEADZONE := 0.20
@@ -197,7 +198,9 @@ func _input(event: InputEvent) -> void:
 		elif not event.is_pressed():
 			digital.erase(token)
 	elif event.is_pressed() and not event.is_echo():
-		if event.is_action_pressed("ui_accept") or (event is InputEventJoypadButton and event.button_index == JOY_BUTTON_A):
+		if (event is InputEventKey and event.keycode == KEY_MENU) or (event is InputEventJoypadButton and event.button_index == JOY_BUTTON_START):
+			settings_requested.emit()
+		elif event.is_action_pressed("ui_accept") or (event is InputEventJoypadButton and event.button_index == JOY_BUTTON_A):
 			select_requested.emit()
 		elif event.is_action_pressed("ui_cancel") or (event is InputEventJoypadButton and event.button_index == JOY_BUTTON_B):
 			back_requested.emit()

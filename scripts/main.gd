@@ -1,5 +1,11 @@
 extends Node3D
 const RetroTheme = preload("res://scripts/retro_theme.gd")
+const DeviceSettings = preload("res://scripts/device_settings.gd")
+var settings_panel: CanvasLayer
+var settings_button: Button
+var device_preferences: Dictionary = DeviceSettings.DEFAULTS.duplicate()
+var settings_path := DeviceSettings.PATH
+var settings_origin := ""
 ## Phase 1: native rendering, input and Android packaging baseline.
 
 var full_store: Node3D
@@ -215,6 +221,16 @@ func _ready() -> void:
 	_build_interface()
 	_build_plex_interface()
 	_build_store()
+	settings_panel = preload("res://scripts/settings_panel.gd").new()
+	add_child(settings_panel)
+	settings_panel.apply_requested.connect(_save_settings)
+	settings_panel.cancel_requested.connect(_close_settings)
+	# Smoke tests must never read or write the actual user's preferences.
+	if "--smoke-test" in OS.get_cmdline_user_args():
+		settings_path = "user://retro_rental_settings_smoke.cfg"
+	else:
+		device_preferences = DeviceSettings.load_preferences(settings_path)
+	_apply_device_preferences()
 	_update_diagnostics()
 	if "--smoke-test" in OS.get_cmdline_user_args():
 		_test_cache()
@@ -236,6 +252,7 @@ func _ready() -> void:
 				actual_covers += 1
 		assert(actual_covers == expected_covers, "Not all catalog covers are assigned")
 		_test_visual_polish()
+		_test_device_settings()
 		_test_store_navigation()
 		var visible_key: int = full_store.pool_keys[0]
 		full_queue = [{"key": -99, "path": "stale"}, {"key": visible_key, "path": "same"}, {"key": visible_key, "path": "same"}]
@@ -305,7 +322,7 @@ func _ready() -> void:
 		assert(smoke_poster_seen, "Poster background decode failed")
 		plex.cache.clear_scope()
 		assert(not get_tree().quit_on_go_back, "Android Back must not quit automatically")
-		assert(menu.get_child_count() == 3 and is_instance_valid(connect_button) and is_instance_valid(exit_button), "Polished menu actions missing")
+		assert(menu.get_child_count() == 4 and is_instance_valid(settings_button) and is_instance_valid(connect_button) and is_instance_valid(exit_button), "Polished menu actions missing")
 		assert(get_node_or_null("Camera3D") != null, "Missing camera")
 		assert(plex_panel != null and plex != null, "Plex interface not initialized")
 		connect_button.pressed.emit()
@@ -418,6 +435,51 @@ func _ready() -> void:
 		get_tree().quit(0)
 	else:
 		plex.restore_session.call_deferred()
+
+func _test_device_settings() -> void:
+	var nav: Control = full_store.navigation
+	var shadow: Node3D = full_store.geometry.find_child("BakedRackContactShadows", true, false)
+	var original_position: Vector3 = full_store.camera.position
+	var original_rotation: Vector3 = full_store.camera.rotation
+	var original_geometry: Node = full_store.geometry.get_child(0)
+	assert(DeviceSettings.load_preferences("user://missing_device_settings_smoke.cfg") == DeviceSettings.DEFAULTS, "Missing settings must use safe defaults")
+	assert(DeviceSettings.validate({"graphics": "bad", "fps": -1, "walk": 999, "look": "fast"}) == DeviceSettings.DEFAULTS, "Invalid settings were not rejected")
+	assert(get_viewport().scaling_3d_scale == 1.0 and Engine.max_fps == 0 and shadow.visible, "Defaults changed the approved appearance")
+	var start := InputEventJoypadButton.new()
+	start.button_index = JOY_BUTTON_START
+	start.pressed = true
+	nav._input(start)
+	assert(settings_panel.visible and not nav.enabled and full_store.active and not full_store.overlay.visible, "Controller settings must pause movement but preserve the store")
+	settings_panel._cycle("graphics", DeviceSettings.GRAPHICS)
+	assert(settings_panel.draft["graphics"] == "quality", "Graphics selection did not cycle")
+	settings_panel._reset()
+	assert(settings_panel.draft == DeviceSettings.DEFAULTS, "Reset did not restore defaults")
+	var values := {"graphics": "performance", "fps": 30, "walk": 0.65, "look": 1.35}
+	_save_settings(values)
+	assert(DeviceSettings.load_preferences(settings_path) == values, "Preferences did not persist")
+	assert(not settings_panel.visible and nav.enabled and full_store.overlay.visible, "Saving did not resume walking")
+	assert(not shadow.visible and is_equal_approx(get_viewport().scaling_3d_scale, 0.75) and Engine.max_fps == 30, "Performance preset did not apply")
+	assert(full_store.geometry.get_child(0) == original_geometry and full_store.camera.position == original_position, "Settings rebuilt the store or moved the camera")
+	assert(is_equal_approx(full_store.walk_multiplier, 0.65) and is_equal_approx(store_room.look_multiplier, 1.35), "Movement preferences did not reach both rooms")
+	full_store.camera.rotation = Vector3.ZERO
+	full_store._move_camera(Vector2.UP, Vector2.ZERO, 0.05)
+	assert(is_equal_approx(full_store.camera.position.distance_to(original_position), 0.195), "Walking speed was not applied")
+	full_store._move_camera(Vector2.ZERO, Vector2(10, 0), 0.05)
+	assert(is_equal_approx(full_store.camera.rotation_degrees.y, -13.5), "Look sensitivity was not applied")
+	full_store.camera.position = original_position
+	full_store.camera.rotation = original_rotation
+	_open_settings()
+	settings_panel._reset()
+	get_tree().root.propagate_notification(NOTIFICATION_WM_GO_BACK_REQUEST)
+	assert(not settings_panel.visible and device_preferences == values and nav.enabled, "Android Back applied unsaved settings or left motion disabled")
+	_open_settings()
+	_save_settings({"graphics": "quality", "fps": 60, "walk": 1.35, "look": 0.65})
+	assert(shadow.visible and is_equal_approx(get_viewport().scaling_3d_scale, 1.25) and Engine.max_fps == 60, "Quality preset did not apply")
+	_open_settings()
+	_save_settings(DeviceSettings.DEFAULTS)
+	assert(device_preferences == DeviceSettings.DEFAULTS and Engine.max_fps == 0 and shadow.visible, "Default settings were not restored")
+	DirAccess.remove_absolute(settings_path)
+	print("RETRO_RENTAL_DEVICE_SETTINGS_OK")
 
 func _test_visual_polish() -> void:
 	var surfaces = preload("res://scripts/store_surfaces.gd")
@@ -791,6 +853,7 @@ func _build_interface() -> void:
 	menu.add_theme_constant_override("separation", 10)
 	layout.add_child(menu)
 	connect_button = _button("Connect Plex", _open_plex, true)
+	settings_button = _button("Settings", _open_settings)
 	diagnostics_button = _button("Show diagnostics", _toggle_diagnostics)
 	exit_button = _button("Exit", func(): get_tree().quit())
 	diagnostics = Label.new()
@@ -816,6 +879,65 @@ func _button(text: String, callback: Callable, primary: bool = false) -> Button:
 	menu.add_child(button)
 	return button
 
+func _apply_device_preferences() -> void:
+	device_preferences = DeviceSettings.validate(device_preferences)
+	var graphics: String = device_preferences["graphics"]
+	get_viewport().scaling_3d_mode = Viewport.SCALING_3D_MODE_BILINEAR
+	get_viewport().scaling_3d_scale = float(DeviceSettings.RENDER_SCALE[graphics])
+	Engine.max_fps = int(device_preferences["fps"])
+	full_store.set_contact_shadows_enabled(graphics != "performance")
+	for room in [full_store, store_room]:
+		room.walk_multiplier = float(device_preferences["walk"])
+		room.look_multiplier = float(device_preferences["look"])
+	if is_instance_valid(diagnostics):
+		_update_diagnostics()
+
+func _open_settings() -> void:
+	if settings_panel.visible or plex_panel.visible or not load_phase.is_empty():
+		return
+	settings_origin = "menu"
+	if full_store.active and full_store.interaction_enabled:
+		# Retain the entire store and keep in-flight cover uploads alive, but
+		# release movement input while the modal owns focus.
+		settings_origin = "full"
+		full_store.interaction_enabled = false
+		full_store.overlay.visible = false
+	elif store_room.active:
+		settings_origin = "shelf"
+		store_room.pause_room()
+	main_canvas.visible = false
+	settings_panel.open(device_preferences)
+
+func _save_settings(values: Dictionary) -> void:
+	if not settings_panel.visible:
+		return
+	var safe := DeviceSettings.validate(values)
+	var result := DeviceSettings.save_preferences(safe, settings_path)
+	if result != OK:
+		settings_panel.show_error("Could not save device settings. Please try again.")
+		return
+	device_preferences = safe
+	_apply_device_preferences()
+	_close_settings()
+
+func _close_settings() -> void:
+	if not settings_panel.visible:
+		return
+	settings_panel.visible = false
+	get_viewport().gui_release_focus()
+	match settings_origin:
+		"full":
+			full_store.interaction_enabled = true
+			full_store.overlay.visible = true
+			full_store._update_info()
+		"shelf":
+			store_room.resume_room()
+			_start_shelf_posters()
+		_:
+			main_canvas.visible = true
+			settings_button.grab_focus()
+	settings_origin = ""
+
 func _toggle_diagnostics() -> void:
 	diagnostics_visible = not diagnostics_visible
 	diagnostics.visible = diagnostics_visible
@@ -833,7 +955,9 @@ func _input(event: InputEvent) -> void:
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed("ui_cancel"):
-		if plex_panel != null and plex_panel.visible:
+		if settings_panel != null and settings_panel.visible:
+			_close_settings()
+		elif plex_panel != null and plex_panel.visible:
 			_plex_back()
 		else:
 			_focus_exit()
@@ -841,7 +965,9 @@ func _unhandled_input(event: InputEvent) -> void:
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_GO_BACK_REQUEST:
-		if full_store != null and full_store.active and full_store.interaction_enabled:
+		if settings_panel != null and settings_panel.visible:
+			_close_settings()
+		elif full_store != null and full_store.active and full_store.interaction_enabled:
 			full_store.go_back()
 		elif store_room != null and store_room.active:
 			store_room.go_back()
@@ -882,6 +1008,10 @@ func _update_diagnostics() -> void:
 		Engine.get_frames_per_second(),
 		int(viewport_size.x), int(viewport_size.y),
 		str(DisplayServer.window_get_size()), last_input]
+	diagnostics.text += "\nGraphics: %s | 3D scale: %d%% | FPS limit: %s" % [
+		str(device_preferences["graphics"]).capitalize(),
+		roundi(get_viewport().scaling_3d_scale * 100.0),
+		"Display default" if Engine.max_fps == 0 else str(Engine.max_fps)]
 	if not last_artwork_summary.is_empty():
 		diagnostics.text += "\n" + last_artwork_summary
 
@@ -2037,10 +2167,12 @@ func _build_store() -> void:
 	full_store.cover_requested.connect(_full_cover_requested)
 	full_store.inspect_requested.connect(_full_inspect)
 	full_store.exit_requested.connect(_full_exit)
+	full_store.settings_requested.connect(_open_settings)
 	store_room = preload("res://scripts/store_shelf.gd").new()
 	add_child(store_room)
 	store_room.inspect_requested.connect(_store_inspect)
 	store_room.exit_requested.connect(_store_exit)
+	store_room.settings_requested.connect(_open_settings)
 
 func _set_original_scene_visible(value: bool) -> void:
 	for child in get_children():
