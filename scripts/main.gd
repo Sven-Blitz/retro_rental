@@ -8,6 +8,7 @@ var rental_keys: Array[String] = []
 var rental_scope := ""
 var rental_path := RentalQueue.PATH
 var phase3_entry := ""
+var phase3_station := ""
 var phase3_section := ""
 var phase3_query := ""
 var phase3_filter := "all"
@@ -224,8 +225,6 @@ var browse_children := false
 var browse_stack: Array = []
 var poster_view: TextureRect
 var poster_status: Label
-var title_check_label: Label
-var displayed_movie_title := ""
 var poster_request_id := 0
 var smoke_poster_seen := false
 var diagnostics: Label
@@ -467,8 +466,6 @@ func _ready() -> void:
 		_show_details({"type": "movie", "ratingKey": 42.0, "title": "Example", "viewOffset": 120000, "duration": 600000})
 		assert(resume_button.text == "Resume from 2:00" and not resume_button.disabled and watch_button.text == "Start from beginning", "Separate Resume and restart actions missing")
 		assert(plex_list.find_children("*", "Button", true, false).filter(func(button): return "subtitle" in button.text.to_lower()).is_empty(), "Subtitle search must only be in playback")
-		_show_title_check({"title": "Example", "originalTitle": "Original", "titleSort": "Example"})
-		assert(title_check_label.text.contains("Live Plex title: Example"), "Live title comparison missing")
 		assert(is_instance_valid(detail_trailer_button) and not detail_trailer_button.visible, "Movie trailer must wait for Plex")
 		var old_trailer_button := detail_trailer_button
 		_show_details({"type": "show", "ratingKey": "9", "title": "Example show"})
@@ -1227,7 +1224,6 @@ func _build_plex_interface() -> void:
 	plex.browse_error.connect(_browse_error)
 	plex.poster_ready.connect(_poster_ready)
 	plex.poster_failed.connect(_poster_failed)
-	plex.title_check_ready.connect(_show_title_check)
 	plex.restore_started.connect(_restore_started)
 	plex.restore_problem.connect(_restore_problem)
 	var layer := CanvasLayer.new()
@@ -1307,7 +1303,6 @@ func _clear_plex_list() -> void:
 	detail_background_request_id = -1
 	detail_backdrop.hide()
 	detail_backdrop.texture = null
-	title_check_label = null
 	for child in plex_list.get_children():
 		plex_list.remove_child(child)
 		child.queue_free()
@@ -1874,8 +1869,6 @@ func _show_details(item: Dictionary, from_store: bool = false) -> void:
 		detail_trailer_notice = trailer_notice
 		if not ("--smoke-test" in OS.get_cmdline_user_args()):
 			_refresh_detail_trailer.call_deferred(key, str(item.get("title", "Untitled")), trailer_button)
-	if full_store_session and kind in ["movie", "show", "episode"] and not full_store.find_shelf(_guide_key(item)).is_empty():
-		_browse_button("Guide to shelf", _guide_to_item.bind(item), content)
 	if is_instance_valid(primary):
 		RetroTheme.button(primary, true)
 		primary.focus_neighbor_top = primary.get_path_to(back_button)
@@ -1889,13 +1882,6 @@ func _show_details(item: Dictionary, from_store: bool = false) -> void:
 	var summary := str(item.get("summary", "")).strip_edges()
 	details.text = summary if not summary.is_empty() else "No summary available."
 	content.add_child(details)
-	if kind == "movie" and key.is_valid_int():
-		displayed_movie_title = str(item.get("title", ""))
-		_browse_button("Compare Plex title", _check_live_title.bind(key), content)
-		title_check_label = Label.new()
-		title_check_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		title_check_label.add_theme_font_size_override("font_size", 20)
-		content.add_child(title_check_label)
 	# Episode artwork remains thumbnail-only. Movie, series and season screens
 	# can use the existing cached background without changing the preload profile.
 	if kind in ["movie", "show", "season"]:
@@ -2581,20 +2567,6 @@ func _format_year(value) -> String:
 	if year.is_valid_float() and float(year) > 0.0:
 		return str(int(float(year)))
 	return "Unknown"
-
-func _check_live_title(key: String) -> void:
-	if is_instance_valid(title_check_label):
-		title_check_label.text = "Checking Plex directly…"
-	plex.check_live_title(key)
-
-func _show_title_check(info: Dictionary) -> void:
-	if not is_instance_valid(title_check_label) or plex_screen not in ["detail", "store_detail"]:
-		return
-	if info.has("error"):
-		title_check_label.text = str(info["error"])
-		return
-	title_check_label.text = "App list title: %s\nLive Plex title: %s\nOriginal title: %s\nSort title: %s" % [
-		displayed_movie_title, str(info.get("title", "")), str(info.get("originalTitle", "")), str(info.get("titleSort", ""))]
 
 func _cache_report_text() -> String:
 	var report: Dictionary = plex.cache.storage_report()
@@ -3406,12 +3378,14 @@ func _toggle_rental(key: String, button: Button, notice: Label) -> void:
 
 func _reset_phase3_navigation() -> void:
 	phase3_entry = ""
+	phase3_station = ""
 	phase3_section = ""
 	phase3_continue_request += 1
 	phase3_keyboard = false
 
 func _phase3_begin(entry: String, section: String) -> void:
 	phase3_entry = entry
+	phase3_station = section if entry == "store" else ""
 	phase3_section = section
 	beta_continue_origin = false
 	tv_list_key = ""
@@ -3444,6 +3418,9 @@ func _phase3_back() -> void:
 		_phase3_render()
 		return
 	if phase3_entry == "store":
+		if phase3_station == "checkout" and phase3_section == "search":
+			_phase3_choose("checkout")
+			return
 		_reset_phase3_navigation()
 		beta_continue_origin = false
 		_return_store()
@@ -3479,7 +3456,7 @@ func _phase3_detail(item: Dictionary) -> void:
 func _render_directory() -> void:
 	plex_screen = "phase3_search"
 	plex_text.text = "Find a movie • Store directory"
-	_browse_button("Back", _phase3_back).grab_focus()
+	_browse_button("Back to checkout" if phase3_station == "checkout" else "Back", _phase3_back).grab_focus()
 	var bar := HBoxContainer.new()
 	plex_list.add_child(bar)
 	phase3_search_input = LineEdit.new()
@@ -3510,8 +3487,9 @@ func _render_directory() -> void:
 		var caption: String = {"all": "All", "movie": "Movies", "show": "TV shows", "episode": "Episodes", "recommended": "Recommendations"}[key]
 		var button := _browse_button(caption, _directory_filter.bind(key), filters)
 		RetroTheme.button(button, phase3_filter == key)
-	# A genre or collection search may lead directly to its physical department.
-	if not phase3_query.strip_edges().is_empty():
+	# Walking directions are only launched from a live search at a front desk.
+	var can_guide := _front_search_can_guide()
+	if can_guide:
 		for department in full_store.find_departments(phase3_query):
 			_browse_button("Guide to " + str(department) + " section", _guide_to_department.bind(str(department)))
 	var results := StoreDirectory.find_titles(beta_items, phase3_query, phase3_filter)
@@ -3532,7 +3510,7 @@ func _render_directory() -> void:
 		var title := _tv_thumbnail_row(caption, item, _phase3_detail.bind(item), row)
 		title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		title.clip_text = true
-		if not full_store.find_shelf(_guide_key(item)).is_empty():
+		if can_guide and not full_store.find_shelf(_guide_key(item)).is_empty():
 			_browse_button("Guide", _guide_to_item.bind(item), row)
 	_next_tv_thumb.call_deferred()
 
@@ -3586,9 +3564,9 @@ func _render_checkout() -> void:
 		if beta_items.has(key):
 			_browse_button("Play next rental", _play_next_rental.bind(key))
 			break
+	_browse_button("Find a title", _phase3_choose.bind("search"))
 	if rental_keys.is_empty():
 		plex_text.text += " — add movies or episodes from their details"
-		_browse_button("Find a title", _phase3_choose.bind("search"))
 		return
 	phase3_offset = clampi(phase3_offset, 0, maxi(0, ((rental_keys.size() - 1) / DIRECTORY_PAGE_SIZE) * DIRECTORY_PAGE_SIZE))
 	_directory_pagination(rental_keys.size())
@@ -3630,7 +3608,12 @@ func _play_next_rental(key: String) -> void:
 func _guide_key(item: Dictionary) -> String:
 	return _plex_rating_key(item.get("grandparentRatingKey", "")) if str(item.get("type", "")) == "episode" else _plex_rating_key(item.get("ratingKey", ""))
 
+func _front_search_can_guide() -> bool:
+	return full_store_session and plex_panel.visible and phase3_entry == "store" and phase3_station in ["search", "checkout"] and plex_screen == "phase3_search" and not phase3_query.strip_edges().is_empty()
+
 func _guide_to_item(item: Dictionary) -> void:
+	if not _front_search_can_guide():
+		return
 	var target: Dictionary = full_store.find_shelf(_guide_key(item))
 	if not target.is_empty() and full_store.guide_to(target):
 		_resume_guided_store()
@@ -3638,6 +3621,8 @@ func _guide_to_item(item: Dictionary) -> void:
 		plex_text.text = "A walkable route to this title could not be found."
 
 func _guide_to_department(department: String) -> void:
+	if not _front_search_can_guide():
+		return
 	var target: Dictionary = full_store.find_department(department)
 	if not target.is_empty() and full_store.guide_to(target):
 		_resume_guided_store()
@@ -3657,6 +3642,12 @@ func _resume_guided_store() -> void:
 	get_viewport().gui_release_focus()
 	full_store.resume_room()
 	_schedule_full_pump()
+
+func _test_button_with_text(caption: String) -> Button:
+	for button in plex_list.find_children("*", "Button", true, false):
+		if button.text == caption:
+			return button
+	return null
 
 func _test_phase3_features(fixtures: Array) -> void:
 	var original_position: Vector3 = full_store.camera.position
@@ -3706,6 +3697,10 @@ func _test_phase3_features(fixtures: Array) -> void:
 	# Open the actual search station, filter, and start a guide from a result.
 	_open_store_station("search")
 	assert(plex_screen == "phase3_search" and not full_store.active, "Search station did not open")
+	assert(_test_button_with_text("Guide") == null, "An empty search should not offer walking directions")
+	phase3_query = "action"
+	_directory_submit()
+	assert(is_instance_valid(_test_button_with_text("Guide to ACTION section")), "Front search lost department directions")
 	phase3_query = "test movie 399"
 	_directory_submit()
 	assert(plex_text.text.contains("1 result"), "Search screen did not show matching result")
@@ -3715,7 +3710,15 @@ func _test_phase3_features(fixtures: Array) -> void:
 	assert(phase3_query.ends_with("39"), "TV keyboard delete did not edit search query")
 	_directory_type("9")
 	_directory_submit()
+	_phase3_detail(beta_items["399"])
+	assert(_test_button_with_text("Guide to shelf") == null and _test_button_with_text("Compare Plex title") == null, "Unwanted actions remain on movie details")
 	_guide_to_item(beta_items["399"])
+	_guide_to_department("ACTION")
+	assert(full_store.route_target.is_empty() and plex_screen == "store_detail", "Detail screen could launch guidance")
+	_plex_back()
+	var guide := _test_button_with_text("Guide")
+	assert(is_instance_valid(guide), "Front search result lost shelf directions")
+	guide.pressed.emit()
 	assert(full_store.active and not plex_panel.visible and full_store.route_target.get("title", "") == "Test Movie 399", "Guide action did not resume store at correct destination")
 	# Deliberately wander away from the trail and confirm a fresh walkable path.
 	var farthest := Vector3.ZERO
@@ -3735,6 +3738,14 @@ func _test_phase3_features(fixtures: Array) -> void:
 	full_store.clear_route()
 	_open_store_station("checkout")
 	assert(plex_screen == "phase3_checkout" and plex_text.text.contains("2 titles"), "Checkout did not display saved queue")
+	var find_at_checkout := _test_button_with_text("Find a title")
+	assert(is_instance_valid(find_at_checkout), "Checkout with rentals did not offer search")
+	find_at_checkout.pressed.emit()
+	phase3_query = "test movie 42"
+	_directory_submit()
+	assert(is_instance_valid(_test_button_with_text("Guide")), "Checkout search lost shelf directions")
+	_plex_back()
+	assert(plex_screen == "phase3_checkout", "Back from checkout search did not return to checkout")
 	_phase3_detail(beta_items["42"])
 	assert(plex_screen == "store_detail", "Checkout title could not be inspected")
 	_plex_back()
@@ -3749,6 +3760,15 @@ func _test_phase3_features(fixtures: Array) -> void:
 	assert(plex_screen == "continue_watching", "Continue Watching terminal did not open")
 	_plex_back()
 	assert(full_store.active and not plex_panel.visible, "Continue Watching terminal did not return to store")
+	_open_phase3_menu()
+	_phase3_choose("search")
+	phase3_query = "action"
+	_directory_submit()
+	assert(_test_button_with_text("Guide") == null and _test_button_with_text("Guide to ACTION section") == null, "2D directory should not offer walking directions")
+	_guide_to_department("ACTION")
+	assert(plex_screen == "phase3_search" and full_store.route_target.is_empty(), "2D search could start a physical route")
+	_plex_back()
+	_plex_back()
 	full_store_session = false
 	_reset_phase3_navigation()
 	beta_items.clear()

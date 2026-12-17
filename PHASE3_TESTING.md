@@ -6,13 +6,15 @@ playback, Plex connection, store controls, and download settings are unchanged.
 ## Search and walking directions
 
 - Walk to the new **Find a Movie** kiosk near the entrance. Tap the kiosk or
-  face its screen and press Select on a TV remote/controller.
+  face its screen and press Select on a TV remote/controller. At the checkout
+  counter, choose **Find a title** to use the same search.
 - Search by title, genre (for example Action), collection/department name, or
   year. Filter movies, shows, episodes and recommendations. On TV, the Keyboard
   button provides a remote-navigable keyboard; phones can type in the field.
 - A matching department gets a **Guide to [department] section** action.
-  Individual movies and shows have **Guide** in their results and **Guide to
-  shelf** on their details. An episode guides to its series shelf.
+  Individual movie and show results have **Guide** at either front desk after
+  entering a search. An episode guides to its series shelf. Title details and
+  the 2D directory never offer walking directions.
 - Selecting a guide returns to the 3D store and draws a teal arrow trail along
   walkable aisles. The destination cover gets a matching outline. The route
   recalculates if you move away from it; Back or Clear route cancels it. No
