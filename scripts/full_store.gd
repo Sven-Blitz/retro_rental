@@ -412,11 +412,6 @@ func _refresh_window() -> void:
 		var bay: int = wanted[pool_bay] if pool_bay < wanted.size() else 0
 		pool_keys[n] = bay * SLOTS_PER_BAY + slot if valid else -1
 		var material: StandardMaterial3D = covers[n].material_override
-	if featured_materials.has(key):
-		var featured: StandardMaterial3D = featured_materials[key]
-		if featured.albedo_texture == null:
-			featured.albedo_texture = ImageTexture.create_from_image(image)
-			featured.albedo_color = Color.WHITE
 		material.albedo_texture = null
 		material.albedo_color = Color("b9c5dc")
 		if valid:
@@ -439,6 +434,11 @@ func set_cover(key: int, image: Image) -> void:
 	if n < 0:
 		return
 	var path := str(bays[key / SLOTS_PER_BAY]["items"][key % SLOTS_PER_BAY].get("thumb", ""))
+	if featured_materials.has(key):
+		var featured: StandardMaterial3D = featured_materials[key]
+		if featured.albedo_texture == null:
+			featured.albedo_texture = ImageTexture.create_from_image(image)
+			featured.albedo_color = Color.WHITE
 	var material: StandardMaterial3D = covers[n].material_override
 	if shared_cover_textures.has(path):
 		material.albedo_texture = shared_cover_textures[path]
