@@ -253,6 +253,7 @@ func _ready() -> void:
 		assert(actual_covers == expected_covers, "Not all catalog covers are assigned")
 		_test_visual_polish()
 		_test_device_settings()
+		_test_playback_sources()
 		_test_store_navigation()
 		var visible_key: int = full_store.pool_keys[0]
 		full_queue = [{"key": -99, "path": "stale"}, {"key": visible_key, "path": "same"}, {"key": visible_key, "path": "same"}]
@@ -1089,6 +1090,8 @@ func _build_plex_interface() -> void:
 	plex_panel.visible = false
 
 func _clear_plex_list() -> void:
+	playback_status = null
+	playback_requesting = false
 	tv_thumb_queue.clear()
 	tv_thumb_button = null
 	page_preloading = false
@@ -2332,50 +2335,106 @@ func _artwork_profile_report() -> String:
 	return "\nSelected covers: %d | Backgrounds: %d | Episode thumbnails: %d" % [counts["cover"], counts["background"], counts["episode"]]
 
 var playback_status: Label
+var playback_requesting := false
 
-func _play_selected_media(key: String, trailer: bool) -> void:
-	var status := playback_status
-	if not is_instance_valid(status) or not key.is_valid_int():
-		return
-	if not Engine.has_singleton("RetroRentalVault"):
-		status.text = "Native playback is available in the Android app."
-		return
-	status.text = "Finding trailer…" if trailer else "Preparing playback…"
-	var server: String = plex.server_url
-	var token: String = plex.server_token
-	var result: Array = await plex._request(server + "/library/metadata/" + key + "?includeExtras=1", HTTPClient.METHOD_GET, token)
-	if not is_instance_valid(status) or status != playback_status or plex_screen not in ["detail", "store_detail", "tv_episode"] or server != plex.server_url or token != plex.server_token:
-		return
-	if not result[0] or not result[1] is Dictionary:
-		status.text = "Unable to retrieve playback information from Plex."
-		return
-	var container: Dictionary = result[1].get("MediaContainer", {})
-	var entries: Array = container.get("Metadata", [])
+func _playback_caption(item: Dictionary, trailer: bool) -> String:
+	var title := str(item.get("title", "")).strip_edges()
+	if title.is_empty():
+		title = "Retro Rental"
+	if trailer:
+		return title + " — Trailer" if not title.to_lower().contains("trailer") else title
+	if str(item.get("type", "")) == "episode":
+		var series := str(item.get("grandparentTitle", "")).strip_edges()
+		if not series.is_empty():
+			var season := int(item.get("parentIndex", 0))
+			var episode := int(item.get("index", 0))
+			var number := "  S%02dE%02d" % [season, episode] if episode > 0 else ""
+			return series + number + " — " + title
+	return title
+
+func _playback_sources(container: Dictionary, trailer: bool) -> Array[Dictionary]:
+	var entries = container.get("Metadata", [])
+	var sources: Array[Dictionary] = []
+	if not entries is Array or entries.is_empty() or not entries[0] is Dictionary:
+		return sources
+	var item: Dictionary = entries[0]
 	var candidates: Array = []
-	if not entries.is_empty() and entries[0] is Dictionary:
-		var item: Dictionary = entries[0]
-		if trailer:
-			var extras = item.get("Extras", {})
-			if extras is Dictionary:
-				for extra in extras.get("Metadata", []):
-					if extra is Dictionary and (str(extra.get("subtype", "")).to_lower() == "trailer" or str(extra.get("extraType", "")) == "1"):
-						candidates.append(extra)
-		else:
-			candidates.append(item)
+	if trailer:
+		var extras = item.get("Extras", {})
+		if extras is Dictionary and extras.get("Metadata", []) is Array:
+			for extra in extras.get("Metadata", []):
+				if extra is Dictionary and (str(extra.get("subtype", "")).to_lower() == "trailer" or str(extra.get("extraType", "")) == "1"):
+					candidates.append(extra)
+	else:
+		candidates.append(item)
+	var seen := {}
 	for candidate in candidates:
-		for media in candidate.get("Media", []):
-			if not media is Dictionary:
+		var media_entries = candidate.get("Media", [])
+		if not media_entries is Array:
+			continue
+		for media in media_entries:
+			if not media is Dictionary or not media.get("Part", []) is Array:
 				continue
 			for part in media.get("Part", []):
 				if not part is Dictionary:
 					continue
 				var path := str(part.get("key", ""))
-				if not path.begins_with("/library/parts/") or ".." in path or "?" in path or "#" in path or "\r" in path or "\n" in path:
+				# Keep the existing same-server direct-play allowlist and header-only token.
+				if not path.begins_with("/library/parts/") or ".." in path or "?" in path or "#" in path or "\r" in path or "\n" in path or seen.has(path):
 					continue
-				var player = Engine.get_singleton("RetroRentalVault")
-				if player.playMedia(server + path, token):
-					status.text = ""
-					return
+				seen[path] = true
+				var caption: String = _playback_caption(candidate, trailer)
+				if trailer and str(candidate.get("title", "")).strip_edges().is_empty():
+					caption = _playback_caption(item, true)
+				sources.append({"path": path, "title": caption})
+	return sources
+
+func _test_playback_sources() -> void:
+	var sample := {"Metadata": [{"title": "Example", "type": "movie", "Media": [
+		{"Part": [{"key": "/library/parts/1/file.mp4"}, {"key": "/library/parts/1/file.mp4"},
+			{"key": "https://example.com/video"}, {"key": "/library/parts/../private"}, {"key": "/library/parts/2?token=invalid"}]}],
+		"Extras": {"Metadata": [
+			{"title": "Behind the scenes", "subtype": "featurette", "Media": [{"Part": [{"key": "/library/parts/3/extra.mp4"}]}]},
+			{"title": "Official preview", "subtype": "trailer", "Media": [{"Part": [{"key": "/library/parts/4/trailer.mp4"}]}]}
+		]}}]}
+	var movies := _playback_sources(sample, false)
+	assert(movies.size() == 1 and movies[0]["path"] == "/library/parts/1/file.mp4" and movies[0]["title"] == "Example", "Direct playback source safety or title changed")
+	var trailers := _playback_sources(sample, true)
+	assert(trailers.size() == 1 and trailers[0]["path"] == "/library/parts/4/trailer.mp4" and trailers[0]["title"] == "Official preview — Trailer", "Trailer caption or selection changed")
+	assert(_playback_caption({"title": "Pilot", "type": "episode", "grandparentTitle": "Example Series", "parentIndex": 1, "index": 2}, false) == "Example Series  S01E02 — Pilot", "Episode caption missing")
+	assert(_playback_sources({"Metadata": null}, false).is_empty(), "Malformed metadata must not launch playback")
+	print("RETRO_RENTAL_PLAYBACK_SOURCES_OK")
+
+func _play_selected_media(key: String, trailer: bool) -> void:
+	var status := playback_status
+	if playback_requesting or not is_instance_valid(status) or not key.is_valid_int():
+		return
+	if not Engine.has_singleton("RetroRentalVault"):
+		status.text = "Native playback is available in the Android app."
+		return
+	playback_requesting = true
+	status.text = "Finding trailer…" if trailer else "Preparing playback…"
+	var server: String = plex.server_url
+	var token: String = plex.server_token
+	var result: Array = await plex._request(server + "/library/metadata/" + key + "?includeExtras=1", HTTPClient.METHOD_GET, token)
+	if not is_instance_valid(status) or status != playback_status:
+		return
+	playback_requesting = false
+	if plex_screen not in ["detail", "store_detail", "tv_episode"] or server != plex.server_url or token != plex.server_token:
+		return
+	if not result[0] or not result[1] is Dictionary:
+		status.text = "Unable to retrieve playback information from Plex."
+		return
+	var container = result[1].get("MediaContainer", {})
+	if not container is Dictionary:
+		status.text = "Unable to retrieve playback information from Plex."
+		return
+	var player = Engine.get_singleton("RetroRentalVault")
+	for source in _playback_sources(container, trailer):
+		var opened: bool = player.playMediaWithTitle(server + source["path"], token, source["title"]) if player.has_method("playMediaWithTitle") else player.playMedia(server + source["path"], token)
+		if opened:
+			status.text = ""
+			return
 	status.text = "No locally playable trailer is available from Plex." if trailer else "No compatible direct-play media was found."
 
 

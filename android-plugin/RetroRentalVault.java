@@ -1,4 +1,4 @@
-package com.shawnmcdonald.retrorental;
+package com.svenblitz.retrorental;
 
 import android.app.Activity;
 import android.security.keystore.KeyGenParameterSpec;
@@ -26,35 +26,37 @@ public final class RetroRentalVault extends GodotPlugin {
     public RetroRentalVault(Godot godot) { super(godot); }
     @Override public String getPluginName() { return "RetroRentalVault"; }
 
+    private final java.util.concurrent.atomic.AtomicBoolean playbackOpen =
+            new java.util.concurrent.atomic.AtomicBoolean();
+
     @UsedByGodot public boolean playMedia(String url, String token) {
+        return playMediaWithTitle(url, token, "Retro Rental");
+    }
+
+    @UsedByGodot public boolean playMediaWithTitle(String url, String token, String title) {
         Activity activity = getActivity();
-        if (activity == null || url == null || token == null) return false;
+        if (activity == null || activity.isFinishing() || activity.isDestroyed() ||
+                url == null || token == null || token.isEmpty()) return false;
         android.net.Uri uri = android.net.Uri.parse(url);
         if (!"http".equals(uri.getScheme()) && !"https".equals(uri.getScheme())) return false;
+        if (uri.getHost() == null || !playbackOpen.compareAndSet(false, true)) return false;
         activity.runOnUiThread(() -> {
-            android.app.Dialog dialog = new android.app.Dialog(activity, android.R.style.Theme_Material_NoActionBar_Fullscreen);
-            android.widget.VideoView video = new android.widget.VideoView(activity);
-            android.widget.FrameLayout frame = new android.widget.FrameLayout(activity);
-            frame.setBackgroundColor(android.graphics.Color.BLACK);
-            android.widget.FrameLayout.LayoutParams params = new android.widget.FrameLayout.LayoutParams(-1, -1, android.view.Gravity.CENTER);
-            frame.addView(video, params);
-            dialog.setContentView(frame);
-            android.widget.MediaController controls = new android.widget.MediaController(activity);
-            controls.setAnchorView(video);
-            video.setMediaController(controls);
-            java.util.HashMap<String, String> headers = new java.util.HashMap<>();
-            headers.put("X-Plex-Token", token);
-            dialog.setOnDismissListener(d -> video.stopPlayback());
-            video.setOnErrorListener((mp, what, extra) -> {
-                android.widget.Toast.makeText(activity, "Playback unavailable. This format may require transcoding.", android.widget.Toast.LENGTH_LONG).show();
-                dialog.dismiss();
-                return true;
-            });
-            video.setOnCompletionListener(mp -> dialog.dismiss());
-            dialog.show();
-            video.setVideoURI(uri, headers);
-            video.requestFocus();
-            video.start();
+            if (activity.isFinishing() || activity.isDestroyed()) {
+                playbackOpen.set(false);
+                return;
+            }
+            RetroRentalPlayer player = null;
+            try {
+                player = new RetroRentalPlayer(activity, uri, token, title, () -> playbackOpen.set(false));
+                player.open();
+            } catch (RuntimeException ignored) {
+                try {
+                    if (player != null) player.dismiss();
+                } finally {
+                    playbackOpen.set(false);
+                    android.widget.Toast.makeText(activity, "Unable to open playback.", android.widget.Toast.LENGTH_LONG).show();
+                }
+            }
         });
         return true;
     }

@@ -46,6 +46,22 @@ or Halcyon dependency. This is a startup/input test, not the full rental store.
 - Touch, TV remote and controller navigation, automatic store preparation,
   Plex session storage and APK signing are unchanged.
 
+## Native playback (phase-2-plex)
+
+- The Android player now uses Retro Rental's own fullscreen controls, not the
+  platform MediaController popup. Seek with the timeline (TV D-pad changes
+  the focused timeline in ten-second increments), rewind ten seconds, skip
+  thirty seconds, play/pause, or select **Exit playback**.
+- Tap the video or press a D-pad direction/Select to reveal the controls.
+  They hide after five seconds of uninterrupted playing; paused, loading
+  and error states keep controls available. Back, controller B or Exit
+  playback dismiss the player and return to the title details.
+- Media keys and controller Start toggle playback, shoulder buttons skip,
+  and controller A activates a focused button. Playback retains the existing
+  native direct-play decoder and Plex authentication headers. Unsupported
+  codecs, audio/subtitle selection and server-side transcode/resume remain
+  separate future work.
+
 ## Device settings (phase-2-plex)
 
 - Open Settings from the title menu, the store's touch toolbar, or controller
@@ -127,7 +143,7 @@ plugin; no replacement MainActivity.java is needed now.
 .\adb.exe connect SHIELD_IP:5555
 .\adb.exe devices
 .\adb.exe install -r "C:\path\to\retro-rental-debug.apk"
-.\adb.exe shell monkey -p com.shawnmcdonald.retrorental -c android.intent.category.LEANBACK_LAUNCHER 1
+.\adb.exe shell monkey -p com.svenblitz.retrorental -c android.intent.category.LEANBACK_LAUNCHER 1
 ```
 
 Accept the debugging authorization on the TV. Confirm the Shield is listed as
@@ -188,6 +204,14 @@ The Phase 2 workflow now uses the permanent private signing keystore stored in
 the repository Actions secret `RETRO_RENTAL_KEYSTORE_BASE64`. The Android
 version code increases with each new Actions run, and CI verifies the APK
 signature against that keystore. Keep the keystore backed up privately.
+
+The current Android package ID is `com.svenblitz.retrorental`. This is a new
+application identity: Android installs it alongside earlier builds that used
+the previous package ID. Sign in to Plex and populate the cache once in the
+new installation. Device settings and the encrypted Plex session from the old
+installation cannot be transferred automatically. After confirming the new app
+works, uninstall the old one if desired to reclaim its storage. The new package
+continues using the same permanent signing keystore for future updates.
 
 When switching from a previous disposable-key APK, a one-time uninstall may
 be necessary; this deletes the old local Plex connection and artwork. After
