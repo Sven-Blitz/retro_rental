@@ -1,10 +1,11 @@
 extends RefCounted
-## Build store sections from Plex metadata without altering the server.
+## Organize physical shelves by Plex collections and primary genre.
 func build(inventory: Array, collections: Array) -> Array:
 	var sections: Array = []
 	var movies: Array = []
 	var shows: Array = []
 	var genres: Dictionary = {}
+	var assigned: Dictionary = {}
 	for item in inventory:
 		if not item is Dictionary:
 			continue
@@ -12,50 +13,42 @@ func build(inventory: Array, collections: Array) -> Array:
 			shows.append(item)
 		else:
 			movies.append(item)
+	# Explicit Plex collections take precedence over genre shelves.
+	var groups: Array = collections.duplicate()
+	groups.sort_custom(func(a, b): return str(a.get("title", "")).naturalnocasecmp_to(str(b.get("title", ""))) < 0)
+	var movie_keys: Dictionary = {}
+	for item in movies:
+		movie_keys[str(item.get("ratingKey", ""))] = item
+	for group in groups:
+		if not group is Dictionary or not group.get("items") is Array:
+			continue
+		var members: Array = []
+		for item in group["items"]:
+			if not item is Dictionary:
+				continue
+			var key := str(item.get("ratingKey", ""))
+			if not key.is_empty() and movie_keys.has(key) and not assigned.has(key):
+				members.append(movie_keys[key])
+				assigned[key] = true
+		if not members.is_empty():
+			sections.append({"title": str(group.get("title", "Collection")).to_upper(), "items": members})
+	for item in movies:
+		if assigned.has(str(item.get("ratingKey", ""))):
+			continue
+		var name := "OTHER MOVIES"
 		for genre in item.get("Genre", []):
 			if genre is Dictionary:
-				var name := str(genre.get("tag", "")).strip_edges()
-				if not name.is_empty():
-					if not genres.has(name):
-						genres[name] = []
-					genres[name].append(item)
-	if not movies.is_empty():
-		sections.append({"title": "ALL MOVIES", "items": movies})
-		var recent := movies.duplicate()
-		recent.sort_custom(func(a, b): return int(a.get("addedAt", 0)) > int(b.get("addedAt", 0)))
-		sections.append({"title": "RECENTLY ADDED", "items": recent.slice(0, 40)})
-		var releases := movies.duplicate()
-		releases.sort_custom(func(a, b): return str(a.get("originallyAvailableAt", "")) > str(b.get("originallyAvailableAt", "")))
-		sections.append({"title": "NEW RELEASES", "items": releases.slice(0, 40)})
-	if not shows.is_empty():
-		sections.append({"title": "TV SHOWS", "items": shows})
+				var tag := str(genre.get("tag", "")).strip_edges()
+				if not tag.is_empty():
+					name = tag.to_upper()
+					break
+		if not genres.has(name):
+			genres[name] = []
+		genres[name].append(item)
 	var genre_names := genres.keys()
 	genre_names.sort()
 	for genre in genre_names:
-		sections.append({"title": str(genre).to_upper(), "items": genres[genre]})
-	var collection_names: Dictionary = {}
-	for group in collections:
-		if group is Dictionary and group.get("items") is Array and not group["items"].is_empty():
-			var name := str(group.get("title", "Collection"))
-			collection_names[name.to_lower()] = true
-			sections.append({"title": "COLLECTION: " + name, "items": group["items"]})
-	var suggestions: Dictionary = {}
-	var regex := RegEx.new()
-	regex.compile("(?i)^(.*?)(?:\\s*[:\u2013\u2014-]\\s+.+|\\s+(?:[2-9]|[ivx]{2,}))$")
-	for item in movies:
-		var title := str(item.get("title", "")).strip_edges()
-		var found := regex.search(title)
-		if found:
-			var prefix := found.get_string(1).strip_edges()
-			if prefix.length() >= 5:
-				var key := prefix.to_lower()
-				if not suggestions.has(key):
-					suggestions[key] = {"title": prefix, "items": []}
-				suggestions[key]["items"].append(item)
-	var keys := suggestions.keys()
-	keys.sort()
-	for key in keys:
-		var group: Dictionary = suggestions[key]
-		if group["items"].size() >= 2 and not collection_names.has(key):
-			sections.append({"title": "SUGGESTED: " + str(group["title"]), "items": group["items"]})
+		sections.append({"title": genre, "items": genres[genre]})
+	if not shows.is_empty():
+		sections.append({"title": "TV SHOWS", "items": shows})
 	return sections
