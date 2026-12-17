@@ -495,6 +495,7 @@ func load_poster(path: String, request_id: int) -> void:
 		_decode_poster_async(cached, path, request_id, run, poster_run, false)
 		return
 	var req := HTTPRequest.new()
+	req.use_threads = true
 	poster_request = req
 	req.timeout = 10.0
 	req.max_redirects = 0
