@@ -6,6 +6,7 @@ signal message(text: String)
 signal pin_ready(code: String)
 signal servers_ready(servers: Array)
 signal connected(name: String)
+signal server_connection_failed(text: String)
 signal libraries_ready(items: Array)
 signal store_inventory_ready(items: Array, collections: Array, tv_artwork: Array)
 signal store_inventory_preview(items: Array)
@@ -49,6 +50,8 @@ func downloaded_bytes() -> int:
 var cache = preload("res://scripts/plex_cache.gd").new()
 var account_id := ""
 var preferred_server := ""
+var selection_generation := 0
+var pending_library_probe: Array = []
 var storage_warning := ""
 const PAGE_SIZE := 40
 
@@ -63,6 +66,8 @@ func _ready() -> void:
 			file.store_string(client_id)
 
 func cancel() -> void:
+	cancel_server_selection()
+	pending_library_probe.clear()
 	inventory_generation += 1
 	generation += 1
 	token = ""
@@ -203,7 +208,7 @@ func start() -> void:
 
 func discover(run: int) -> void:
 	message.emit("Finding Plex servers…")
-	var reply := await _request("https://plex.tv/api/v2/resources?includeHttps=1&includeRelay=1", HTTPClient.METHOD_GET, token)
+	var reply := await _request("https://plex.tv/api/v2/resources?includeHttps=1&includeRelay=1&includeIPv6=1", HTTPClient.METHOD_GET, token)
 	if run != generation:
 		return
 	if not reply[0] or not reply[1] is Array:
@@ -213,12 +218,8 @@ func discover(run: int) -> void:
 	for resource in reply[1]:
 		if not resource is Dictionary or not "server" in str(resource.get("provides", "")).split(","):
 			continue
-		var candidates: Array = []
-		for connection in resource.get("connections", []):
-			if connection is Dictionary and str(connection.get("uri", "")).begins_with("https://"):
-				candidates.append(connection)
-		candidates.sort_custom(func(a, b): return _rank(a) < _rank(b))
-		servers.append({"id": str(resource.get("clientIdentifier", "")), "name": str(resource.get("name", "Plex server")), "token": str(resource.get("accessToken", "")), "connections": candidates})
+		var server_access = resource.get("accessToken")
+		servers.append({"id": str(resource.get("clientIdentifier", "")), "name": str(resource.get("name", "Plex server")), "token": server_access if server_access is String else "", "connections": _secure_connections(resource.get("connections", []))})
 	if servers.is_empty():
 		message.emit("No Plex servers found. Connect Plex to retry.")
 	else:
@@ -229,39 +230,81 @@ func discover(run: int) -> void:
 					return
 		servers_ready.emit(servers)
 
-func _rank(connection: Dictionary) -> int:
-	if bool(connection.get("relay", false)):
-		return 2
-	return 0 if bool(connection.get("local", false)) else 1
+func _secure_connections(connections) -> Array:
+	var candidates: Array = []
+	if not connections is Array:
+		return candidates
+	for connection in connections:
+		if not connection is Dictionary:
+			continue
+		var uri := str(connection.get("uri", "")).strip_edges().trim_suffix("/")
+		if not uri.begins_with("https://") or uri.length() <= 8 or uri.contains("@") or uri.contains("?") or uri.contains("#"):
+			continue
+		candidates.append({"uri": uri, "rank": 2 if connection.get("relay") == true else (0 if connection.get("local") == true else 1)})
+	candidates.sort_custom(func(a, b): return a["rank"] < b["rank"])
+	var seen := {}
+	return candidates.filter(func(candidate):
+		var uri: String = candidate["uri"]
+		if seen.has(uri):
+			return false
+		seen[uri] = true
+		return true)
+
+func cancel_server_selection() -> void:
+	selection_generation += 1
 
 func select_server(index: int) -> void:
 	if index < 0 or index >= servers.size():
 		return
+	cancel_server_selection()
+	var selection := selection_generation
 	var run := generation
 	var server: Dictionary = servers[index]
+	var access: String = server["token"]
+	var denied := false
+	var unexpected := false
+	var http_status := 0
 	message.emit("Testing secure connections to " + server["name"] + "…")
-	for connection in server["connections"]:
-		var reply := await _request(str(connection["uri"]).trim_suffix("/") + "/", HTTPClient.METHOD_GET, server["token"])
-		if run != generation:
-			return
-		if reply[0]:
-			server_url = str(connection["uri"]).trim_suffix("/")
-			server_token = str(server["token"])
-			var account_scope := account_id if not account_id.is_empty() else token.sha256_text()
-			var server_scope := str(server["id"]) if not str(server["id"]).is_empty() else server_url
-			cache.configure(account_scope + ":" + server_scope)
-			var vault = _vault()
-			storage_warning = ""
-			if vault == null or str(server["id"]).is_empty() or not vault.saveSession(token, str(server["id"])):
-				storage_warning = "Could not save this session securely; a previously saved session may be restored next time."
-			preferred_server = ""
-			connected.emit(server["name"])
-			return
-	if not preferred_server.is_empty():
-		preferred_server = ""
-		servers_ready.emit(servers)
-	else:
-		message.emit("No secure connection succeeded. Check server and network, then retry.")
+	if not access.is_empty():
+		for connection in server["connections"]:
+			# Test the actual library endpoint with the server-scoped token. A
+			# shared account need not have access to a server's landing page.
+			var base: String = connection["uri"]
+			var reply := await _request(base + "/library/sections", HTTPClient.METHOD_GET, access)
+			if run != generation or selection != selection_generation:
+				return
+			if reply[0] and reply[1] is Dictionary and reply[1].get("MediaContainer") is Dictionary:
+				server_url = base
+				server_token = access
+				var account_scope := account_id if not account_id.is_empty() else token.sha256_text()
+				var server_scope := str(server["id"]) if not str(server["id"]).is_empty() else server_url
+				cache.configure(account_scope + ":" + server_scope)
+				var vault = _vault()
+				storage_warning = ""
+				if vault == null or str(server["id"]).is_empty() or not vault.saveSession(token, str(server["id"])):
+					storage_warning = "Could not save this session securely; a previously saved session may be restored next time."
+				preferred_server = ""
+				pending_library_probe = reply
+				connected.emit(server["name"])
+				return
+			var code: int = reply[2]
+			if code != 0:
+				http_status = code
+			denied = denied or code in [401, 403]
+			unexpected = unexpected or bool(reply[0]) or code in [301, 302, 303, 307, 308, 404]
+	preferred_server = ""
+	var reason := "None of its secure routes responded. Check that Plex can open it, then retry."
+	if access.is_empty():
+		reason = "Plex didn't give Retro Rental a server access token."
+	elif server["connections"].is_empty():
+		reason = "Plex didn't advertise a secure connection for this server."
+	elif denied:
+		reason = "The server declined access to its libraries (401 or 403)."
+	elif unexpected:
+		reason = "The server returned an unexpected library response."
+	elif http_status != 0:
+		reason = "The library request failed (HTTP %d)." % http_status
+	server_connection_failed.emit("Couldn't open " + server["name"] + ". " + reason)
 
 func invalidate_browse() -> void:
 	browse_generation += 1
@@ -273,7 +316,10 @@ func load_libraries() -> void:
 	if server_url.is_empty():
 		browse_error.emit("No server is connected. Reconnect Plex.")
 		return
-	var reply := await _cached_metadata("/library/sections")
+	var reply := pending_library_probe
+	pending_library_probe = []
+	if reply.is_empty():
+		reply = await _cached_metadata("/library/sections")
 	if run != generation or request_id != browse_generation:
 		return
 	if not reply[0] or not reply[1] is Dictionary or not reply[1].get("MediaContainer") is Dictionary:

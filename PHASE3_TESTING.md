@@ -75,3 +75,13 @@ playback, Plex connection, store controls, and download settings are unchanged.
 - In **Settings → Store atmosphere → Store music**, test Off, Low, and Medium,
   saving and relaunching. Music should pause in Settings, on detail screens,
   during playback, and in the background.
+
+
+## Shared Plex server
+- Use a Plex account that can open another person's movie or TV library in the
+  official Plex app. In Retro Rental open **Manage Plex & storage → Change
+  server**, pick the shared server, then open a title from one of its libraries.
+- With direct remote access unavailable, repeat with Plex Relay enabled and
+  verify library loading. Test playback separately.
+- If a server is unreachable, confirm its error is shown without needing to
+  sign in again. Press Back and verify your existing store still opens.

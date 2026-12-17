@@ -262,6 +262,10 @@ func _ready() -> void:
 	_apply_device_preferences()
 	_update_diagnostics()
 	if "--smoke-test" in OS.get_cmdline_user_args():
+		var shared_plex_test = preload("res://tests/shared_plex_connection.gd").new()
+		add_child(shared_plex_test)
+		await shared_plex_test.run()
+		shared_plex_test.queue_free()
 		_test_cache()
 		var fixture_items: Array = []
 		for i in range(400):
@@ -1213,6 +1217,7 @@ func _build_plex_interface() -> void:
 	plex.message.connect(_plex_message)
 	plex.pin_ready.connect(_plex_pin)
 	plex.servers_ready.connect(_plex_servers)
+	plex.server_connection_failed.connect(_plex_server_connection_failed)
 	plex.connected.connect(_plex_connected)
 	plex.libraries_ready.connect(_libraries_for_store)
 	plex.store_inventory_ready.connect(_store_inventory_ready)
@@ -1411,6 +1416,9 @@ func _logout() -> void:
 
 func _plex_message(text: String) -> void:
 	plex_text.text = text
+	if text.begins_with("Testing secure connections"):
+		_clear_plex_list()
+		return
 	if load_phase == "reconnect":
 		if text.begins_with("Restoring") or text.begins_with("Finding") or text.begins_with("Testing"):
 			return
@@ -1453,7 +1461,22 @@ func _plex_servers(items: Array) -> void:
 		if i == 0:
 			button.grab_focus()
 
+func _plex_server_connection_failed(reason: String) -> void:
+	if plex_screen == "beta_servers":
+		_show_beta_servers()
+	else:
+		_plex_servers(plex.servers)
+	plex_text.text = reason
+
 func _plex_connected(server_name: String) -> void:
+	if plex_screen == "beta_servers":
+		_reset_phase3_navigation()
+		rental_keys.clear()
+		rental_scope = ""
+		full_store.set_rental_count(0)
+		full_store_session = false
+		beta_items.clear()
+		beta_neighbors.clear()
 	_load_libraries()
 
 func _browse_button(text: String, action: Callable, parent: Container = null) -> Button:
@@ -1982,7 +2005,11 @@ func _plex_back() -> void:
 	if plex_screen in ["phase3_hub", "phase3_search", "phase3_checkout"] or (plex_screen == "continue_watching" and not phase3_entry.is_empty()):
 		_phase3_back()
 		return
-	if plex_screen in ["continue_watching", "beta_manage", "beta_libraries", "beta_servers"]:
+	if plex_screen == "beta_servers":
+		plex.cancel_server_selection()
+		_show_beta_manage()
+		return
+	if plex_screen in ["continue_watching", "beta_manage", "beta_libraries"]:
 		_beta_return_menu()
 		return
 	if beta_continue_origin:
@@ -3261,13 +3288,6 @@ func _show_beta_servers() -> void:
 		_browse_button(str(plex.servers[i]["name"]), _beta_switch_server.bind(i))
 
 func _beta_switch_server(index: int) -> void:
-	_reset_phase3_navigation()
-	rental_keys.clear()
-	rental_scope = ""
-	full_store.set_rental_count(0)
-	full_store_session = false
-	beta_items.clear()
-	beta_neighbors.clear()
 	plex.select_server(index)
 
 func _show_beta_libraries() -> void:
