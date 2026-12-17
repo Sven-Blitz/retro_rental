@@ -12,7 +12,8 @@ var full_queue: Array = []
 var full_request_id := -1
 var full_request_key := -1
 const FULL_POSTER_CONCURRENCY := 50
-const DISPLAY_POSTER_CONCURRENCY := 4
+const DISPLAY_POSTER_CONCURRENCY := 16
+const BACKGROUND_POSTER_CONCURRENCY := 8
 var tv_list_stack: Array[Dictionary] = []
 var tv_list_items: Array = []
 var tv_list_title := ""
@@ -1196,7 +1197,7 @@ func _smoke_poster(request_id: int, image: Image) -> void:
 		smoke_poster_seen = true
 
 func _ensure_full_workers() -> void:
-	var limit := FULL_POSTER_CONCURRENCY if load_phase == "artwork" else DISPLAY_POSTER_CONCURRENCY
+	var limit := _poster_worker_limit()
 	while full_workers.size() < limit:
 		var index := full_workers.size()
 		var worker = preload("res://scripts/plex_service.gd").new()
@@ -1270,7 +1271,7 @@ func _full_next_poster() -> void:
 		_check_loading_complete()
 		return
 	_ensure_full_workers()
-	var limit := FULL_POSTER_CONCURRENCY if load_phase == "artwork" else DISPLAY_POSTER_CONCURRENCY
+	var limit := _poster_worker_limit()
 	for i in range(mini(full_workers.size(), limit)):
 		if not full_worker_jobs[i].is_empty():
 			continue
@@ -1612,3 +1613,13 @@ func _play_selected_media(key: String, trailer: bool) -> void:
 					status.text = ""
 					return
 	status.text = "No locally playable trailer is available from Plex." if trailer else "No compatible direct-play media was found."
+
+
+func _poster_worker_limit() -> int:
+	match load_phase:
+		"artwork":
+			return FULL_POSTER_CONCURRENCY
+		"display":
+			return DISPLAY_POSTER_CONCURRENCY
+		_:
+			return BACKGROUND_POSTER_CONCURRENCY
