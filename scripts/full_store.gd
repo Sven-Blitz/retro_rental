@@ -287,6 +287,8 @@ func show_catalog(sections: Array) -> void:
 	_add_store_lighting()
 	_add_shelf_details()
 	_add_retail_finishes()
+	_add_architectural_surfaces(back_z, depth)
+	_build_featured_posters()
 	if rack_count > 0:
 		_rack_meshes()
 	# Blue end panels on both ends of every freestanding rack.
@@ -410,6 +412,11 @@ func _refresh_window() -> void:
 		var bay: int = wanted[pool_bay] if pool_bay < wanted.size() else 0
 		pool_keys[n] = bay * SLOTS_PER_BAY + slot if valid else -1
 		var material: StandardMaterial3D = covers[n].material_override
+	if featured_materials.has(key):
+		var featured: StandardMaterial3D = featured_materials[key]
+		if featured.albedo_texture == null:
+			featured.albedo_texture = ImageTexture.create_from_image(image)
+			featured.albedo_color = Color.WHITE
 		material.albedo_texture = null
 		material.albedo_color = Color("b9c5dc")
 		if valid:
@@ -833,3 +840,55 @@ func _add_retail_finishes() -> void:
 	_box(Vector3(0.9, 0.12, 0.65), Vector3(17.1, 2.2, 12.0), Color("30343b"))
 	_box(Vector3(0.72, 0.08, 0.42), Vector3(17.1, 2.3, 12.0), Color("bcb6a7"))
 	_store_sign("WELCOME TO RETRO RENTAL", Vector3(0, 5.35, FRONT_Z - 0.18), PI, 36)
+
+var featured_materials: Dictionary = {}
+
+func _build_featured_posters() -> void:
+	featured_materials.clear()
+	var candidates: Array[Dictionary] = []
+	for bay in range(bays.size()):
+		var items: Array = bays[bay]["items"]
+		for slot in range(items.size()):
+			var item: Dictionary = items[slot]
+			if str(item.get("type", "")) == "movie" and not str(item.get("thumb", "")).is_empty():
+				candidates.append({"key": bay * SLOTS_PER_BAY + slot, "item": item})
+	candidates.sort_custom(func(a, b): return int(a["item"].get("addedAt", 0)) > int(b["item"].get("addedAt", 0)))
+	for i in range(mini(4, candidates.size())):
+		var x: float = -13.0 + float(i) * 8.5
+		var location := Vector3(x, 2.8, FRONT_Z - 0.28)
+		_box(Vector3(2.6, 3.7, 0.16), location, Color("efbd56"))
+		_box(Vector3(2.42, 3.52, 0.18), location + Vector3(0, 0, -0.07), Color("142541"))
+		var mesh := QuadMesh.new()
+		mesh.size = Vector2(2.2, 3.3)
+		var material := StandardMaterial3D.new()
+		material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		material.albedo_color = Color("244a80")
+		var poster := MeshInstance3D.new()
+		poster.mesh = mesh
+		poster.material_override = material
+		poster.position = location + Vector3(0, 0, -0.18)
+		poster.rotation.y = PI
+		geometry.add_child(poster)
+		featured_materials[int(candidates[i]["key"])] = material
+		_store_sign("FEATURED", location + Vector3(0, 2.04, -0.2), PI, 28)
+
+func _add_architectural_surfaces(back_z: float, depth: float) -> void:
+	# Repeated ceiling tile seams and wall pilasters use shared meshes.
+	var seams_x: Array[Vector3] = []
+	var seams_z: Array[Vector3] = []
+	var pilasters: Array[Vector3] = []
+	var kickplates: Array[Vector3] = []
+	for x in range(-42, 43, 4):
+		seams_x.append(Vector3(float(x), 8.105, (FRONT_Z + back_z) * 0.5))
+	for row in range(int(depth / 4.0)):
+		var z: float = back_z + 2.0 + float(row) * 4.0
+		seams_z.append(Vector3(0, 8.105, z))
+	for row in range(int(depth / 8.0)):
+		var z: float = back_z + 4.0 + float(row) * 8.0
+		for side in [-1.0, 1.0]:
+			pilasters.append(Vector3(float(side) * (ROOM_HALF_WIDTH - 0.16), 4.1, z))
+			kickplates.append(Vector3(float(side) * (ROOM_HALF_WIDTH - 0.18), 0.24, z))
+	_repeat_fixture(Vector3(0.045, 0.025, depth), seams_x, Color("b5bdc8"))
+	_repeat_fixture(Vector3(ROOM_HALF_WIDTH * 2.0, 0.025, 0.045), seams_z, Color("b5bdc8"))
+	_repeat_fixture(Vector3(0.12, 8.0, 0.14), pilasters, Color("c9d1dc"))
+	_repeat_fixture(Vector3(0.16, 0.35, 0.22), kickplates, Color("30343b"))
