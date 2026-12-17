@@ -198,10 +198,11 @@ func _ready() -> void:
 	if "--smoke-test" in OS.get_cmdline_user_args():
 		_test_cache()
 		var fixture_items: Array = []
-		for i in range(80):
+		for i in range(400):
 			fixture_items.append({"title": "Test Movie " + str(i), "type": "movie", "_library_type": "movie", "ratingKey": str(i), "Genre": [{"tag": "Action"}], "addedAt": i, "originallyAvailableAt": "2024-01-01"})
 		var sections: Array = preload("res://scripts/store_catalog.gd").new().build(fixture_items, [{"title": "Test Collection", "items": fixture_items.slice(0, 3)}])
-		assert(sections.size() >= 5, "Store catalog did not create movie, recent, genre and collection sections")
+		assert(sections.size() == 2, "Store catalog must contain only collection and genre sections")
+		assert(sections[0]["items"].size() == 3 and sections[1]["items"].size() == 397, "Collection titles must not be duplicated in genre shelves")
 		full_store.show_catalog(sections)
 		assert(full_store.active and full_store.bays.size() > 4, "Full catalog did not create the required racks")
 		assert(full_store.covers.size() == full_store.bays.size() * full_store.SLOTS_PER_BAY and full_store.rack_count <= full_store.rack_rows * full_store.RACK_COLUMNS, "Rack count or resident poster pool is wrong")
