@@ -2355,6 +2355,15 @@ func _playback_caption(item: Dictionary, trailer: bool) -> String:
 func _safe_media_path(path: String, prefix: String) -> bool:
 	if not path.begins_with(prefix) or path.length() <= prefix.length():
 		return false
+	# Plex external subtitle keys are numeric resources; accept no encoded
+	# alternate path forms (URI decoding differs across Godot versions).
+	if prefix == "/library/streams/":
+		var id := path.trim_prefix(prefix)
+		return id.is_valid_int() and id.to_int() > 0 and str(id.to_int()) == id
+	var lowered := path.to_lower()
+	for encoded in ["%2e", "%2f", "%5c", "%3f", "%23", "%0d", "%0a", "%25"]:
+		if encoded in lowered:
+			return false
 	var decoded := path.uri_decode()
 	return not (".." in decoded or "?" in decoded or "#" in decoded or "\r" in decoded or "\n" in decoded or "\\" in decoded)
 

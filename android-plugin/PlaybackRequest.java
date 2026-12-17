@@ -80,6 +80,11 @@ final class PlaybackRequest {
 
     private static boolean safePath(String path, String prefix) {
         if (!path.startsWith(prefix) || path.length() <= prefix.length()) return false;
+        if ("/library/streams/".equals(prefix))
+            return path.substring(prefix.length()).matches("[1-9][0-9]*");
+        String lowered = path.toLowerCase(java.util.Locale.ROOT);
+        for (String encoded : new String[]{"%2e", "%2f", "%5c", "%3f", "%23", "%0d", "%0a", "%25"})
+            if (lowered.contains(encoded)) return false;
         String decoded = Uri.decode(path);
         return !decoded.contains("..") && !decoded.contains("?") && !decoded.contains("#") &&
                 !decoded.contains("\\") && !decoded.contains("\r") && !decoded.contains("\n");
