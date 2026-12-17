@@ -288,6 +288,7 @@ func show_catalog(sections: Array) -> void:
 	_add_shelf_details()
 	_add_retail_finishes()
 	_add_architectural_surfaces(back_z, depth)
+	_add_entrance_finish()
 	_build_featured_posters()
 	if rack_count > 0:
 		_rack_meshes()
@@ -854,7 +855,7 @@ func _build_featured_posters() -> void:
 				candidates.append({"key": bay * SLOTS_PER_BAY + slot, "item": item})
 	candidates.sort_custom(func(a, b): return int(a["item"].get("addedAt", 0)) > int(b["item"].get("addedAt", 0)))
 	for i in range(mini(4, candidates.size())):
-		var x: float = -13.0 + float(i) * 8.5
+		var x: float = [-16.0, -8.0, 8.0, 16.0][i]
 		var location := Vector3(x, 2.8, FRONT_Z - 0.28)
 		_box(Vector3(2.6, 3.7, 0.16), location, Color("efbd56"))
 		_box(Vector3(2.42, 3.52, 0.18), location + Vector3(0, 0, -0.07), Color("142541"))
@@ -870,6 +871,7 @@ func _build_featured_posters() -> void:
 		poster.rotation.y = PI
 		geometry.add_child(poster)
 		featured_materials[int(candidates[i]["key"])] = material
+		_box(Vector3(2.75, 0.12, 0.28), location + Vector3(0, 1.92, -0.12), Color("efbd56"), true)
 		_store_sign("FEATURED", location + Vector3(0, 2.04, -0.2), PI, 28)
 
 func _add_architectural_surfaces(back_z: float, depth: float) -> void:
@@ -892,3 +894,23 @@ func _add_architectural_surfaces(back_z: float, depth: float) -> void:
 	_repeat_fixture(Vector3(ROOM_HALF_WIDTH * 2.0, 0.025, 0.045), seams_z, Color("b5bdc8"))
 	_repeat_fixture(Vector3(0.12, 8.0, 0.14), pilasters, Color("c9d1dc"))
 	_repeat_fixture(Vector3(0.16, 0.35, 0.22), kickplates, Color("30343b"))
+
+func _add_entrance_finish() -> void:
+	# Keep the entire eight-unit doorway clear of advertising.
+	for x in [-3.85, 0.0, 3.85]:
+		_box(Vector3(0.14, 4.4, 0.16), Vector3(float(x), 2.2, FRONT_Z - 0.22), Color("b8c4d0"))
+	for x in [-1.95, 1.95]:
+		var center := Vector3(float(x), 2.65, FRONT_Z - 0.19)
+		_box(Vector3(3.55, 2.65, 0.08), center, Color("303f53"))
+		_box(Vector3(3.38, 2.48, 0.09), center + Vector3(0, 0, -0.06), Color("506b85"))
+		_box(Vector3(3.38, 0.045, 0.10), center + Vector3(0, 0.92, -0.12), Color("a7bacb"))
+		_box(Vector3(3.38, 0.045, 0.10), center + Vector3(0, -0.92, -0.12), Color("a7bacb"))
+		_box(Vector3(3.55, 0.17, 0.16), Vector3(float(x), 0.18, FRONT_Z - 0.24), Color("b8c4d0"))
+	_box(Vector3(8.15, 0.12, 0.24), Vector3(0, 4.48, FRONT_Z - 0.23), Color("efbd56"))
+	_box(Vector3(8.15, 0.07, 0.28), Vector3(0, 4.59, FRONT_Z - 0.23), Color("fff1cf"), true)
+	# Framed storefront wall panels, outside the poster and door areas.
+	for x in [-29.0, 29.0]:
+		_box(Vector3(10.0, 3.8, 0.14), Vector3(float(x), 2.5, FRONT_Z - 0.15), Color("244a80"))
+		_box(Vector3(9.7, 3.5, 0.16), Vector3(float(x), 2.5, FRONT_Z - 0.24), Color("142541"))
+		_store_sign("YOUR NEIGHBORHOOD VIDEO STORE", Vector3(float(x), 2.75, FRONT_Z - 0.36), PI, 24)
+		_store_sign("MOVIES  •  TV  •  COLLECTIONS", Vector3(float(x), 2.05, FRONT_Z - 0.36), PI, 20)
