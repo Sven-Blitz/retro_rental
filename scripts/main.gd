@@ -21,6 +21,97 @@ var preload_done := 0
 var preload_failed: Array[String] = []
 var fallback_paths: Dictionary = {}
 var loading_bar: ProgressBar
+var download_overlay: PanelContainer
+var download_progress: ProgressBar
+var download_status: Label
+var download_stats: Label
+var download_cancel: Button
+var download_started: int = 0
+var download_baseline: int = 0
+var download_last_bytes: int = 0
+var download_last_tick: int = 0
+var download_rate: float = 0.0
+
+func _transfer_total() -> int:
+	var total: int = plex.downloaded_bytes()
+	for worker in full_workers:
+		total += worker.downloaded_bytes()
+	return total
+
+func _begin_download_stats() -> void:
+	download_started = Time.get_ticks_msec()
+	download_last_tick = download_started
+	download_baseline = _transfer_total()
+	download_last_bytes = 0
+	download_rate = 0.0
+
+func _refresh_download_overlay() -> void:
+	if download_overlay == null:
+		return
+	var active := plex_panel.visible and load_phase in ["catalog", "artwork", "display"]
+	if not active:
+		download_overlay.hide()
+		return
+	if not download_overlay.visible:
+		download_overlay.show()
+		download_cancel.grab_focus()
+	var now := Time.get_ticks_msec()
+	var received := maxi(0, _transfer_total() - download_baseline)
+	if now - download_last_tick >= 500:
+		download_rate = maxf(0.0, float(received - download_last_bytes) * 1000.0 / float(now - download_last_tick))
+		download_last_bytes = received
+		download_last_tick = now
+	var seconds := maxi(0, int(float(now - download_started) / 1000.0))
+	download_status.text = plex_text.text.split("\n")[0]
+	download_progress.indeterminate = load_phase == "catalog"
+	download_progress.value = loading_bar.value if load_phase != "catalog" else 0.0
+	var count := "Discovering assets…" if load_phase == "catalog" else "%d / %d" % [preload_done, preload_total]
+	download_stats.text = "DOWNLOAD SPEED     %s/s\n\nASSETS PROCESSED     %s\n\nDATA DOWNLOADED     %s\n\nELAPSED TIME     %02d:%02d" % [String.humanize_size(int(download_rate)), count, String.humanize_size(received), int(float(seconds) / 60.0), seconds % 60]
+
+func _build_download_overlay(layer: CanvasLayer) -> void:
+	download_overlay = PanelContainer.new()
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color(0.035, 0.04, 0.075)
+	download_overlay.add_theme_stylebox_override("panel", style)
+	layer.add_child(download_overlay)
+	download_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var margins := MarginContainer.new()
+	for edge in ["left", "right", "top", "bottom"]:
+		margins.add_theme_constant_override("margin_" + edge, 48)
+	download_overlay.add_child(margins)
+	var layout := VBoxContainer.new()
+	layout.alignment = BoxContainer.ALIGNMENT_CENTER
+	layout.add_theme_constant_override("separation", 16)
+	margins.add_child(layout)
+	var heading := Label.new()
+	heading.text = "RETRO RENTAL  /  STOCKING THE SHELVES"
+	heading.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	heading.add_theme_font_size_override("font_size", 34)
+	heading.add_theme_color_override("font_color", Color(1.0, 0.77, 0.38))
+	layout.add_child(heading)
+	download_status = Label.new()
+	download_status.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	download_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	download_status.add_theme_font_size_override("font_size", 24)
+	layout.add_child(download_status)
+	download_progress = ProgressBar.new()
+	download_progress.custom_minimum_size.y = 40
+	download_progress.show_percentage = true
+	var fill := StyleBoxFlat.new()
+	fill.bg_color = Color(0.85, 0.58, 0.19)
+	download_progress.add_theme_stylebox_override("fill", fill)
+	layout.add_child(download_progress)
+	download_stats = Label.new()
+	download_stats.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	download_stats.add_theme_font_size_override("font_size", 25)
+	layout.add_child(download_stats)
+	download_cancel = Button.new()
+	download_cancel.text = "Cancel download"
+	download_cancel.custom_minimum_size.y = 56
+	download_cancel.pressed.connect(_close_plex)
+	layout.add_child(download_cancel)
+	download_overlay.hide()
+
 var full_store_session := false
 var shelf_queue: Array[int] = []
 var page_preloading := false
@@ -480,6 +571,7 @@ func _focus_exit() -> void:
 	status.text = "Select Exit to close Retro Rental."
 
 func _process(delta: float) -> void:
+	_refresh_download_overlay()
 	if pending_store_update:
 		_apply_store_inventory()
 	elapsed += delta
@@ -558,6 +650,7 @@ func _build_plex_interface() -> void:
 	close.custom_minimum_size = Vector2(320, 56)
 	close.pressed.connect(_plex_back)
 	layout.add_child(close)
+	_build_download_overlay(layer)
 	plex_panel.visible = false
 
 func _clear_plex_list() -> void:
@@ -589,6 +682,8 @@ func _open_plex() -> void:
 
 func _close_plex() -> void:
 	load_phase = ""
+	if download_overlay:
+		download_overlay.hide()
 	if loading_bar:
 		loading_bar.visible = false
 	_cancel_full_workers()
@@ -708,6 +803,7 @@ func _libraries_for_store(items: Array) -> void:
 	plex_screen = "store_loading"
 	_clear_plex_list()
 	load_phase = "catalog"
+	_begin_download_stats()
 	loading_bar.visible = false
 	plex_text.text = "Loading your Plex libraries and collections…"
 	_browse_button("Cancel", _close_plex).grab_focus()
@@ -776,6 +872,7 @@ func _loading_failed() -> void:
 
 func _retry_failed_artwork() -> void:
 	_cancel_full_workers()
+	_begin_download_stats()
 	full_queue.clear()
 	full_background.clear()
 	for path in preload_failed:
@@ -827,9 +924,10 @@ func _check_loading_complete() -> void:
 		return
 	if load_phase == "artwork":
 		load_phase = "building"
+		download_overlay.hide()
 		loading_bar.visible = false
 		_clear_plex_list()
-		plex_text.text = "Library cache benchmark complete\n" + _cache_report_text() + "\nArtwork processed: " + str(preload_done) + " / " + str(preload_total)
+		plex_text.text = "Library cache benchmark complete\n" + _cache_report_text() + "\nArtwork processed: " + str(preload_done) + " / " + str(preload_total) + "\nDownloaded this session: " + String.humanize_size(maxi(0, _transfer_total() - download_baseline))
 		_browse_button("Continue to rental store", _prepare_store_display).grab_focus()
 		_browse_button("Cancel", _close_plex)
 	else:
