@@ -11,7 +11,7 @@ var full_stack: Array = []
 var full_queue: Array = []
 var full_request_id := -1
 var full_request_key := -1
-const FULL_POSTER_CONCURRENCY := 70
+const FULL_POSTER_CONCURRENCY := 50
 const DISPLAY_POSTER_CONCURRENCY := 45
 const BACKGROUND_POSTER_CONCURRENCY := 8
 var tv_list_stack: Array[Dictionary] = []
@@ -54,7 +54,7 @@ func _begin_download_stats() -> void:
 func _refresh_download_overlay() -> void:
 	if download_overlay == null:
 		return
-	var active := plex_panel.visible and load_phase in ["catalog", "artwork", "display"]
+	var active := plex_panel.visible and load_phase in ["reconnect", "catalog", "artwork", "building", "display"]
 	if not active:
 		download_overlay.hide()
 		return
@@ -69,9 +69,11 @@ func _refresh_download_overlay() -> void:
 		download_last_tick = now
 	var seconds := maxi(0, int(float(now - download_started) / 1000.0))
 	download_status.text = plex_text.text.split("\n")[0]
-	download_progress.indeterminate = load_phase == "catalog"
-	download_progress.value = loading_bar.value if load_phase != "catalog" else 0.0
-	var count := "Discovering assets…" if load_phase == "catalog" else "%d / %d" % [preload_done, preload_total]
+	download_progress.indeterminate = load_phase in ["reconnect", "catalog", "building"] or (load_phase == "display" and not display_geometry_ready)
+	download_progress.value = loading_bar.value if not download_progress.indeterminate else 0.0
+	var count := "Discovering assets…" if load_phase in ["reconnect", "catalog", "building"] else "%d / %d" % [preload_done, preload_total]
+	if load_phase == "display":
+		count = "%d / %d shelf covers" % [display_done, display_total]
 	download_stats.text = "DOWNLOAD SPEED     %s/s\n\nASSETS PROCESSED     %s\n\nDATA DOWNLOADED     %s\n\nELAPSED TIME     %02d:%02d" % [String.humanize_size(int(download_rate)), count, String.humanize_size(received), int(float(seconds) / 60.0), seconds % 60]
 
 func _build_download_overlay(layer: CanvasLayer) -> void:
@@ -112,13 +114,16 @@ func _build_download_overlay(layer: CanvasLayer) -> void:
 	download_stats.add_theme_font_size_override("font_size", 25)
 	layout.add_child(download_stats)
 	download_cancel = Button.new()
-	download_cancel.text = "Cancel download"
+	download_cancel.text = "Cancel loading"
 	download_cancel.custom_minimum_size.y = 56
 	_brand_button(download_cancel)
 	download_cancel.pressed.connect(_close_plex)
 	layout.add_child(download_cancel)
 	download_overlay.hide()
 
+var display_total := 0
+var display_done := 0
+var display_geometry_ready := false
 var full_store_session := false
 var shelf_queue: Array[int] = []
 var page_preloading := false
@@ -740,8 +745,14 @@ func _close_plex() -> void:
 func _restore_started() -> void:
 	plex_screen = "connect"
 	plex_panel.visible = true
+	load_phase = "reconnect"
+	_begin_download_stats()
+	plex_text.text = "Reconnecting to Plex…"
+	_refresh_download_overlay()
 
 func _restore_problem(text: String) -> void:
+	load_phase = ""
+	download_overlay.hide()
 	plex_text.text = text
 	_clear_plex_list()
 	_browse_button("Retry saved session", plex.restore_session).grab_focus()
@@ -776,6 +787,11 @@ func _logout() -> void:
 
 func _plex_message(text: String) -> void:
 	plex_text.text = text
+	if load_phase == "reconnect":
+		if text.begins_with("Restoring") or text.begins_with("Finding") or text.begins_with("Testing"):
+			return
+		load_phase = ""
+		download_overlay.hide()
 	_clear_plex_list()
 	var retry := Button.new()
 	retry.text = "Connect Plex / Retry"
@@ -785,6 +801,8 @@ func _plex_message(text: String) -> void:
 	retry.grab_focus()
 
 func _plex_pin(code: String) -> void:
+	load_phase = ""
+	download_overlay.hide()
 	plex_text.text = "On your phone or computer, visit https://plex.tv/link\nEnter this code: " + code + "\nWaiting for authorization…"
 	_clear_plex_list()
 	var cancel := Button.new()
@@ -795,6 +813,8 @@ func _plex_pin(code: String) -> void:
 	cancel.grab_focus()
 
 func _plex_servers(items: Array) -> void:
+	load_phase = ""
+	download_overlay.hide()
 	plex_text.text = "Choose a Plex server:"
 	_clear_plex_list()
 	for i in range(items.size()):
@@ -820,6 +840,9 @@ func _browse_button(text: String, action: Callable) -> Button:
 	return button
 
 func _load_libraries() -> void:
+	if not ("--smoke-test" in OS.get_cmdline_user_args()):
+		load_phase = "catalog"
+		_begin_download_stats()
 	plex_screen = "libraries_loading"
 	plex_text.text = "Loading movie and TV libraries…"
 	_clear_plex_list()
@@ -862,6 +885,8 @@ func _store_inventory_ready(items: Array, collections: Array, tv_artwork: Array 
 		return
 	full_sections = preload("res://scripts/store_catalog.gd").new().build(items, collections)
 	if full_sections.is_empty():
+		load_phase = ""
+		download_overlay.hide()
 		plex_text.text = "No movies or TV shows were found in these libraries."
 		return
 	full_stack.clear()
@@ -890,11 +915,12 @@ func _update_loading_progress() -> void:
 		if preload_done % 25 == 0 or preload_done == preload_total:
 			plex_text.text += "\n" + _cache_report_text()
 	elif load_phase == "display":
-		loading_bar.value = 100.0
-		plex_text.text = "Building the store and preparing nearby covers…"
+		loading_bar.value = 100.0 * float(display_done) / float(display_total) if display_total > 0 else 0.0
+		plex_text.text = "Preparing your rental store… %d / %d shelf covers" % [display_done, display_total]
 
 func _loading_failed() -> void:
 	load_phase = "failed"
+	download_overlay.hide()
 	loading_bar.visible = false
 	_clear_plex_list()
 	plex_text.text = str(preload_failed.size()) + " artwork downloads could not be saved or loaded. Check your connection and available device storage.\n" + _cache_report_text()
@@ -933,7 +959,16 @@ func _prepare_store_display() -> void:
 	_browse_button("Cancel loading", _close_plex).grab_focus()
 	loading_bar.visible = true
 	load_phase = "display"
+	display_total = 0
+	display_done = 0
+	display_geometry_ready = false
 	_update_loading_progress()
+	if not ("--smoke-test" in OS.get_cmdline_user_args()):
+		_refresh_download_overlay()
+		await get_tree().process_frame
+		await get_tree().process_frame
+		if load_phase != "display":
+			return
 	full_queue.clear()
 	full_background.clear()
 	full_request_id = -1
@@ -943,6 +978,9 @@ func _prepare_store_display() -> void:
 	full_store.indexing_note = ""
 	full_store.interaction_enabled = false
 	full_store.show_catalog(full_sections)
+	display_total = full_queue.size()
+	display_geometry_ready = true
+	_update_loading_progress()
 	_full_next_poster.call_deferred()
 
 func _check_loading_complete() -> void:
@@ -956,17 +994,15 @@ func _check_loading_complete() -> void:
 		return
 	if load_phase == "artwork":
 		load_phase = "building"
-		download_overlay.hide()
-		loading_bar.visible = false
-		_clear_plex_list()
-		plex_text.text = "Library cache benchmark complete\n" + _cache_report_text() + "\nArtwork processed: " + str(preload_done) + " / " + str(preload_total) + "\nDownloaded this session: " + String.humanize_size(maxi(0, _transfer_total() - download_baseline))
-		_browse_button("Continue to rental store", _prepare_store_display).grab_focus()
-		_browse_button("Cancel", _close_plex)
+		plex_text.text = "Artwork ready. Building your rental store…"
+		if not ("--smoke-test" in OS.get_cmdline_user_args()):
+			_prepare_store_display.call_deferred()
 	else:
 		load_phase = ""
 		loading_bar.visible = false
 		_clear_plex_list()
 		plex_screen = "store_active"
+		download_overlay.hide()
 		full_store.interaction_enabled = true
 		plex_panel.visible = false
 		get_viewport().gui_release_focus()
@@ -976,6 +1012,8 @@ func _apply_store_inventory() -> void:
 	pending_store_update = false
 
 func _show_libraries(items: Array) -> void:
+	load_phase = ""
+	download_overlay.hide()
 	plex_screen = "libraries"
 	_clear_plex_list()
 	plex_text.text = "Choose a movie or TV library:"
@@ -1160,6 +1198,9 @@ func _back_from_page() -> void:
 	_render_page()
 
 func _browse_error(text: String) -> void:
+	if load_phase in ["reconnect", "catalog"]:
+		load_phase = ""
+		download_overlay.hide()
 	if plex_screen == "store_children_loading":
 		_clear_plex_list()
 		plex_text.text = text
@@ -1325,6 +1366,9 @@ func _full_worker_ready(request_id: int, image: Image, index: int) -> void:
 	full_worker_jobs[index] = {}
 	if load_phase == "artwork":
 		preload_done += 1
+		_update_loading_progress()
+	elif load_phase == "display":
+		display_done += request["keys"].size()
 		_update_loading_progress()
 	if full_store.active:
 		for key in request["keys"]:
