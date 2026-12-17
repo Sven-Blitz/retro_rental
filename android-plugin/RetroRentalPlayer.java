@@ -72,9 +72,13 @@ final class RetroRentalPlayer extends Dialog {
     private final TextView choiceTitle;
     private final PlaybackRequest request;
     private final PlexPlaybackProgress progress;
+    private final LocalPlaybackBookmark bookmark;
+    private final int resumePosition;
+    private long lastBookmarkWrite;
     private String choiceMode = "";
     private View choiceOrigin;
     private boolean startedPlayback;
+    private boolean completedPlayback;
     private int lastDuration;
     private int lastPosition;
     private long lastReport;
@@ -95,6 +99,8 @@ final class RetroRentalPlayer extends Dialog {
         super(activity, android.R.style.Theme_Material_NoActionBar_Fullscreen);
         this.request = request;
         this.progress = new PlexPlaybackProgress(request, token);
+        this.bookmark = new LocalPlaybackBookmark(activity, request.scope, request.ratingKey, request.viewCount);
+        this.resumePosition = bookmark.resolve(request.resumeMs, request.durationMs, request.viewedAt);
         this.lastDuration = request.durationMs;
         String title = request.title;
         this.release = release;
@@ -259,9 +265,9 @@ final class RetroRentalPlayer extends Dialog {
                             WindowManager.LayoutParams.FLAG_FULLSCREEN);
         }
         exit.requestFocus();
-        if (request.resumeMs > 0) {
+        if (resumePosition > 0) {
             openChooser("resume", "Continue watching?");
-            addChoice("Resume from " + PlaybackMath.timeLabel(request.resumeMs), () -> startAt(request.resumeMs), true);
+            addChoice("Resume from " + PlaybackMath.timeLabel(resumePosition), () -> startAt(resumePosition), true);
             addChoice("Start from beginning", () -> startAt(0), false);
             addChoice("Exit playback", this::dismiss, false);
             choiceRows.getChildAt(0).requestFocus();
@@ -288,7 +294,7 @@ final class RetroRentalPlayer extends Dialog {
             player.setAudioAttributes(AudioAttributes.DEFAULT, true);
             player.setHandleAudioBecomingNoisy(true);
             player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon()
-                    .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build());
+                    .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, !request.enableSubtitles).build());
             player.addListener(new Player.Listener() {
                 @Override public void onPlaybackStateChanged(int state) {
                     if (released || failed) return;
@@ -308,6 +314,8 @@ final class RetroRentalPlayer extends Dialog {
                     } else if (state == Player.STATE_ENDED) {
                         if (startedPlayback) {
                             int duration = durationMs();
+                            completedPlayback = true;
+                            bookmark.save(duration, duration);
                             progress.report("stopped", duration, duration);
                         }
                         dismiss();
@@ -444,7 +452,7 @@ final class RetroRentalPlayer extends Dialog {
             }
         }
         if (ordinal == 0) {
-            TextView none = label("No compatible tracks are available in this file.", 17, MUTED);
+            TextView none = label(text ? "No compatible subtitles. Exit playback and use Find subtitles on the title page." : "No compatible audio tracks are available.", 17, MUTED);
             none.setPadding(0, dp(12), 0, dp(12));
             choiceRows.addView(none);
         }
@@ -460,13 +468,17 @@ final class RetroRentalPlayer extends Dialog {
     }
 
     private void sendProgress(String state, boolean force) {
-        if (!startedPlayback || player == null) return;
+        if (!startedPlayback || completedPlayback || player == null) return;
         int duration = durationMs();
         if (duration <= 0) return;
         int current = PlaybackMath.boundedTime(player.getCurrentPosition());
         if (failed && current == 0) current = lastPosition;
         lastPosition = current;
         long now = android.os.SystemClock.uptimeMillis();
+        if (force || now - lastBookmarkWrite >= 5000) {
+            bookmark.save(current, duration);
+            lastBookmarkWrite = now;
+        }
         if (!force && state.equals(lastState) && now - lastReport < 10000) return;
         if (force && state.equals(lastState) && now - lastReport < 500) return;
         lastReport = now;

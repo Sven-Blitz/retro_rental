@@ -10,23 +10,26 @@ import java.util.List;
 
 /** Immutable playback intent derived from live Plex metadata. Credentials are separate. */
 final class PlaybackRequest {
-    final String server, ratingKey, title, clientId;
+    final String server, ratingKey, title, clientId, scope;
     final Uri uri;
-    final int resumeMs, durationMs;
+    final int resumeMs, durationMs, viewCount;
+    final long viewedAt;
+    final boolean enableSubtitles;
     final List<MediaItem.SubtitleConfiguration> subtitles;
 
     private PlaybackRequest(String server, Uri uri, String title, String ratingKey,
-                            String clientId, int resumeMs, int durationMs,
+                            String clientId, int resumeMs, int durationMs, String scope, int viewCount, long viewedAt, boolean enableSubtitles,
                             List<MediaItem.SubtitleConfiguration> subtitles) {
         this.server = server; this.uri = uri; this.title = title; this.ratingKey = ratingKey;
         this.clientId = clientId; this.resumeMs = resumeMs; this.durationMs = durationMs;
-        this.subtitles = subtitles;
+        this.subtitles = subtitles; this.scope = scope; this.viewCount = viewCount;
+        this.viewedAt = viewedAt; this.enableSubtitles = enableSubtitles;
     }
 
     static PlaybackRequest direct(String url, String title) {
         Uri uri = Uri.parse(url);
         if (!http(uri)) return null;
-        return new PlaybackRequest("", uri, title, "", "", 0, 0, new ArrayList<>());
+        return new PlaybackRequest("", uri, title, "", "", 0, 0, "", 0, 0, false, new ArrayList<>());
     }
 
     static PlaybackRequest parse(String server, String clientId, String payload) throws Exception {
@@ -44,6 +47,7 @@ final class PlaybackRequest {
         int duration = PlaybackMath.boundedTime(data.optLong("duration_ms"));
         int resume = ratingKey.isEmpty() ? 0 : PlaybackMath.resumePosition(
                 PlaybackMath.boundedTime(data.optLong("resume_ms")), duration);
+        boolean enableSubtitles = false;
         List<MediaItem.SubtitleConfiguration> subtitles = new ArrayList<>();
         JSONArray streams = data.optJSONArray("subtitles");
         if (streams != null) {
@@ -66,11 +70,17 @@ final class PlaybackRequest {
                 String label = stream.optString("label");
                 if (!language.isEmpty()) builder.setLanguage(language);
                 if (!label.isEmpty()) builder.setLabel(label);
+                if (stream.optBoolean("selected", false)) {
+                    builder.setSelectionFlags(androidx.media3.common.C.SELECTION_FLAG_DEFAULT);
+                    enableSubtitles = true;
+                }
                 subtitles.add(builder.build());
             }
         }
         return new PlaybackRequest(server, Uri.parse(server + path),
-                data.optString("title", "Retro Rental"), ratingKey, clientId, resume, duration, subtitles);
+                data.optString("title", "Retro Rental"), ratingKey, clientId, resume, duration,
+                data.optString("scope"), data.optInt("view_count"), data.optLong("viewed_at"),
+                enableSubtitles, subtitles);
     }
 
     private static boolean http(Uri uri) {

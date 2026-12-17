@@ -95,7 +95,8 @@ func _request(url: String, method: HTTPClient.Method, auth: String = "") -> Arra
 	req.queue_free()
 	if result[0] != HTTPRequest.RESULT_SUCCESS or result[1] < 200 or result[1] >= 300:
 		return [false, null, int(result[1]) if result[0] == HTTPRequest.RESULT_SUCCESS else 0]
-	return [true, JSON.parse_string((result[3] as PackedByteArray).get_string_from_utf8()), int(result[1])]
+	var body := (result[3] as PackedByteArray).get_string_from_utf8()
+	return [true, JSON.parse_string(body) if not body.strip_edges().is_empty() else null, int(result[1])]
 
 func _vault():
 	if OS.get_name() == "Android" and Engine.has_singleton("RetroRentalVault"):

@@ -17,9 +17,19 @@ final class PlaybackMath {
     }
 
     static int resumePosition(int offset, int duration) {
-        // Do not offer a stale resume point near the credits or for unknown media length.
-        return duration > 0 && offset >= 10000 && offset < duration - 10000 &&
-                offset < duration * 0.95 ? offset : 0;
+        // Unknown length is permitted when Plex supplies a valid offset.
+        if (offset < 5000) return 0;
+        return duration <= 0 || (offset < duration - 5000 && offset < duration * 0.95) ? offset : 0;
+    }
+
+    static int resolveResume(int serverOffset, int serverDuration, int serverViewCount, long serverViewedAt,
+                             int localOffset, int localDuration, int localViewCount, long savedAt, long now) {
+        int server = resumePosition(serverOffset, serverDuration);
+        // Prefer newer server activity (e.g. watched on another device). Otherwise
+        // use the latest local checkpoint, including a zero tombstone after completion.
+        if (savedAt <= 0 || savedAt > now + 10 || now - savedAt > 90L * 86400 ||
+                serverViewCount > localViewCount || serverViewedAt > savedAt + 5) return server;
+        return resumePosition(localOffset, serverDuration > 0 ? serverDuration : localDuration);
     }
 
     static String timelinePath(String key, String state, int time, int duration) {

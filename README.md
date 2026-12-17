@@ -64,12 +64,18 @@ or Halcyon dependency. This is a startup/input test, not the full rental store.
   be enabled or switched during playback. Embedded subtitles and available
   Plex external text subtitles (SRT, WebVTT, SSA/ASS) are supported by the
   direct-play pipeline when compatible with the file/device.
+- Movies and episodes offer Find subtitles on their title page. Choose a
+  language, search Plex's OpenSubtitles integration, and select a compatible
+  match to download through the connected server. Playback loads the confirmed
+  subtitle and allows switching it off or changing tracks. Availability depends
+  on Plex and the online provider; no separate account or credential is stored.
 - Watch requests fetch fresh Plex metadata before playback. An eligible
-  saved position offers Resume or Start from beginning; playing/paused/
-  buffering/stopped timeline updates go to the selected Plex server using
-  the existing client identifier and authentication header. Periodic
-  updates are best-effort every ten seconds; Plex determines watched
-  status. Trailers and multi-part files do not write whole-item progress.
+  position displays Resume from the saved time and offers Start from beginning.
+  A private device-local checkpoint every five seconds and on pause/exit
+  supplements Plex timeline reports every ten seconds. Checkpoints are scoped
+  to the Plex account/server/title, expire after 90 days, and respect newer
+  server activity; Plex determines watched status. Trailers and multi-part
+  files do not write whole-item progress.
   No extra media cache, server-side transcoding or forced watched flag is
   added. Codec and track compatibility still depend on the device.
 

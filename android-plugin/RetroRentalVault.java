@@ -1,6 +1,8 @@
 package com.svenblitz.retrorental;
 
 import android.app.Activity;
+import android.content.Context;
+import android.content.SharedPreferences;
 import android.security.keystore.KeyGenParameterSpec;
 import android.security.keystore.KeyProperties;
 import android.util.AtomicFile;
@@ -44,6 +46,16 @@ public final class RetroRentalVault extends GodotPlugin {
         } catch (Exception ignored) {
             return false;
         }
+    }
+
+    @UsedByGodot public int previewResume(String scope, String ratingKey, String metadata) {
+        try {
+            Activity activity = getActivity();
+            if (activity == null) return 0;
+            JSONObject info = new JSONObject(metadata);
+            LocalPlaybackBookmark bookmark = new LocalPlaybackBookmark(activity, scope, ratingKey, info.optInt("view_count"));
+            return bookmark.resolve(info.optInt("resume_ms"), info.optInt("duration_ms"), info.optLong("viewed_at"));
+        } catch (Exception ignored) { return 0; }
     }
 
     private boolean openPlayback(PlaybackRequest request, String token) {
@@ -160,5 +172,52 @@ public final class RetroRentalVault extends GodotPlugin {
             if (store.containsAlias(ALIAS)) store.deleteEntry(ALIAS);
             return !source.getBaseFile().exists() && !store.containsAlias(ALIAS);
         } catch (Exception ignored) { return false; }
+    }
+}
+
+/** Private, per-account/server playback checkpoints; never stores credentials or titles. */
+final class LocalPlaybackBookmark {
+    private static final String PREFS = "retro_rental_resume_v1";
+    private final SharedPreferences prefs;
+    private final String key;
+    private final int viewCount;
+
+    LocalPlaybackBookmark(Context context, String scope, String ratingKey, int viewCount) {
+        prefs = context.getApplicationContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        key = safeKey(scope, ratingKey);
+        this.viewCount = viewCount;
+    }
+
+    private static String safeKey(String scope, String ratingKey) {
+        if (scope == null || !scope.matches("[0-9a-fA-F]{64}") ||
+                ratingKey == null || !ratingKey.matches("[1-9][0-9]*")) return "";
+        return scope + ":" + ratingKey;
+    }
+
+    int resolve(int serverOffset, int serverDuration, long serverViewedAt) {
+        if (key.isEmpty()) return PlaybackMath.resumePosition(serverOffset, serverDuration);
+        try {
+            String value = prefs.getString(key, null);
+            if (value != null) {
+                JSONObject json = new JSONObject(value);
+                return PlaybackMath.resolveResume(serverOffset, serverDuration, viewCount, serverViewedAt,
+                        json.optInt("position"), json.optInt("duration"), json.optInt("viewCount"),
+                        json.optLong("savedAt"), System.currentTimeMillis() / 1000);
+            }
+        } catch (Exception ignored) { }
+        return PlaybackMath.resumePosition(serverOffset, serverDuration);
+    }
+
+    void save(int position, int duration) {
+        if (key.isEmpty() || duration <= 0) return;
+        try {
+            JSONObject json = new JSONObject();
+            // Store zero when completed, or when the viewer explicitly started over.
+            json.put("position", PlaybackMath.resumePosition(position, duration));
+            json.put("duration", duration);
+            json.put("viewCount", viewCount);
+            json.put("savedAt", System.currentTimeMillis() / 1000);
+            prefs.edit().putString(key, json.toString()).apply();
+        } catch (Exception ignored) { }
     }
 }

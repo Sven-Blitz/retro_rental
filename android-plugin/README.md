@@ -6,7 +6,8 @@ only as ciphertext in Android's no-backup directory.
 
 RetroRentalPlayer.java uses Media3/ExoPlayer with the existing custom fullscreen
 controls, audio and subtitle track selection, and a resume chooser based on live
-metadata. PlaybackRequest validates same-server media paths, supported external
+metadata and a private per-account/server local checkpoint saved by
+LocalPlaybackBookmark. PlaybackRequest validates same-server media paths, supported external
 text subtitles, and the whole-item resume descriptor. PlexPlaybackProgress sends
 best-effort ordered timeline updates off the UI thread, never putting a token in
 the URL. PlaybackMath and standalone JVM tests cover bounded seek/resume values

@@ -55,6 +55,9 @@ final class PlexPlaybackProgress {
                 connection.setRequestProperty("X-Plex-Client-Identifier", request.clientId);
                 connection.setRequestProperty("X-Plex-Product", "Retro Rental");
                 connection.setRequestProperty("X-Plex-Platform", "Android");
+                connection.setRequestProperty("X-Plex-Platform-Version", android.os.Build.VERSION.RELEASE);
+                connection.setRequestProperty("X-Plex-Version", "0.1");
+                connection.setRequestProperty("X-Plex-Device", "Android");
                 connection.setRequestProperty("X-Plex-Device-Name", "Retro Rental");
                 int code = connection.getResponseCode();
                 if (code < 200 || code >= 300)
