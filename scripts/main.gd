@@ -11,8 +11,8 @@ var full_stack: Array = []
 var full_queue: Array = []
 var full_request_id := -1
 var full_request_key := -1
-const FULL_POSTER_CONCURRENCY := 50
-const DISPLAY_POSTER_CONCURRENCY := 16
+const FULL_POSTER_CONCURRENCY := 200
+const DISPLAY_POSTER_CONCURRENCY := 32
 const BACKGROUND_POSTER_CONCURRENCY := 8
 var tv_list_stack: Array[Dictionary] = []
 var tv_list_items: Array = []
@@ -660,6 +660,8 @@ func _build_plex_interface() -> void:
 	plex_panel.visible = false
 
 func _clear_plex_list() -> void:
+	tv_thumb_queue.clear()
+	tv_thumb_button = null
 	page_preloading = false
 	shelf_queue.clear()
 	shelf_request_id = -1
@@ -1017,7 +1019,7 @@ func _render_page() -> void:
 		var label := str(item.get("title", "Untitled"))
 		if year != "Unknown":
 			label += " (" + year + ")"
-		var button := _browse_button(label, _show_details.bind(item))
+		var button := _tv_thumbnail_row(label, item, _show_details.bind(item)) if browse_children else _browse_button(label, _show_details.bind(item))
 		if plex_list.get_child_count() == 1:
 			button.grab_focus()
 	if current_offset > 0:
@@ -1032,6 +1034,8 @@ func _render_page() -> void:
 		_browse_button("Back to libraries", _load_libraries).grab_focus()
 	if not browse_children:
 		_start_page_preload()
+	else:
+		_next_tv_thumb.call_deferred()
 
 func _show_details(item: Dictionary, from_store: bool = false) -> void:
 	plex_screen = "detail"
@@ -1087,13 +1091,20 @@ func _show_details(item: Dictionary, from_store: bool = false) -> void:
 	plex_list.add_child(details)
 
 func _poster_ready(request_id: int, image: Image) -> void:
+	if request_id == poster_request_id and is_instance_valid(tv_thumb_button) and plex_screen in ["tv_list", "page"]:
+		if image != null:
+			image.resize(120, 68 if tv_thumb_episode else 180, Image.INTERPOLATE_BILINEAR)
+			tv_thumb_button.icon = ImageTexture.create_from_image(image)
+		tv_thumb_button = null
+		_next_tv_thumb.call_deferred()
+		return
 	if (store_room.active or page_preloading) and request_id == shelf_request_id:
 		if store_room.active:
 			store_room.set_cover(shelf_slot, image)
 		shelf_request_id = -1
 		_next_shelf_poster.call_deferred()
 		return
-	if request_id == poster_request_id and plex_screen in ["detail", "store_detail"] and is_instance_valid(poster_view) and image != null:
+	if request_id == poster_request_id and plex_screen in ["detail", "store_detail", "tv_episode"] and is_instance_valid(poster_view) and image != null:
 		poster_view.texture = ImageTexture.create_from_image(image)
 		if is_instance_valid(poster_status):
 			poster_status.visible = false
@@ -1355,9 +1366,10 @@ func _render_tv_list() -> void:
 		if kind == "episode":
 			title = "Episode " + str(item.get("index", "")) + "  •  " + title
 		if kind in ["show", "season"] and key.is_valid_int():
-			_browse_button(title, _open_children.bind(key, title))
+			_tv_thumbnail_row(title, item, _open_children.bind(key, title))
 		else:
-			_browse_button(title, _show_tv_episode.bind(item))
+			_tv_thumbnail_row(title, item, _show_tv_episode.bind(item))
+	_next_tv_thumb.call_deferred()
 	if tv_list_items.is_empty():
 		plex_text.text += "\nNo seasons or episodes found."
 
@@ -1465,6 +1477,10 @@ func _next_shelf_poster() -> void:
 	plex.load_poster(str(page_items[shelf_slot].get("thumb", "")), shelf_request_id)
 
 func _poster_failed(request_id: int) -> void:
+	if request_id == poster_request_id and is_instance_valid(tv_thumb_button):
+		tv_thumb_button = null
+		_next_tv_thumb.call_deferred()
+		return
 	if (store_room.active or page_preloading) and request_id == shelf_request_id:
 		shelf_request_id = -1
 		_next_shelf_poster.call_deferred()
@@ -1623,3 +1639,34 @@ func _poster_worker_limit() -> int:
 			return DISPLAY_POSTER_CONCURRENCY
 		_:
 			return BACKGROUND_POSTER_CONCURRENCY
+
+var tv_thumb_queue: Array[Dictionary] = []
+var tv_thumb_button: Button
+var tv_thumb_episode := false
+
+func _tv_thumbnail_row(title: String, item: Dictionary, action: Callable) -> Button:
+	var button := _browse_button(title, action)
+	var episode := str(item.get("type", "")) == "episode"
+	button.custom_minimum_size.y = 84 if episode else 196
+	button.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	button.icon_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	var placeholder := Image.create(120, 68 if episode else 180, false, Image.FORMAT_RGB8)
+	placeholder.fill(Color(0.13, 0.16, 0.22))
+	button.icon = ImageTexture.create_from_image(placeholder)
+	var path := str(item.get("thumb", ""))
+	if not path.is_empty():
+		tv_thumb_queue.append({"button": button, "path": path, "episode": episode})
+	return button
+
+func _next_tv_thumb() -> void:
+	if plex_screen not in ["tv_list", "page"] or is_instance_valid(tv_thumb_button) or "--smoke-test" in OS.get_cmdline_user_args():
+		return
+	while not tv_thumb_queue.is_empty():
+		var entry: Dictionary = tv_thumb_queue.pop_front()
+		if not is_instance_valid(entry["button"]):
+			continue
+		tv_thumb_button = entry["button"]
+		tv_thumb_episode = entry["episode"]
+		poster_request_id += 1
+		plex.load_poster(str(entry["path"]), poster_request_id)
+		return
