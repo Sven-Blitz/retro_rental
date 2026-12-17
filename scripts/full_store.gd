@@ -137,7 +137,8 @@ func _rack_meshes() -> void:
 		var mesh := BoxMesh.new()
 		mesh.size = Vector3(10.7, 6.3, 0.12) if part == 0 else Vector3(10.8, 0.12, 0.68)
 		var material := StandardMaterial3D.new()
-		material.albedo_color = Color("edf1f5") if part == 0 else Color("f5f5f0")
+		material.albedo_color = Color("c8c1b1") if part == 0 else Color("eee5d4")
+		material.roughness = 0.82
 		mesh.material = material
 		multi.mesh = mesh
 		multi.instance_count = rack_count * (2 if part == 0 else 10)
@@ -146,7 +147,7 @@ func _rack_meshes() -> void:
 			for side_index in range(2):
 				var side := 1.0 if side_index == 0 else -1.0
 				if part == 0:
-					var panel_basis := Basis(Vector3.RIGHT, side * 0.075)
+					var panel_basis := Basis(Vector3.RIGHT, side * 0.085)
 					multi.set_instance_transform(rack * 2 + side_index, Transform3D(panel_basis, center + Vector3(0, 3.15, side * 0.62)))
 				else:
 					for level in range(5):
@@ -243,6 +244,8 @@ func show_catalog(sections: Array) -> void:
 	geometry.add_child(emblem)
 	_build_store_finish(back_z, depth, center_z)
 	_add_lobby_details()
+	_add_store_lighting()
+	_add_shelf_details()
 	_rack_meshes()
 	# Blue end panels on both ends of every freestanding rack.
 	var endcaps := MultiMesh.new()
@@ -572,7 +575,7 @@ func _ensure_cover_slots(count: int) -> void:
 	while cases.size() < count:
 		var body := MeshInstance3D.new()
 		var box := BoxMesh.new()
-		box.size = Vector3(0.91, 1.04, 0.12)
+		box.size = Vector3(0.91, 1.10, 0.14)
 		body.mesh = box
 		var mat := StandardMaterial3D.new()
 		mat.albedo_color = Color("263d78")
@@ -581,7 +584,7 @@ func _ensure_cover_slots(count: int) -> void:
 		cases.append(body)
 		var front := MeshInstance3D.new()
 		var quad := QuadMesh.new()
-		quad.size = Vector2(0.81, 0.94)
+		quad.size = Vector2(0.76, 1.02)
 		front.mesh = quad
 		var front_mat := StandardMaterial3D.new()
 		front_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
@@ -713,3 +716,43 @@ func _add_lobby_details() -> void:
 			_box(Vector3(0.16, 3.38, 4.38), Vector3(x - side * 0.09, 3.8, z), Color("142541"))
 			_store_sign("RETRO RENTAL", Vector3(x - side * 0.21, 4.25, z), -side * PI / 2.0, 36)
 			_store_sign("MOVIE NIGHT STARTS HERE", Vector3(x - side * 0.21, 3.45, z), -side * PI / 2.0, 22)
+
+# Camera-local environment avoids changing the main menu lighting.
+func _add_store_lighting() -> void:
+	var environment := Environment.new()
+	environment.background_mode = Environment.BG_COLOR
+	environment.background_color = Color("142541")
+	environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	environment.ambient_light_color = Color("fff1dc")
+	environment.ambient_light_energy = 0.65
+	camera.environment = environment
+	# Broad fill without expensive real-time shadows or per-rack lights.
+	var fill := DirectionalLight3D.new()
+	fill.light_color = Color("dce8ff")
+	fill.light_energy = 0.45
+	fill.rotation_degrees = Vector3(-65, -35, 0)
+	fill.shadow_enabled = false
+	geometry.add_child(fill)
+
+func _add_shelf_details() -> void:
+	var uprights: Array[Vector3] = []
+	var rails: Array[Vector3] = []
+	var panels: Array[Vector3] = []
+	for rack in range(rack_count):
+		var center: Vector3 = _rack_center(rack)
+		for side in [-1.0, 1.0]:
+			var facing: float = float(side)
+			for x in [-5.3, 5.3]:
+				uprights.append(center + Vector3(float(x), 3.25, facing * 1.0))
+			for level in range(5):
+				var y: float = 0.47 + float(level) * 1.2
+				rails.append(center + Vector3(0, y, facing * (1.24 + float(4 - level) * 0.09)))
+			panels.append(center + Vector3(0, 6.43, facing * 0.86))
+	_repeat_fixture(Vector3(0.12, 6.15, 0.13), uprights, Color("30343b"))
+	_repeat_fixture(Vector3(10.5, 0.055, 0.035), rails, Color("c8c1b1"))
+	_repeat_fixture(Vector3(10.5, 0.09, 0.08), panels, Color("efbd56"))
+	# A retro CRT display and keyboard on the existing checkout counter.
+	_box(Vector3(0.92, 0.76, 0.64), Vector3(20.2, 2.54, 12.0), Color("bcb6a7"))
+	_box(Vector3(0.72, 0.54, 0.035), Vector3(20.2, 2.56, 12.34), Color("142541"), true)
+	_store_sign("RENTAL", Vector3(20.2, 2.56, 12.37), 0.0, 18)
+	_box(Vector3(0.85, 0.06, 0.32), Vector3(20.2, 2.18, 12.65), Color("bcb6a7"))
