@@ -182,31 +182,58 @@ func show_catalog(sections: Array) -> void:
 	while RACK_COLUMNS + rack_rows * 2 + rack_rows * RACK_COLUMNS * 2 < bays.size():
 		rack_rows += 1
 	var back_z := RACK_START_Z - float(rack_rows - 1) * RACK_Z - 10.0
-	# Walk a continuous serpentine route, keeping each department contiguous.
+	# Allocate each department to a compact cluster of nearby shelf faces.
 	var locations: Array[Dictionary] = []
 	rack_centers.clear()
 	for column in range(RACK_COLUMNS):
 		locations.append({"origin": Vector3(float(column - 2) * RACK_X, 0, back_z + 0.2), "yaw": 0.0, "wall": true})
-	for step in range(rack_rows):
-		var row: int = rack_rows - 1 - step
+	for row in range(rack_rows):
 		var z: float = RACK_START_Z - float(row) * RACK_Z
-		var direction: float = -1.0 if step % 2 == 0 else 1.0
-		locations.append({"origin": Vector3(-direction * (ROOM_HALF_WIDTH - 0.2), 0, z), "yaw": direction * PI / 2.0, "wall": true})
-		for c in range(RACK_COLUMNS):
-			var column: int = RACK_COLUMNS - 1 - c if direction < 0.0 else c
+		for facing in [1.0, -1.0]:
+			locations.append({"origin": Vector3(-float(facing) * (ROOM_HALF_WIDTH - 0.2), 0, z), "yaw": float(facing) * PI / 2.0, "wall": true})
+		for column in range(RACK_COLUMNS):
 			var center := Vector3(float(column - 2) * RACK_X, 0, z)
-			if locations.size() < bays.size():
-				rack_centers.append(center)
-			locations.append({"origin": center, "yaw": PI, "wall": false})
 			locations.append({"origin": center, "yaw": 0.0, "wall": false})
-		locations.append({"origin": Vector3(direction * (ROOM_HALF_WIDTH - 0.2), 0, z), "yaw": -direction * PI / 2.0, "wall": true})
+			locations.append({"origin": center, "yaw": PI, "wall": false})
+	var start := 0
+	while start < bays.size():
+		var finish: int = start + 1
+		while finish < bays.size() and not bool(bays[finish]["first"]):
+			finish += 1
+		# Prefer a perimeter seed, then expand around the same local area.
+		var seed: Dictionary = locations[0]
+		for candidate in locations:
+			if bool(candidate["wall"]):
+				seed = candidate
+				break
+		var anchor: Vector3 = seed["origin"]
+		var department_positions: Array[Vector3] = []
+		for i in range(start, finish):
+			var best_index := 0
+			var best_score := INF
+			for j in range(locations.size()):
+				var candidate: Dictionary = locations[j]
+				var pos: Vector3 = candidate["origin"]
+				var score: float = pos.distance_squared_to(anchor)
+				if not department_positions.is_empty():
+					var nearest := INF
+					for placed in department_positions:
+						nearest = minf(nearest, pos.distance_squared_to(placed))
+					score = score * 0.65 + nearest * 0.35
+				if score < best_score:
+					best_score = score
+					best_index = j
+			var location: Dictionary = locations.pop_at(best_index)
+			var origin: Vector3 = location["origin"]
+			department_positions.append(origin)
+			bays[i]["wall"] = location["wall"]
+			bays[i]["origin"] = origin
+			bays[i]["yaw"] = location["yaw"]
+			bays[i]["side"] = -1.0 if is_equal_approx(float(location["yaw"]), PI) else 1.0
+			if not bool(location["wall"]) and not rack_centers.has(origin):
+				rack_centers.append(origin)
+		start = finish
 	rack_count = rack_centers.size()
-	for i in range(bays.size()):
-		var location: Dictionary = locations[i]
-		bays[i]["wall"] = location["wall"]
-		bays[i]["origin"] = location["origin"]
-		bays[i]["yaw"] = location["yaw"]
-		bays[i]["side"] = -1.0 if is_equal_approx(float(location["yaw"]), PI) else 1.0
 	var depth := FRONT_Z - back_z
 	var center_z := (back_z + FRONT_Z) * 0.5
 	_surface_floor(Vector3(ROOM_HALF_WIDTH * 2.0, 0.2, depth), Vector3(0, -0.1, center_z))
