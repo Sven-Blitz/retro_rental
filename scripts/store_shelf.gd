@@ -1,4 +1,5 @@
 extends Node3D
+const RetroTheme = preload("res://scripts/retro_theme.gd")
 ## One walkable room and in-place Plex shelf for the current library page.
 signal cover_requested(index: int)
 signal inspect_requested(index: int)
@@ -29,27 +30,39 @@ func _ready() -> void:
 	store_camera.position = Vector3(0, 3.4, 10.8)
 	store_camera.rotation = Vector3.ZERO
 	store_camera.fov = 68.0
-	_box(Vector3(30, 0.2, 14), Vector3(0, -0.1, 5), Color("29233c"))
-	_box(Vector3(0.2, 7, 14), Vector3(-15, 3.5, 5), Color("282541"))
-	_box(Vector3(0.2, 7, 14), Vector3(15, 3.5, 5), Color("282541"))
-	_box(Vector3(30, 7, 0.2), Vector3(0, 3.5, -0.4), Color("30243e"))
-	_box(Vector3(30, 0.16, 14), Vector3(0, 7, 5), Color("211d30"))
-	_box(Vector3(29.8, 0.12, 0.18), Vector3(0, 5.1, -0.22), Color("b47762"))
+	var environment := Environment.new()
+	environment.background_mode = Environment.BG_COLOR
+	environment.background_color = RetroTheme.NAVY
+	environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	environment.ambient_light_color = Color("fff1dc")
+	environment.ambient_light_energy = 0.75
+	store_camera.environment = environment
+	var light := DirectionalLight3D.new()
+	light.rotation_degrees = Vector3(-55, -30, 0)
+	light.shadow_enabled = false
+	light.light_energy = 0.65
+	add_child(light)
+	_box(Vector3(30, 0.2, 14), Vector3(0, -0.1, 5), Color("263951"))
+	_box(Vector3(0.2, 7, 14), Vector3(-15, 3.5, 5), Color("20364d"))
+	_box(Vector3(0.2, 7, 14), Vector3(15, 3.5, 5), Color("20364d"))
+	_box(Vector3(30, 7, 0.2), Vector3(0, 3.5, -0.4), Color("24425a"))
+	_box(Vector3(30, 0.16, 14), Vector3(0, 7, 5), Color("b0b5b3"))
+	_box(Vector3(29.8, 0.12, 0.18), Vector3(0, 5.1, -0.22), RetroTheme.GOLD)
 	for tile_x in range(-11, 12):
 		for tile_z in range(3, 11, 2):
 			if (tile_x + tile_z / 2) % 2 == 0:
 				_box(Vector3(1.25, 0.015, 1.25), Vector3(tile_x * 1.25, 0.01, tile_z), Color("373047"))
 	for bay in range(4):
 		var bay_x := -10.5 + float(bay) * 7.0
-		_box(Vector3(6.3, 3.7, 0.12), Vector3(bay_x, 2.25, -0.16), Color("513f4c"))
+		_box(Vector3(6.3, 3.7, 0.12), Vector3(bay_x, 2.25, -0.16), Color("b5a17e"))
 		for level in range(2):
-			_box(Vector3(6.4, 0.12, 0.7), Vector3(bay_x, 0.52 + level * 1.65, 0), Color("a46c4c"))
+			_box(Vector3(6.4, 0.12, 0.7), Vector3(bay_x, 0.52 + level * 1.65, 0), Color("e0d1ae"))
 		var sign := Label3D.new()
 		sign.text = "MOVIES  %d" % (bay + 1)
 		sign.font_size = 48
 		sign.pixel_size = 0.007
 		sign.position = Vector3(bay_x, 4.35, -0.2)
-		sign.modulate = Color("6fffe4")
+		sign.modulate = RetroTheme.CREAM
 		add_child(sign)
 	for row in range(2):
 		for col in range(20):
@@ -147,6 +160,7 @@ func _button(parent: HBoxContainer, label: String, action: Callable) -> Button:
 	button.text = label
 	button.custom_minimum_size = Vector2(85, 52)
 	button.focus_mode = Control.FOCUS_NONE
+	RetroTheme.button(button, label == "Select")
 	button.pressed.connect(action)
 	parent.add_child(button)
 	return button

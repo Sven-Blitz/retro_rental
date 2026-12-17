@@ -1,4 +1,5 @@
 extends Node3D
+const RetroTheme = preload("res://scripts/retro_theme.gd")
 ## Phase 1: native rendering, input and Android packaging baseline.
 
 var full_store: Node3D
@@ -52,6 +53,7 @@ var download_progress: ProgressBar
 var download_status: Label
 var download_stats: Label
 var download_cancel: Button
+var download_stage_labels: Array[Label] = []
 var download_started: int = 0
 var download_baseline: int = 0
 var download_last_bytes: int = 0
@@ -95,6 +97,9 @@ func _refresh_download_overlay() -> void:
 		download_last_tick = now
 	var seconds := maxi(0, int(float(now - download_started) / 1000.0))
 	download_status.text = plex_text.text.split("\n")[0]
+	var stage: int = {"reconnect": 0, "catalog": 1, "artwork": 2, "building": 3, "display": 3}.get(load_phase, 0)
+	for i in range(download_stage_labels.size()):
+		download_stage_labels[i].add_theme_color_override("font_color", RetroTheme.GOLD if i == stage else (RetroTheme.TEAL if i < stage else RetroTheme.MUTED))
 	download_progress.indeterminate = load_phase in ["reconnect", "catalog", "building"] or (load_phase == "display" and not display_geometry_ready)
 	download_progress.value = loading_bar.value if not download_progress.indeterminate else 0.0
 	var count := "Discovering assets…" if load_phase in ["reconnect", "catalog", "building"] else "%d / %d" % [preload_done, preload_total]
@@ -109,7 +114,7 @@ func _refresh_download_overlay() -> void:
 func _build_download_overlay(layer: CanvasLayer) -> void:
 	download_overlay = PanelContainer.new()
 	var style := StyleBoxFlat.new()
-	style.bg_color = Color(0.035, 0.04, 0.075)
+	style.bg_color = RetroTheme.NAVY
 	download_overlay.add_theme_stylebox_override("panel", style)
 	layer.add_child(download_overlay)
 	download_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -119,14 +124,26 @@ func _build_download_overlay(layer: CanvasLayer) -> void:
 	download_overlay.add_child(margins)
 	var layout := VBoxContainer.new()
 	layout.alignment = BoxContainer.ALIGNMENT_CENTER
-	layout.add_theme_constant_override("separation", 16)
+	layout.add_theme_constant_override("separation", 11)
 	margins.add_child(layout)
+	layout.add_child(RetroTheme.logo(64))
 	var heading := Label.new()
-	heading.text = "RETRO RENTAL  /  STOCKING THE SHELVES"
+	heading.text = "Preparing your rental store"
 	heading.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	heading.add_theme_font_size_override("font_size", 34)
 	heading.add_theme_color_override("font_color", Color(1.0, 0.77, 0.38))
 	layout.add_child(heading)
+	var stages := HBoxContainer.new()
+	stages.alignment = BoxContainer.ALIGNMENT_CENTER
+	stages.add_theme_constant_override("separation", 28)
+	layout.add_child(stages)
+	for title in ["Connect", "Catalog", "Artwork", "Store"]:
+		var label := Label.new()
+		label.text = title
+		label.add_theme_font_size_override("font_size", 20)
+		label.add_theme_color_override("font_color", RetroTheme.MUTED)
+		stages.add_child(label)
+		download_stage_labels.append(label)
 	download_status = Label.new()
 	download_status.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	download_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -135,13 +152,12 @@ func _build_download_overlay(layer: CanvasLayer) -> void:
 	download_progress = ProgressBar.new()
 	download_progress.custom_minimum_size.y = 40
 	download_progress.show_percentage = true
-	var fill := StyleBoxFlat.new()
-	fill.bg_color = Color(0.85, 0.58, 0.19)
-	download_progress.add_theme_stylebox_override("fill", fill)
+	RetroTheme.progress(download_progress)
 	layout.add_child(download_progress)
 	download_stats = Label.new()
 	download_stats.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	download_stats.add_theme_font_size_override("font_size", 22)
+	download_stats.add_theme_font_size_override("font_size", 19)
+	download_stats.add_theme_color_override("font_color", RetroTheme.MUTED)
 	download_stats.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	layout.add_child(download_stats)
 	download_cancel = Button.new()
@@ -186,8 +202,10 @@ var diagnostics: Label
 var status: Label
 var diagnostics_button: Button
 var menu: VBoxContainer
+var connect_button: Button
+var exit_button: Button
 var elapsed: float = 0.0
-var diagnostics_visible: bool = true
+var diagnostics_visible: bool = false
 var last_input: String = "Waiting for input"
 
 func _ready() -> void:
@@ -217,6 +235,7 @@ func _ready() -> void:
 			if key >= 0:
 				actual_covers += 1
 		assert(actual_covers == expected_covers, "Not all catalog covers are assigned")
+		_test_visual_polish()
 		_test_store_navigation()
 		var visible_key: int = full_store.pool_keys[0]
 		full_queue = [{"key": -99, "path": "stale"}, {"key": visible_key, "path": "same"}, {"key": visible_key, "path": "same"}]
@@ -253,6 +272,9 @@ func _ready() -> void:
 		assert(not full_store.active, "Store opened before artwork completed")
 		_store_inventory_ready(fixture_items, [], [])
 		assert(load_phase == "artwork" and not full_store.active, "Loading screen did not wait for artwork")
+		plex_panel.show()
+		_refresh_download_overlay()
+		assert(download_overlay.visible and download_stage_labels[2].get_theme_color("font_color") == RetroTheme.GOLD, "Artwork loading stage did not highlight")
 		_full_next_poster()
 		assert(load_phase == "building", "Empty artwork preload did not finish")
 		_prepare_store_display()
@@ -283,10 +305,10 @@ func _ready() -> void:
 		assert(smoke_poster_seen, "Poster background decode failed")
 		plex.cache.clear_scope()
 		assert(not get_tree().quit_on_go_back, "Android Back must not quit automatically")
-		assert(menu.get_child_count() == 4, "Expected four menu buttons")
+		assert(menu.get_child_count() == 3 and is_instance_valid(connect_button) and is_instance_valid(exit_button), "Polished menu actions missing")
 		assert(get_node_or_null("Camera3D") != null, "Missing camera")
 		assert(plex_panel != null and plex != null, "Plex interface not initialized")
-		(menu.get_child(1) as Button).pressed.emit()
+		connect_button.pressed.emit()
 		assert(plex_panel.visible, "Connect Plex did not open the interface")
 		assert(plex_text.text == "Requesting a Plex PIN…", "Plex status was not displayed")
 		_show_libraries([{"key": "1", "title": "Movies", "type": "movie"}])
@@ -396,6 +418,36 @@ func _ready() -> void:
 		get_tree().quit(0)
 	else:
 		plex.restore_session.call_deferred()
+
+func _test_visual_polish() -> void:
+	var surfaces = preload("res://scripts/store_surfaces.gd")
+	var maple: ImageTexture = surfaces.texture("maple")
+	assert(maple.get_width() == 128 and maple == surfaces.texture("maple"), "Store texture was not shared")
+	assert(full_store.geometry.find_child("Finish_carpet", true, false) != null, "Carpet finish missing")
+	assert(full_store.geometry.find_child("Finish_vinyl", true, false) != null, "Lobby floor finish missing")
+	assert(full_store.geometry.find_child("Finish_ceiling", true, false) != null, "Ceiling finish missing")
+	if full_store.rack_count > 0:
+		var shadows: MultiMeshInstance3D = full_store.geometry.find_child("BakedRackContactShadows", true, false)
+		assert(is_instance_valid(shadows) and shadows.multimesh.instance_count == full_store.rack_count, "Rack contact shadows are not batched")
+	var taper: ArrayMesh = full_store._tapered_endcap()
+	var vertices: PackedVector3Array = taper.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
+	var bottom := 0.0
+	var top := 0.0
+	for vertex in vertices:
+		if vertex.y < 0.1:
+			bottom = maxf(bottom, absf(vertex.z))
+		elif vertex.y > 4.8:
+			top = maxf(top, absf(vertex.z))
+	assert(bottom > top and top > 0.0, "Rack end panel is not A-shaped")
+	assert(full_store.cases[0].mesh == full_store.cases[1].mesh and full_store.covers[0].mesh == full_store.covers[1].mesh, "Case meshes are not shared")
+	assert(full_store._department_accent("ACTION") != full_store._department_accent("COMEDY"), "Department accents not distinguishable")
+	assert(not diagnostics.visible and diagnostics_button.text == "Show diagnostics", "Landing screen should be clean by default")
+	_toggle_diagnostics()
+	assert(diagnostics.visible and diagnostics_button.text == "Hide diagnostics", "Diagnostics became inaccessible")
+	_toggle_diagnostics()
+	assert(download_stage_labels.size() == 4, "Loading stage strip missing")
+	assert(connect_button.get_theme_color("font_color") == RetroTheme.NAVY, "Primary menu action contrast missing")
+	print("RETRO_RENTAL_VISUAL_RESOURCES_OK")
 
 func _test_lobby_displays() -> void:
 	var items: Array = []
@@ -551,39 +603,94 @@ func _test_store_navigation() -> void:
 	full_store.camera.rotation = Vector3.ZERO
 
 func _build_scene() -> void:
+	# Original, lightweight dusk storefront rendered by the engine—not an
+	# unrelated mock-up. The same navy/gold language carries into the store.
 	var camera := Camera3D.new()
 	camera.name = "Camera3D"
 	add_child(camera)
-	camera.position = Vector3(0, 3.4, 9)
-	camera.look_at(Vector3(0, 1, 0))
+	camera.position = Vector3(0, 3.3, 15)
+	camera.look_at(Vector3(0, 2.5, -1.0))
+	camera.fov = 52.0
 	camera.current = true
+	var environment := Environment.new()
+	environment.background_mode = Environment.BG_COLOR
+	environment.background_color = Color("192b49")
+	environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	environment.ambient_light_color = Color("e9e4d7")
+	environment.ambient_light_energy = 0.62
+	camera.environment = environment
 	var light := DirectionalLight3D.new()
-	light.rotation_degrees = Vector3(-45, -30, 0)
+	light.rotation_degrees = Vector3(-46, -29, 0)
+	light.light_color = Color("cbdcf5")
+	light.light_energy = 0.82
 	light.shadow_enabled = false
 	add_child(light)
-	_box(Vector3(14, 0.2, 12), Vector3(0, -0.1, 0), Color("20243b"))
-	_box(Vector3(14, 5, 0.2), Vector3(0, 2.5, -5), Color("35335b"))
-	for side in [-1.0, 1.0]:
+	_box(Vector3(70, 0.2, 40), Vector3(0, -0.15, 0), Color("172335"))
+	_box(Vector3(18.5, 0.2, 5.2), Vector3(4.6, 0, 0.4), Color("b7b0a2"))
+	_box(Vector3(18.5, 0.24, 0.16), Vector3(4.6, 0.03, 3.02), Color("ded4bd"))
+	for x in [-2.0, 3.0, 8.0, 13.0]:
+		_box(Vector3(0.10, 0.018, 4.3), Vector3(float(x), -0.027, 6.1), Color("d2b66e"))
+	# Recessed window and entry geometry framed with warm facade bands.
+	_box(Vector3(18.2, 6.1, 0.4), Vector3(4.6, 3.05, -2.9), Color("26354a"))
+	_box(Vector3(18.2, 0.5, 2.0), Vector3(4.6, 6.1, -1.8), Color("101d32"))
+	_box(Vector3(18.3, 1.85, 0.45), Vector3(4.6, 5.05, -1.0), Color("19385a"))
+	_box(Vector3(18.4, 0.09, 0.53), Vector3(4.6, 5.95, -0.75), RetroTheme.GOLD, true)
+	_box(Vector3(18.4, 0.09, 0.53), Vector3(4.6, 4.13, -0.75), RetroTheme.GOLD, true)
+	_box(Vector3(18.6, 0.25, 1.2), Vector3(4.6, 4.02, -0.88), Color("101d32"))
+	_menu_sign("RETRO RENTAL", Vector3(4.6, 5.14, -0.72), 100, 0.011, RetroTheme.CREAM)
+	# Single storefront fascia logo with no fake third-party brand marks.
+	var logo := Sprite3D.new()
+	logo.texture = preload("res://assets/retro_rental.svg")
+	logo.pixel_size = 0.0023
+	logo.position = Vector3(0.15, 5.12, -0.70)
+	logo.shaded = false
+	add_child(logo)
+	for center in [-1.3, 10.5]:
+		var x := float(center)
+		_box(Vector3(6.75, 3.55, 0.24), Vector3(x, 1.9, -1.25), Color("172a3c"))
+		_box(Vector3(6.48, 3.3, 0.12), Vector3(x, 1.9, -1.08), Color("3c5265"), true)
+		_box(Vector3(6.48, 0.11, 0.18), Vector3(x, 3.47, -0.98), Color("fff1cf"), true)
+		for frame_x in [-3.35, 0.0, 3.35]:
+			_box(Vector3(0.12, 3.65, 0.3), Vector3(x + float(frame_x), 1.92, -0.89), Color("183148"))
 		for level in range(3):
-			_box(Vector3(2.8, 0.12, 0.9), Vector3(side * 4.0, 0.6 + level * 0.8, -1), Color("b17a59"))
-			for slot in range(7):
-				var hue: float = float(slot) / 7.0
-				_box(Vector3(0.28, 0.58, 0.22), Vector3(side * 4.0 - 1.1 + slot * 0.36, 0.95 + level * 0.8, -1), Color.from_hsv(hue, 0.65, 0.85))
+			var y := 0.67 + float(level) * 0.94
+			_box(Vector3(6.2, 0.10, 0.35), Vector3(x, y, -0.82), Color("b5a17e"))
+			for slot in range(12):
+				var hue := fmod(float(slot * 11 + level * 7) * 0.071, 1.0)
+				_box(Vector3(0.43, 0.64, 0.13), Vector3(x - 2.75 + float(slot) * 0.50, y + 0.37, -0.77), Color.from_hsv(hue, 0.38, 0.65))
+		_box(Vector3(6.75, 0.22, 0.38), Vector3(x, 0.22, -0.7), Color("b8aa90"))
+	for x in [-4.5, 2.12, 7.08, 13.65]:
+		_box(Vector3(0.4, 4.13, 0.8), Vector3(float(x), 2.06, -0.91), Color("e0d1ae"))
+		_box(Vector3(0.46, 0.32, 0.86), Vector3(float(x), 0.17, -0.91), Color("24425c"))
+	for x in [3.42, 5.78]:
+		_box(Vector3(2.26, 3.50, 0.2), Vector3(float(x), 1.84, -0.98), Color("182d43"))
+		_box(Vector3(1.97, 2.48, 0.23), Vector3(float(x), 2.22, -0.83), Color("4c7181"), true)
+		_box(Vector3(1.97, 0.08, 0.28), Vector3(float(x), 1.42, -0.69), Color("9eb5ba"))
+		_box(Vector3(0.64, 0.09, 0.32), Vector3(float(x), 1.52, -0.65), RetroTheme.GOLD)
+	_box(Vector3(4.82, 0.14, 0.35), Vector3(4.6, 3.67, -0.8), RetroTheme.GOLD, true)
+	_menu_sign("OPEN", Vector3(5.79, 2.82, -0.69), 42, 0.010, Color("d7ebad"))
+	for x in [-2.8, 0.6, 4.6, 8.6, 12.0]:
+		_box(Vector3(0.78, 0.045, 0.4), Vector3(float(x), 3.86, -0.45), Color("fff1cf"), true)
+
+func _menu_sign(caption: String, location: Vector3, font: int, pixels: float, tint: Color) -> void:
 	var sign := Label3D.new()
-	sign.text = "RETRO RENTAL"
-	sign.font_size = 100
-	sign.pixel_size = 0.006
-	sign.position = Vector3(0, 3.5, -4.8)
-	sign.modulate = Color("6fffe4")
+	sign.text = caption
+	sign.font_size = font
+	sign.pixel_size = pixels
+	sign.position = location
+	sign.modulate = tint
+	sign.outline_size = 5
 	add_child(sign)
 
-func _box(size: Vector3, location: Vector3, color: Color) -> void:
+func _box(size: Vector3, location: Vector3, color: Color, unlit: bool = false) -> void:
 	var instance := MeshInstance3D.new()
 	var mesh := BoxMesh.new()
 	mesh.size = size
 	var material := StandardMaterial3D.new()
 	material.albedo_color = color
-	material.roughness = 1.0
+	material.roughness = 0.9
+	if unlit:
+		material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	mesh.material = material
 	instance.mesh = mesh
 	instance.position = location
@@ -593,68 +700,82 @@ func _build_interface() -> void:
 	var canvas := CanvasLayer.new()
 	main_canvas = canvas
 	add_child(canvas)
+	# Dark-to-clear scrim leaves the 3D shop visible while the left menu
+	# remains legible on a TV, including devices with low contrast displays.
+	var scrim := TextureRect.new()
+	var gradient := Gradient.new()
+	gradient.offsets = PackedFloat32Array([0.0, 0.35, 0.65, 1.0])
+	gradient.colors = PackedColorArray([Color(0.025, 0.045, 0.08, 1), Color(0.025, 0.045, 0.08, 0.94), Color(0.025, 0.045, 0.08, 0.12), Color(0.025, 0.045, 0.08, 0.04)])
+	var texture := GradientTexture2D.new()
+	texture.gradient = gradient
+	texture.width = 256
+	texture.height = 4
+	texture.fill_from = Vector2.ZERO
+	texture.fill_to = Vector2(1.0, 0.0)
+	scrim.texture = texture
+	scrim.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	scrim.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	canvas.add_child(scrim)
+	scrim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	var margin := MarginContainer.new()
 	canvas.add_child(margin)
 	margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	for edge in ["left", "top", "right", "bottom"]:
-		margin.add_theme_constant_override("margin_" + edge, 40)
+		margin.add_theme_constant_override("margin_" + edge, 36)
+	var row := HBoxContainer.new()
+	margin.add_child(row)
 	var layout := VBoxContainer.new()
-	margin.add_child(layout)
-	var heading := Label.new()
-	heading.text = "RETRO RENTAL"
-	heading.add_theme_color_override("font_color", Color("efbd56"))
-	heading.add_theme_font_size_override("font_size", 48)
+	layout.custom_minimum_size.x = 440
+	layout.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	layout.add_theme_constant_override("separation", 10)
+	row.add_child(layout)
 	var brand := HBoxContainer.new()
-	brand.add_theme_constant_override("separation", 20)
-	var logo := TextureRect.new()
-	logo.texture = preload("res://assets/retro_rental.svg")
-	logo.custom_minimum_size = Vector2(100, 100)
-	logo.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	logo.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	brand.add_child(logo)
+	brand.add_theme_constant_override("separation", 16)
+	brand.add_child(RetroTheme.logo(82))
+	var heading := Label.new()
+	heading.text = "RETRO\nRENTAL"
+	heading.add_theme_color_override("font_color", RetroTheme.CREAM)
+	heading.add_theme_font_size_override("font_size", 34)
+	heading.add_theme_constant_override("line_spacing", -4)
 	brand.add_child(heading)
 	layout.add_child(brand)
-	var tagline := Label.new()
-	tagline.text = "YOUR COLLECTION. YOUR VIDEO STORE."
-	tagline.add_theme_color_override("font_color", Color("f2e6cf"))
-	tagline.add_theme_font_size_override("font_size", 18)
-	layout.add_child(tagline)
 	status = Label.new()
-	status.text = "Connect Plex to authorize and select your server."
-	status.add_theme_font_size_override("font_size", 22)
+	status.text = "Connect your Plex library to enter the store."
+	status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	status.add_theme_font_size_override("font_size", 21)
+	status.add_theme_color_override("font_color", RetroTheme.MUTED)
 	layout.add_child(status)
 	var spacer := Control.new()
 	spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	layout.add_child(spacer)
 	menu = VBoxContainer.new()
-	menu.add_theme_constant_override("separation", 12)
+	menu.add_theme_constant_override("separation", 10)
 	layout.add_child(menu)
-	var test := _button("Test selection", _test_selection)
-	_button("Connect Plex", _open_plex)
-	diagnostics_button = _button("Hide diagnostics", _toggle_diagnostics)
-	_button("Exit", func() -> void: get_tree().quit())
+	connect_button = _button("Connect Plex", _open_plex, true)
+	diagnostics_button = _button("Show diagnostics", _toggle_diagnostics)
+	exit_button = _button("Exit", func(): get_tree().quit())
 	diagnostics = Label.new()
-	diagnostics.add_theme_font_size_override("font_size", 20)
+	diagnostics.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	diagnostics.add_theme_font_size_override("font_size", 15)
+	diagnostics.add_theme_color_override("font_color", RetroTheme.MUTED)
 	layout.add_child(diagnostics)
+	diagnostics.visible = diagnostics_visible
 	var help := Label.new()
-	help.text = "Remote: Up/Down + Select | Phone: tap | Back/Esc: focus Exit"
-	help.add_theme_font_size_override("font_size", 20)
+	help.text = "Remote or controller: Select  •  Phone: tap"
+	help.add_theme_font_size_override("font_size", 16)
+	help.add_theme_color_override("font_color", RetroTheme.MUTED)
 	layout.add_child(help)
-	test.grab_focus()
+	connect_button.grab_focus()
 
-func _button(text: String, callback: Callable) -> Button:
+func _button(text: String, callback: Callable, primary: bool = false) -> Button:
 	var button := Button.new()
 	button.text = text
 	button.custom_minimum_size = Vector2(400, 56)
-	button.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
-	button.add_theme_font_size_override("font_size", 24)
-	_brand_button(button)
+	button.add_theme_font_size_override("font_size", 23)
+	RetroTheme.button(button, primary)
 	button.pressed.connect(callback)
 	menu.add_child(button)
 	return button
-
-func _test_selection() -> void:
-	status.text = "Selection works! " + last_input
 
 func _toggle_diagnostics() -> void:
 	diagnostics_visible = not diagnostics_visible
@@ -693,7 +814,7 @@ func _notification(what: int) -> void:
 		get_tree().quit()
 
 func _focus_exit() -> void:
-	(menu.get_child(3) as Button).grab_focus()
+	exit_button.grab_focus()
 	status.text = "Select Exit to close Retro Rental."
 
 func _process(delta: float) -> void:
@@ -751,7 +872,7 @@ func _build_plex_interface() -> void:
 	add_child(layer)
 	plex_panel = PanelContainer.new()
 	var plex_background := StyleBoxFlat.new()
-	plex_background.bg_color = Color("142541")
+	plex_background.bg_color = RetroTheme.NAVY
 	plex_panel.add_theme_stylebox_override("panel", plex_background)
 	layer.add_child(plex_panel)
 	plex_panel.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -778,6 +899,7 @@ func _build_plex_interface() -> void:
 	loading_bar = ProgressBar.new()
 	loading_bar.custom_minimum_size.y = 26
 	loading_bar.show_percentage = true
+	RetroTheme.progress(loading_bar)
 	loading_bar.visible = false
 	layout.add_child(loading_bar)
 	var scroll := ScrollContainer.new()
@@ -857,7 +979,8 @@ func _close_plex() -> void:
 	main_canvas.visible = true
 	_set_original_scene_visible(true)
 	(get_node("Camera3D") as Camera3D).current = true
-	(menu.get_child(1) as Button).grab_focus()
+	connect_button.text = "Connect Plex"
+	connect_button.grab_focus()
 
 func _restore_started() -> void:
 	plex_screen = "connect"
@@ -899,8 +1022,9 @@ func _logout() -> void:
 	if is_instance_valid(full_logout_button):
 		full_logout_button.visible = false
 	plex_panel.visible = false
-	status.text = "Signed out. Select Connect Plex to sign in again."
-	(menu.get_child(1) as Button).grab_focus()
+	connect_button.text = "Connect Plex"
+	status.text = "Signed out. Connect Plex to sign in again."
+	connect_button.grab_focus()
 
 func _plex_message(text: String) -> void:
 	plex_text.text = text
@@ -913,6 +1037,7 @@ func _plex_message(text: String) -> void:
 	var retry := Button.new()
 	retry.text = "Connect Plex / Retry"
 	retry.custom_minimum_size.y = 56
+	RetroTheme.button(retry, true)
 	retry.pressed.connect(_open_plex)
 	plex_list.add_child(retry)
 	retry.grab_focus()
@@ -925,6 +1050,7 @@ func _plex_pin(code: String) -> void:
 	var cancel := Button.new()
 	cancel.text = "Cancel"
 	cancel.custom_minimum_size.y = 56
+	RetroTheme.button(cancel)
 	cancel.pressed.connect(_close_plex)
 	plex_list.add_child(cancel)
 	cancel.grab_focus()
@@ -938,6 +1064,7 @@ func _plex_servers(items: Array) -> void:
 		var button := Button.new()
 		button.text = str(items[i]["name"])
 		button.custom_minimum_size.y = 56
+		RetroTheme.button(button, i == 0)
 		button.pressed.connect(plex.select_server.bind(i))
 		plex_list.add_child(button)
 		if i == 0:
@@ -1309,6 +1436,7 @@ func _show_details(item: Dictionary, from_store: bool = false) -> void:
 	elif kind in ["show", "season"] and key.is_valid_int():
 		primary = _browse_button("Browse seasons" if kind == "show" else "Browse episodes", _open_children.bind(key, str(item.get("title", "TV"))), content)
 	if is_instance_valid(primary):
+		RetroTheme.button(primary, true)
 		primary.focus_neighbor_top = primary.get_path_to(back_button)
 		back_button.focus_neighbor_bottom = back_button.get_path_to(primary)
 		primary.grab_focus()
@@ -1860,8 +1988,9 @@ func _full_exit() -> void:
 	_set_original_scene_visible(true)
 	main_canvas.visible = true
 	(get_node("Camera3D") as Camera3D).current = true
-	status.text = "Select Connect Plex to return to the store."
-	(menu.get_child(1) as Button).grab_focus()
+	connect_button.text = "Return to store"
+	status.text = "Your store is ready."
+	connect_button.grab_focus()
 
 func _build_store() -> void:
 	full_store = preload("res://scripts/full_store.gd").new()
@@ -1876,7 +2005,7 @@ func _build_store() -> void:
 
 func _set_original_scene_visible(value: bool) -> void:
 	for child in get_children():
-		if child is MeshInstance3D or child is Label3D:
+		if child is MeshInstance3D or child is Label3D or child is Sprite3D or child is DirectionalLight3D:
 			child.visible = value
 
 func _open_store() -> void:
@@ -2120,18 +2249,4 @@ func _next_tv_thumb() -> void:
 		return
 
 func _brand_button(button: Button) -> void:
-	for state in ["normal", "hover", "pressed", "focus"]:
-		var style := StyleBoxFlat.new()
-		style.bg_color = Color("244a80") if state == "normal" else Color("345d94")
-		style.set_corner_radius_all(9)
-		style.set_border_width_all(2)
-		style.border_color = Color("efbd56") if state != "normal" else Color("41618c")
-		style.content_margin_left = 18
-		style.content_margin_right = 18
-		style.content_margin_top = 8
-		style.content_margin_bottom = 8
-		if state == "focus":
-			style.draw_center = false
-		button.add_theme_stylebox_override(state, style)
-	button.add_theme_color_override("font_color", Color("f2e6cf"))
-	button.add_theme_color_override("font_focus_color", Color("ffffff"))
+	RetroTheme.button(button)

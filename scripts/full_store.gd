@@ -1,4 +1,6 @@
 extends Node3D
+const RetroTheme = preload("res://scripts/retro_theme.gd")
+const StoreSurfaces = preload("res://scripts/store_surfaces.gd")
 ## A walkable rental store with double-sided racks and resident cover art.
 signal cover_requested(slot: int, item: Dictionary)
 signal inspect_requested(item: Dictionary)
@@ -38,9 +40,14 @@ var pool_start := -1
 var pool_keys: Array[int] = []
 var cases: Array[MeshInstance3D] = []
 var covers: Array[MeshInstance3D] = []
+var case_body_mesh: BoxMesh
+var case_cover_mesh: QuadMesh
+var contact_shadow_texture: ImageTexture
 var camera: Camera3D
 var overlay: CanvasLayer
 var info: Label
+var info_hint: Label
+var info_panel: PanelContainer
 var diagnostics_label: Label
 var geometry: Node3D
 var lobby_displays: Array[Dictionary] = []
@@ -67,11 +74,27 @@ func _ready() -> void:
 		margin.add_theme_constant_override("margin_" + edge, 24)
 	var layout := VBoxContainer.new()
 	margin.add_child(layout)
+	info_panel = PanelContainer.new()
+	info_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	info_panel.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	var panel_style := RetroTheme.surface(Color(0.035, 0.075, 0.13, 0.89), Color(0.94, 0.74, 0.34, 0.7), 10, 9)
+	info_panel.add_theme_stylebox_override("panel", panel_style)
+	layout.add_child(info_panel)
+	var info_lines := VBoxContainer.new()
+	info_lines.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	info_lines.add_theme_constant_override("separation", 3)
+	info_panel.add_child(info_lines)
 	info = Label.new()
-	info.add_theme_font_size_override("font_size", 22)
-	info.add_theme_constant_override("outline_size", 5)
-	info.add_theme_color_override("font_outline_color", Color.BLACK)
-	layout.add_child(info)
+	info.add_theme_font_size_override("font_size", 23)
+	info.add_theme_color_override("font_color", RetroTheme.CREAM)
+	info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	info.custom_minimum_size.x = 510
+	info_lines.add_child(info)
+	info_hint = Label.new()
+	info_hint.add_theme_font_size_override("font_size", 16)
+	info_hint.add_theme_color_override("font_color", RetroTheme.MUTED)
+	info_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	info_lines.add_child(info_hint)
 	diagnostics_label = Label.new()
 	diagnostics_label.add_theme_font_size_override("font_size", 14)
 	diagnostics_label.add_theme_constant_override("outline_size", 4)
@@ -81,6 +104,7 @@ func _ready() -> void:
 	layout.add_child(spacer)
 	controls = HBoxContainer.new()
 	controls.alignment = BoxContainer.ALIGNMENT_END
+	controls.add_theme_constant_override("separation", 7)
 	layout.add_child(controls)
 	direction_buttons.append(_button(controls, "←", func(): _horizontal(-1)))
 	direction_buttons.append(_button(controls, "→", func(): _horizontal(1)))
@@ -114,6 +138,7 @@ func _button(parent: HBoxContainer, title: String, callback: Callable) -> Button
 	button.text = title
 	button.custom_minimum_size = Vector2(80, 52)
 	button.focus_mode = Control.FOCUS_NONE
+	RetroTheme.button(button, title == "Select")
 	button.pressed.connect(func():
 		if active and interaction_enabled:
 			callback.call())
@@ -144,10 +169,7 @@ func _rack_meshes() -> void:
 		multi.transform_format = MultiMesh.TRANSFORM_3D
 		var mesh := BoxMesh.new()
 		mesh.size = Vector3(10.7, 5.1, 0.12) if part == 0 else Vector3(10.8, 0.12, 0.68)
-		var material := StandardMaterial3D.new()
-		material.albedo_color = Color("c8c1b1") if part == 0 else Color("eee5d4")
-		material.roughness = 0.82
-		mesh.material = material
+		mesh.material = StoreSurfaces.material("maple", Vector2(3.8, 2.0) if part == 0 else Vector2(3.8, 0.65), Color.WHITE if part == 0 else Color("fff0d4"))
 		multi.mesh = mesh
 		multi.instance_count = rack_count * (2 if part == 0 else 8)
 		for rack in range(rack_count):
@@ -243,17 +265,22 @@ func show_catalog(sections: Array) -> void:
 	var depth := FRONT_Z - back_z
 	var center_z := (back_z + FRONT_Z) * 0.5
 	_surface_floor(Vector3(ROOM_HALF_WIDTH * 2.0, 0.2, depth), Vector3(0, -0.1, center_z))
+	# A distinct vinyl entry lobby gives way to the carpeted browsing aisles.
+	_surface_plane("vinyl", Vector2(ROOM_HALF_WIDTH * 2.0 - 0.2, 12.0), Vector3(0, 0.003, FRONT_Z - 6.0), false, Vector2(ROOM_HALF_WIDTH / 2.0, 3.0))
+	_box(Vector3(ROOM_HALF_WIDTH * 2.0 - 0.5, 0.014, 0.12), Vector3(0, 0.014, FRONT_Z - 12.0), Color("c8a461"))
 	_box(Vector3(ROOM_HALF_WIDTH * 2.0, 8.2, 0.2), Vector3(0, 4.1, back_z), Color("eee4d1"))
 	_box(Vector3(0.2, 8.2, depth), Vector3(-ROOM_HALF_WIDTH, 4.1, center_z), Color("e1e6ee"))
 	_box(Vector3(0.2, 8.2, depth), Vector3(ROOM_HALF_WIDTH, 4.1, center_z), Color("e1e6ee"))
-	_box(Vector3(ROOM_HALF_WIDTH * 2.0, 0.16, depth), Vector3(0, 8.2, center_z), Color("e8eaf0"))
+	_surface_plane("ceiling", Vector2(ROOM_HALF_WIDTH * 2.0, depth), Vector3(0, 8.12, center_z), true, Vector2(ROOM_HALF_WIDTH / 2.0, depth / 4.0))
 	# Blue wall bands and luminous ceiling panels establish the store interior.
 	_box(Vector3(ROOM_HALF_WIDTH * 2.0 - 0.2, 0.42, 0.24), Vector3(0, 6.8, back_z + 0.16), Color("244a80"))
 	_box(Vector3(0.24, 0.42, depth), Vector3(-ROOM_HALF_WIDTH + 0.12, 6.8, center_z), Color("244a80"))
 	_box(Vector3(0.24, 0.42, depth), Vector3(ROOM_HALF_WIDTH - 0.12, 6.8, center_z), Color("244a80"))
+	var light_panels: Array[Vector3] = []
 	for row in range(rack_rows + 1):
 		for x in [-32.0, -16.0, 0.0, 16.0, 32.0]:
-			_box(Vector3(4.8, 0.06, 2.2), Vector3(x, 8.08, 5.0 - float(row) * RACK_Z), Color("fafcff"), true)
+			light_panels.append(Vector3(x, 8.065, 5.0 - float(row) * RACK_Z))
+	_repeat_fixture(Vector3(4.8, 0.06, 2.2), light_panels, Color("fff5dc"), true)
 	# A simple checkout counter near the entrance.
 	_box(Vector3(6.5, 2.0, 2.2), Vector3(19.0, 1.0, 12.0), Color("edf1f7"))
 	_box(Vector3(6.7, 0.18, 2.4), Vector3(19.0, 2.05, 12.0), Color("193b89"))
@@ -287,8 +314,10 @@ func show_catalog(sections: Array) -> void:
 	emblem.pixel_size = 0.004
 	emblem.position = Vector3(19, 0.95, 10.72)
 	emblem.scale = Vector3(0.65, 0.65, 0.65)
+	emblem.rotation.y = PI
 	geometry.add_child(emblem)
 	_build_store_finish(back_z, depth, center_z)
+	_add_contact_shadows()
 	_add_lobby_details()
 	_add_store_lighting()
 	_add_shelf_details()
@@ -297,23 +326,23 @@ func show_catalog(sections: Array) -> void:
 	_add_entrance_finish()
 	_build_featured_posters()
 	_build_lobby_displays()
+	_add_wayfinding()
 	if rack_count > 0:
 		_rack_meshes()
 	# Blue end panels on both ends of every freestanding rack.
 	var endcaps := MultiMesh.new()
 	endcaps.transform_format = MultiMesh.TRANSFORM_3D
-	var end_mesh := BoxMesh.new()
-	end_mesh.size = Vector3(0.22, 4.9, 2.0)
+	var end_mesh := _tapered_endcap()
 	var end_material := StandardMaterial3D.new()
 	end_material.albedo_color = Color("244a80")
-	end_mesh.material = end_material
+	end_mesh.surface_set_material(0, end_material)
 	endcaps.mesh = end_mesh
 	endcaps.instance_count = rack_count * 2
 	for rack in range(rack_count):
 		for end in range(2):
 			var center := _rack_center(rack)
 			var offset := -5.48 if end == 0 else 5.48
-			endcaps.set_instance_transform(rack * 2 + end, Transform3D(Basis.IDENTITY, center + Vector3(offset, 2.5, 0)))
+			endcaps.set_instance_transform(rack * 2 + end, Transform3D(Basis.IDENTITY, center + Vector3(offset, 0.15, 0)))
 	var endcaps_instance := MultiMeshInstance3D.new()
 	endcaps_instance.multimesh = endcaps
 	geometry.add_child(endcaps_instance)
@@ -330,9 +359,10 @@ func show_catalog(sections: Array) -> void:
 		var origin: Vector3 = bays[i]["origin"]
 		var yaw: float = bays[i]["yaw"]
 		var basis := Basis(Vector3.UP, yaw)
+		var accent := _department_accent(str(bays[i]["title"]))
 		_wall_fixture(Vector3(10.5, 0.62, 0.12), origin + basis * Vector3(0, 5.95, 0.72), yaw, Color("244a80"))
-		_wall_fixture(Vector3(10.5, 0.065, 0.16), origin + basis * Vector3(0, 6.29, 0.74), yaw, Color("efbd56"))
-		_wall_fixture(Vector3(10.5, 0.065, 0.16), origin + basis * Vector3(0, 5.61, 0.74), yaw, Color("efbd56"))
+		_wall_fixture(Vector3(10.5, 0.065, 0.16), origin + basis * Vector3(0, 6.29, 0.74), yaw, accent)
+		_wall_fixture(Vector3(10.5, 0.065, 0.16), origin + basis * Vector3(0, 5.61, 0.74), yaw, accent)
 		var caption: String = str(bays[i]["title"])
 		var font: int = clampi(int(850.0 / maxf(1.0, float(caption.length()))), 14, 42)
 		_store_sign(caption, origin + basis * Vector3(0, 5.95, 0.82), yaw, font)
@@ -458,6 +488,8 @@ func set_cover(key: int, image: Image) -> void:
 	if longest > 128:
 		var factor := 128.0 / longest
 		image.resize(maxi(1, int(image.get_width() * factor)), maxi(1, int(image.get_height() * factor)), Image.INTERPOLATE_BILINEAR)
+	if not image.has_mipmaps():
+		image.generate_mipmaps()
 	material.albedo_texture = ImageTexture.create_from_image(image)
 	shared_cover_textures[path] = material.albedo_texture
 	material.albedo_color = Color.WHITE
@@ -599,7 +631,8 @@ func _update_info() -> void:
 	var bay := selected_bay if browsing else _nearest_bay()
 	if browsing:
 		var item: Dictionary = bays[bay]["items"][selected_slot]
-		info.text = "BACK TO WALKING — press Select" if back_selected else str(bays[bay]["title"]) + "  •  " + str(item.get("title", "Untitled")) + "\nSelect: details  •  Back: walk  •  Arrows: cases"
+		info.text = "Return to walking" if back_selected else str(bays[bay]["title"]) + "  •  " + str(item.get("title", "Untitled"))
+		info_hint.text = "Select to confirm" if back_selected else "Select: details  •  Back: walk  •  Arrows: cases"
 	else:
 		var lobby_target := _aimed_lobby_display()
 		if not lobby_target.is_empty():
@@ -607,10 +640,11 @@ func _update_info() -> void:
 				lobby_highlight.position = lobby_target["position"]
 				lobby_highlight.show()
 			var title: String = str(lobby_target["item"].get("title", "Untitled"))
-			info.text = str(lobby_target["department"]) + "  •  " + title + "\nTap or Select: title details" if navigation.touch_mode else str(lobby_target["department"]) + "  •  " + title + "\nSelect/A: title details"
+			info.text = str(lobby_target["department"]) + "  •  " + title
+			info_hint.text = "Tap or Select: title details" if navigation.touch_mode else "Select/A: title details"
 			return
-		var hint := "Joystick: walk/strafe  •  Drag: look  •  Tap or Select: browse" if navigation.touch_mode else "D-pad: walk/turn  •  Controller: left stick move, right stick look  •  Select/A: browse"
-		info.text = str(bays[bay]["title"]) + ("  •  " + indexing_note if not indexing_note.is_empty() else "") + "\n" + hint
+		info_hint.text = "Joystick: move • Drag: look • Tap: browse" if navigation.touch_mode else "D-pad: move/turn • Sticks: move/look • Select/A: browse"
+		info.text = ("Store entrance" if camera.position.z > FRONT_Z - 12.0 else str(bays[bay]["title"])) + ("  •  " + indexing_note if not indexing_note.is_empty() else "")
 
 func _inspect() -> void:
 	if not active or not interaction_enabled:
@@ -646,22 +680,24 @@ func go_back() -> void:
 		exit_requested.emit()
 
 func _ensure_cover_slots(count: int) -> void:
+	if case_body_mesh == null:
+		case_body_mesh = BoxMesh.new()
+		case_body_mesh.size = Vector3(0.91, 1.10, 0.14)
+		case_cover_mesh = QuadMesh.new()
+		case_cover_mesh.size = Vector2(0.70, 1.05)
 	while cases.size() < count:
 		var body := MeshInstance3D.new()
-		var box := BoxMesh.new()
-		box.size = Vector3(0.91, 1.10, 0.14)
-		body.mesh = box
+		body.mesh = case_body_mesh
 		var mat := StandardMaterial3D.new()
 		mat.albedo_color = Color("263d78")
 		body.material_override = mat
 		add_child(body)
 		cases.append(body)
 		var front := MeshInstance3D.new()
-		var quad := QuadMesh.new()
-		quad.size = Vector2(0.76, 1.02)
-		front.mesh = quad
+		front.mesh = case_cover_mesh
 		var front_mat := StandardMaterial3D.new()
 		front_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		front_mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 		front_mat.albedo_color = Color("b9c5dc")
 		front.material_override = front_mat
 		add_child(front)
@@ -680,7 +716,7 @@ func _store_sign(caption: String, location: Vector3, yaw: float, font: int) -> v
 	geometry.add_child(sign_label)
 
 # Shared meshes keep repeated architectural details inexpensive on mobile GPUs.
-func _repeat_fixture(size: Vector3, positions: Array[Vector3], color: Color) -> void:
+func _repeat_fixture(size: Vector3, positions: Array[Vector3], color: Color, unlit: bool = false) -> void:
 	if positions.is_empty():
 		return
 	var mesh := BoxMesh.new()
@@ -688,6 +724,8 @@ func _repeat_fixture(size: Vector3, positions: Array[Vector3], color: Color) -> 
 	var material := StandardMaterial3D.new()
 	material.albedo_color = color
 	material.roughness = 0.85
+	if unlit:
+		material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	mesh.material = material
 	var multi := MultiMesh.new()
 	multi.transform_format = MultiMesh.TRANSFORM_3D
@@ -704,6 +742,7 @@ func _build_store_finish(back_z: float, depth: float, center_z: float) -> void:
 	var crossbars: Array[Vector3] = []
 	var longbars: Array[Vector3] = []
 	var housings: Array[Vector3] = []
+	var louvers: Array[Vector3] = []
 	for i in range(int(depth / 4.0) + 1):
 		crossbars.append(Vector3(0, 8.095, back_z + float(i) * 4.0))
 	for i in range(23):
@@ -711,9 +750,12 @@ func _build_store_finish(back_z: float, depth: float, center_z: float) -> void:
 	for row in range(rack_rows + 1):
 		for x in [-32.0, -16.0, 0.0, 16.0, 32.0]:
 			housings.append(Vector3(x, 8.14, 5.0 - float(row) * RACK_Z))
+			for offset in [-0.68, 0.0, 0.68]:
+				louvers.append(Vector3(x, 8.028, 5.0 - float(row) * RACK_Z + float(offset)))
 	_repeat_fixture(Vector3(ROOM_HALF_WIDTH * 2.0 - 0.2, 0.045, 0.055), crossbars, Color("aeb5bf"))
 	_repeat_fixture(Vector3(0.055, 0.045, depth), longbars, Color("aeb5bf"))
 	_repeat_fixture(Vector3(5.0, 0.10, 2.4), housings, Color("a6afbd"))
+	_repeat_fixture(Vector3(4.8, 0.035, 0.045), louvers, Color("c4c8bd"))
 	# Gold shelf lips, navy kickplates and matching rack crowns.
 	var lips: Array[Vector3] = []
 	var bases: Array[Vector3] = []
@@ -734,36 +776,18 @@ func _build_store_finish(back_z: float, depth: float, center_z: float) -> void:
 	_store_sign("MEMBERSHIP  •  RETURNS", Vector3(19, 3.65, 12.08), 0.0, 30)
 	_box(Vector3(7.0, 3.25, 0.18), Vector3(STAFF_DISPLAY_X, 2.36, DISPLAY_Z - 1.35), Color("142541"))
 
-# A small seamless procedural carpet texture, shared across the entire floor.
-var carpet_texture: ImageTexture
-
+# Quad UVs map one continuous tiling across the floor or ceiling.
 func _surface_floor(size: Vector3, location: Vector3) -> void:
-	if carpet_texture == null:
-		var image := Image.create(128, 128, false, Image.FORMAT_RGB8)
-		var rng := RandomNumberGenerator.new()
-		rng.seed = 1995
-		for y in range(128):
-			for x in range(128):
-				var noise := rng.randf_range(-0.035, 0.035)
-				var color := Color("263e68")
-				var dx := posmod(x + (y / 32) * 16, 32) - 16
-				var dy := posmod(y, 32) - 16
-				if abs(dx) + abs(dy) < 5:
-					color = Color("a68a50")
-				elif abs(dx) + abs(dy) < 9:
-					color = Color("36547c")
-				image.set_pixel(x, y, Color(color.r + noise, color.g + noise, color.b + noise))
-		image.generate_mipmaps()
-		carpet_texture = ImageTexture.create_from_image(image)
-	var material := StandardMaterial3D.new()
-	material.albedo_texture = carpet_texture
-	material.roughness = 1.0
-	material.uv1_scale = Vector3(size.x / 4.0, size.z / 4.0, 1.0)
-	var mesh := BoxMesh.new()
+	_surface_plane("carpet", Vector2(size.x, size.z), location + Vector3(0, size.y * 0.5, 0), false, Vector2(size.x / 4.0, size.z / 4.0))
+
+func _surface_plane(kind: String, size: Vector2, location: Vector3, ceiling: bool, repeats: Vector2) -> void:
+	var mesh := QuadMesh.new()
 	mesh.size = size
-	mesh.material = material
+	mesh.material = StoreSurfaces.material(kind, repeats)
 	var instance := MeshInstance3D.new()
+	instance.name = "Finish_" + kind
 	instance.mesh = mesh
+	instance.rotation.x = PI / 2.0 if ceiling else -PI / 2.0
 	instance.position = location
 	geometry.add_child(instance)
 
@@ -796,12 +820,12 @@ func _add_store_lighting() -> void:
 	environment.background_color = Color("142541")
 	environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	environment.ambient_light_color = Color("fff1dc")
-	environment.ambient_light_energy = 0.65
+	environment.ambient_light_energy = 0.78
 	camera.environment = environment
 	# Broad fill without expensive real-time shadows or per-rack lights.
 	var fill := DirectionalLight3D.new()
 	fill.light_color = Color("dce8ff")
-	fill.light_energy = 0.45
+	fill.light_energy = 0.70
 	fill.rotation_degrees = Vector3(-65, -35, 0)
 	fill.shadow_enabled = false
 	geometry.add_child(fill)
@@ -843,6 +867,8 @@ func _wall_fixture(size: Vector3, location: Vector3, yaw: float, color: Color) -
 	mesh.size = size
 	var material := StandardMaterial3D.new()
 	material.albedo_color = color
+	if color == Color("c8c1b1") or color == Color("eee5d4"):
+		material = StoreSurfaces.material("maple", Vector2(3.8, 2.0) if size.y > 1.0 else Vector2(3.8, 0.65))
 	mesh.material = material
 	var instance := MeshInstance3D.new()
 	instance.mesh = mesh
@@ -936,8 +962,14 @@ func _add_entrance_finish() -> void:
 		_box(Vector3(3.38, 0.045, 0.10), center + Vector3(0, 0.92, -0.12), Color("a7bacb"))
 		_box(Vector3(3.38, 0.045, 0.10), center + Vector3(0, -0.92, -0.12), Color("a7bacb"))
 		_box(Vector3(3.55, 0.17, 0.16), Vector3(float(x), 0.18, FRONT_Z - 0.24), Color("b8c4d0"))
+		_box(Vector3(3.38, 0.56, 0.12), Vector3(float(x), 0.62, FRONT_Z - 0.28), Color("8295a1"))
+		_box(Vector3(3.38, 0.06, 0.15), Vector3(float(x), 1.04, FRONT_Z - 0.32), Color("b8c4d0"))
+		_box(Vector3(0.055, 2.4, 0.02), center + Vector3(-0.85, 0, -0.14), Color("7993a6"))
+		_box(Vector3(0.10, 2.4, 0.02), center + Vector3(-0.64, 0, -0.14), Color("69869a"))
 	_box(Vector3(8.15, 0.12, 0.24), Vector3(0, 4.48, FRONT_Z - 0.23), Color("efbd56"))
 	_box(Vector3(8.15, 0.07, 0.28), Vector3(0, 4.59, FRONT_Z - 0.23), Color("fff1cf"), true)
+	_box(Vector3(1.43, 0.37, 0.12), Vector3(0, 4.1, FRONT_Z - 0.32), Color("2f604a"), true)
+	_store_sign("EXIT", Vector3(0, 4.1, FRONT_Z - 0.40), PI, 23)
 	# Framed storefront wall panels, outside the poster and door areas.
 	for x in [-29.0, 29.0]:
 		_box(Vector3(10.0, 3.8, 0.14), Vector3(float(x), 2.5, FRONT_Z - 0.15), Color("244a80"))
@@ -1065,3 +1097,89 @@ func _build_lobby_highlight() -> void:
 		bar.mesh = mesh
 		lobby_highlight.add_child(bar)
 	lobby_highlight.hide()
+
+# Department colors are accents, not replacements for the readable text signs.
+func _department_accent(title: String) -> Color:
+	var type := title.to_upper()
+	if "COMEDY" in type or "FAMILY" in type:
+		return Color("7cc4b0")
+	if "HORROR" in type or "THRILLER" in type:
+		return Color("cd8583")
+	if "SCI" in type or "FANTASY" in type:
+		return Color("a4a7e3")
+	if "DRAMA" in type or "ROMANCE" in type:
+		return Color("d7a589")
+	if "TV" in type or "ANIMATION" in type:
+		return Color("7cb6d9")
+	return RetroTheme.GOLD
+
+func _tapered_endcap() -> ArrayMesh:
+	# A prism, narrow at the crown and wide at the foot. Same physical rack
+	# bounds as before; no change to collision, cover slots or selection.
+	var v := PackedVector3Array([
+		Vector3(-0.11, 0, -1.36), Vector3(-0.11, 0, 1.36),
+		Vector3(-0.11, 4.90, 0.76), Vector3(-0.11, 4.90, -0.76),
+		Vector3(0.11, 0, -1.36), Vector3(0.11, 0, 1.36),
+		Vector3(0.11, 4.90, 0.76), Vector3(0.11, 4.90, -0.76)])
+	var faces := [[0, 3, 2, 1], [4, 5, 6, 7], [0, 1, 5, 4], [3, 7, 6, 2], [0, 4, 7, 3], [1, 2, 6, 5]]
+	var builder := SurfaceTool.new()
+	builder.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for face in faces:
+		for index in [face[0], face[1], face[2], face[0], face[2], face[3]]:
+			builder.add_vertex(v[index])
+	builder.generate_normals()
+	return builder.commit()
+
+func _add_wayfinding() -> void:
+	# Front lobby overhead wayfinding, entirely above walking/selection height.
+	_box(Vector3(14.0, 0.86, 0.26), Vector3(0, 7.28, 5.2), Color("142541"))
+	_box(Vector3(14.1, 0.06, 0.32), Vector3(0, 7.76, 5.2), RetroTheme.GOLD)
+	_box(Vector3(14.1, 0.06, 0.32), Vector3(0, 6.82, 5.2), RetroTheme.GOLD)
+	_store_sign("GENRES & COLLECTIONS", Vector3(0, 7.29, 5.37), 0, 43)
+	_store_sign("←  CHECKOUT     •     FEATURED  →", Vector3(0, 7.29, 5.03), PI, 32)
+	for x in [-6.2, 6.2]:
+		_box(Vector3(0.11, 0.34, 0.11), Vector3(float(x), 7.95, 5.2), Color("30343b"))
+	# Original shop branding at both customer-facing lobby wall ends.
+	for x in [-29.0, 29.0]:
+		var badge := Sprite3D.new()
+		badge.texture = preload("res://assets/retro_rental.svg")
+		badge.pixel_size = 0.0026
+		badge.position = Vector3(float(x), 3.6, FRONT_Z - 0.42)
+		badge.rotation.y = PI
+		badge.shaded = false
+		geometry.add_child(badge)
+
+# One batched, baked contact-shadow plane per rack. Provides grounding without
+# real-time shadow maps, SSAO, screen-space effects or per-rack lights.
+func _add_contact_shadows() -> void:
+	if rack_count == 0:
+		return
+	if contact_shadow_texture == null:
+		var image := Image.create(64, 32, false, Image.FORMAT_RGBA8)
+		for y in range(32):
+			for x in range(64):
+				var dx := absf(float(x) / 63.0 * 2.0 - 1.0)
+				var dy := absf(float(y) / 31.0 * 2.0 - 1.0)
+				var strength := (1.0 - smoothstep(0.68, 1.0, dx)) * (1.0 - smoothstep(0.36, 1.0, dy))
+				image.set_pixel(x, y, Color(0.025, 0.038, 0.065, strength * 0.48))
+		image.generate_mipmaps()
+		contact_shadow_texture = ImageTexture.create_from_image(image)
+	var material := StandardMaterial3D.new()
+	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	material.albedo_texture = contact_shadow_texture
+	material.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	var quad := QuadMesh.new()
+	quad.size = Vector2(12.7, 3.7)
+	quad.material = material
+	var multi := MultiMesh.new()
+	multi.transform_format = MultiMesh.TRANSFORM_3D
+	multi.mesh = quad
+	multi.instance_count = rack_count
+	for i in range(rack_count):
+		multi.set_instance_transform(i, Transform3D(Basis(Vector3.RIGHT, -PI / 2.0), _rack_center(i) + Vector3(0, 0.008, 0)))
+	var instance := MultiMeshInstance3D.new()
+	instance.name = "BakedRackContactShadows"
+	instance.multimesh = multi
+	instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	geometry.add_child(instance)

@@ -30,6 +30,19 @@ or Halcyon dependency. This is a startup/input test, not the full rental store.
   season detail pages show the cover, synopsis, metadata and background art;
   episodes retain thumbnail-only artwork. Missing backgrounds are optional.
 
+## Visual polish (phase-2-plex)
+
+- The engine-rendered storefront, title screen and loading stages share one
+  navy, cream and gold theme. Diagnostics are hidden by default; use Show
+  diagnostics in the menu to enable the existing FPS and cache readouts.
+- Maple shelf surfaces, carpet, vinyl entry tiles, textured ceiling and
+  tapered rack end panels use small, shared original procedural textures.
+- The store uses department accent colors, readable signage and batched
+  contact shadows; no additional Plex artwork requests or realtime shadow
+  maps are needed. Resident shelf art keeps its 128-pixel size with mipmaps.
+- Touch, TV remote and controller navigation, automatic store preparation,
+  Plex session storage and APK signing are unchanged.
+
 ## Artwork loading (phase-2-plex)
 
 - Up to 50 concurrent artwork workers at startup. Three transient network
