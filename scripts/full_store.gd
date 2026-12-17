@@ -6,6 +6,7 @@ signal cover_requested(slot: int, item: Dictionary)
 signal inspect_requested(item: Dictionary)
 signal exit_requested
 signal settings_requested
+signal station_requested(station: String)
 var walk_multiplier := 1.0
 var look_multiplier := 1.0
 var invert_y := false
@@ -60,6 +61,20 @@ var diagnostics_label: Label
 var geometry: Node3D
 var lobby_displays: Array[Dictionary] = []
 var lobby_highlight: Node3D
+var interactive_stations: Array[Dictionary] = []
+var checkout_count_labels: Array[Label3D] = []
+var rental_count := 0
+var route_grid: AStarGrid2D
+var route_target: Dictionary = {}
+var route_points: PackedVector3Array = []
+var route_mesh: MeshInstance3D
+var route_marker: Node3D
+var route_clear_button: Button
+var route_last_recalculate := 0
+const ROUTE_COLOR := Color("62f4ce")
+const KIOSK_Z := 10.6
+const SEARCH_KIOSK_X := 8.3
+const CONTINUE_KIOSK_X := 12.4
 const STAFF_DISPLAY_X := -19.0
 const NEW_DISPLAY_X := -30.0
 const DISPLAY_Z := 12.0
@@ -128,6 +143,7 @@ func _ready() -> void:
 	_button(controls, "Previous", func(): jump_rack(-1))
 	_button(controls, "Next", func(): jump_rack(1))
 	_button(controls, "Settings", func(): settings_requested.emit())
+	route_clear_button = _button(controls, "Clear route", func(): clear_route(); _update_info())
 	_button(controls, "Back", go_back)
 	navigation = preload("res://scripts/store_navigation.gd").new()
 	overlay.add_child(navigation)
@@ -151,6 +167,7 @@ func _sync_navigation() -> void:
 	navigation.set_enabled(active and interaction_enabled)
 	navigation.set_browsing(browsing)
 	controls.visible = navigation.enabled and navigation.touch_mode
+	route_clear_button.visible = not route_target.is_empty()
 	for button in direction_buttons:
 		button.visible = browsing
 
@@ -214,7 +231,11 @@ func _add_bay(title: String, items: Array, first: bool, wall: bool) -> void:
 	bays.append({"title": title, "items": items, "first": first, "wall": wall})
 
 func show_catalog(sections: Array) -> void:
+	clear_route()
+	route_grid = null
 	bays.clear()
+	interactive_stations.clear()
+	checkout_count_labels.clear()
 	lobby_highlight = null
 	for child in geometry.get_children():
 		geometry.remove_child(child)
@@ -337,6 +358,7 @@ func show_catalog(sections: Array) -> void:
 	_build_store_finish(back_z, depth, center_z)
 	_add_contact_shadows()
 	_add_lobby_details()
+	_build_interactive_stations()
 	_add_store_lighting()
 	_add_shelf_details()
 	_add_retail_finishes()
@@ -593,6 +615,10 @@ func _browse_direction(direction: Vector2i) -> void:
 		_vertical(direction.y)
 
 func _blocked(destination: Vector3) -> bool:
+	if not interactive_stations.is_empty() and absf(destination.z - KIOSK_Z) < 0.9:
+		for x in [SEARCH_KIOSK_X, CONTINUE_KIOSK_X]:
+			if absf(destination.x - float(x)) < 1.35:
+				return true
 	if absf(destination.x - 19.0) < 3.7 and absf(destination.z - 12.0) < 1.6:
 		return true
 	if not lobby_displays.is_empty() and absf(destination.z - DISPLAY_Z) < DISPLAY_DEPTH * 0.5 + 0.40:
@@ -620,11 +646,13 @@ func _move_camera(move: Vector2, look_degrees: Vector2, delta: float) -> void:
 	destination.z = clampf(destination.z + displacement.z, RACK_START_Z - float(rack_rows - 1) * RACK_Z - 8.2, FRONT_Z - 1.5)
 	if not _blocked(destination):
 		camera.position.z = destination.z
+	_update_guide()
 	_update_info()
 
 func jump_rack(direction: int) -> void:
 	if not active or not interaction_enabled or bays.is_empty():
 		return
+	clear_route()
 	var target := clampi(_nearest_bay() + direction, 0, bays.size() - 1)
 	var spot := _bay_spot(target)
 	camera.position = Vector3(spot.x, 3.4, spot.z)
@@ -656,6 +684,17 @@ func _update_info() -> void:
 		info.text = "Return to walking" if back_selected else str(bays[bay]["title"]) + "  •  " + str(item.get("title", "Untitled")) + _watch_badge(item)
 		info_hint.text = "Select to confirm" if back_selected else ("Tap a cover: details  •  Back: walk" if navigation.touch_mode else "Select: details  •  Back: walk  •  Arrows: cases")
 	else:
+		if not route_target.is_empty():
+			var goal: Vector3 = route_target["position"]
+			var remaining := Vector2(camera.position.x - goal.x, camera.position.z - goal.z).length()
+			info.text = ("Arrived: " if remaining < 1.6 else "Finding: ") + str(route_target["title"])
+			info_hint.text = ("Face the rack and select the highlighted cover" if route_target.has("slot") else "You are in the department") if remaining < 1.6 else "Follow teal floor arrows  •  Back: clear route"
+			return
+		var station := _station_hit(camera.global_position, -camera.global_transform.basis.z)
+		if not station.is_empty():
+			info.text = str(station["title"])
+			info_hint.text = "Tap station: open" if navigation.touch_mode else "Select/A: open station"
+			return
 		var lobby_target := _aimed_lobby_display()
 		if not lobby_target.is_empty():
 			if is_instance_valid(lobby_highlight):
@@ -698,7 +737,7 @@ func _touch_target(point: Vector2) -> Dictionary:
 			var col := roundi(hit.x / 1.05 + 4.5)
 			var slot := row * 10 + col
 			if col >= 0 and col < 10 and slot < items.size() and absf(hit.x - (float(col) - 4.5) * 1.05) <= 0.46 and absf(hit.y - center_y) <= 0.55:
-				target = {"item": items[slot], "bay": bay, "slot": slot}
+				target = {"item": items[slot], "bay": bay, "slot": slot, "distance": distance}
 	# The promotional shelves have front and rear cases. Compare their
 	# actual intersection distances with rack hits, rather than prioritizing
 	# a stand that might be behind the selected rack.
@@ -712,8 +751,13 @@ func _touch_target(point: Vector2) -> Dictionary:
 				for display in lobby_displays:
 					var center: Vector3 = display["position"]
 					if float(display["side"]) == side and absf(hit.x - center.x) <= 0.53 and absf(hit.y - center.y) <= 0.61:
-						target = {"item": display["item"]}
+						target = {"item": display["item"], "distance": distance}
+						nearest = distance
 						break
+	if not browsing:
+		var station := _station_hit(world_origin, direction)
+		if not station.is_empty() and float(station["distance"]) < nearest:
+			return station
 	return target
 
 func _tap_case(point: Vector2) -> void:
@@ -721,6 +765,9 @@ func _tap_case(point: Vector2) -> void:
 		return
 	var target := _touch_target(point)
 	if target.is_empty():
+		return
+	if target.has("station"):
+		station_requested.emit(str(target["station"]))
 		return
 	if browsing and target.has("bay"):
 		selected_bay = int(target["bay"])
@@ -732,6 +779,10 @@ func _inspect() -> void:
 	if not active or not interaction_enabled:
 		return
 	if not browsing:
+		var station := _station_hit(camera.global_position, -camera.global_transform.basis.z)
+		if not station.is_empty():
+			station_requested.emit(str(station["station"]))
+			return
 		var lobby_target := _aimed_lobby_display()
 		if not lobby_target.is_empty():
 			inspect_requested.emit(lobby_target["item"])
@@ -757,6 +808,9 @@ func go_back() -> void:
 		browsing = false
 		back_selected = false
 		camera.rotation = walking_rotation
+		_update_info()
+	elif not route_target.is_empty():
+		clear_route()
 		_update_info()
 	else:
 		exit_requested.emit()
@@ -1321,3 +1375,277 @@ func _watch_badge(item: Dictionary) -> String:
 	if int(item.get("viewOffset", 0)) >= 1000:
 		return "  •  In progress"
 	return "  •  Watched" if int(item.get("viewCount", 0)) > 0 else "  •  Unwatched"
+
+# These props use the same touch/remote interaction and low-cost primitive
+# geometry as the store; no extra rendering surface or video decoder.
+func _build_interactive_stations() -> void:
+	for side in [-1.0, 1.0]:
+		var facing := float(side)
+		interactive_stations.append({"station": "checkout", "title": "Checkout • Rental queue", "position": Vector3(19, 2.6, 12.0 + facing * 1.24), "side": facing, "half": Vector2(3.35, 2.0)})
+		var label := _store_sign("", Vector3(19.0, 3.43, 12.0 + facing * 1.28), 0.0 if facing > 0.0 else PI, 23, 4)
+		checkout_count_labels.append(label)
+	set_rental_count(rental_count)
+	_build_kiosk(SEARCH_KIOSK_X, "FIND A MOVIE", "Search & browse", "search")
+	_build_kiosk(CONTINUE_KIOSK_X, "CONTINUE WATCHING", "Resume your rentals", "continue")
+
+func _build_kiosk(x: float, title: String, subtitle: String, station: String) -> void:
+	var pos := Vector3(x, 0, KIOSK_Z)
+	var cabinet := _box(Vector3(2.1, 2.0, 0.85), pos + Vector3(0, 1.0, 0), Color("193b89"))
+	cabinet.name = "InteractiveKiosk_" + station
+	_box(Vector3(2.22, 0.12, 0.95), pos + Vector3(0, 0.17, 0), Color("142541"))
+	_box(Vector3(2.20, 0.12, 0.94), pos + Vector3(0, 2.06, 0), RetroTheme.GOLD)
+	_box(Vector3(1.98, 1.55, 0.70), pos + Vector3(0, 2.85, 0), Color("bcb6a7"))
+	_box(Vector3(1.76, 1.28, 0.045), pos + Vector3(0, 2.85, 0.38), Color("102e25"), true)
+	for i in range(8):
+		_box(Vector3(1.67, 0.018, 0.012), pos + Vector3(0, 2.30 + i * 0.155, 0.42), Color("234b35"), true)
+	_store_sign("RETRO RENTAL", pos + Vector3(0, 3.22, 0.45), 0.0, 15, 2)
+	_store_sign("SELECT", pos + Vector3(0, 2.83, 0.45), 0.0, 22, 3)
+	_store_sign(subtitle.to_upper(), pos + Vector3(0, 2.51, 0.45), 0.0, 10, 2)
+	_double_sided_sign(title, pos + Vector3(0, 3.93, 0), 3.35, 0.56, 24)
+	interactive_stations.append({"station": station, "title": title, "position": pos + Vector3(0, 2.58, 0.45), "side": 1.0, "half": Vector2(1.1, 1.62)})
+
+func set_rental_count(count: int) -> void:
+	rental_count = maxi(0, count)
+	for label in checkout_count_labels:
+		if is_instance_valid(label):
+			label.text = "%d TITLE%s IN QUEUE" % [rental_count, "" if rental_count == 1 else "S"]
+
+func _station_hit(origin: Vector3, direction: Vector3) -> Dictionary:
+	if absf(direction.z) < 0.1:
+		return {}
+	var nearest := 7.0
+	var result: Dictionary = {}
+	for station in interactive_stations:
+		var side: float = station["side"]
+		if direction.z * side >= -0.1:
+			continue
+		var pos: Vector3 = station["position"]
+		var distance := (pos.z - origin.z) / direction.z
+		if distance <= 0.0 or distance >= nearest:
+			continue
+		var hit := origin + direction * distance
+		var half: Vector2 = station["half"]
+		if absf(hit.x - pos.x) <= half.x and absf(hit.y - pos.y) <= half.y:
+			nearest = distance
+			result = {"station": station["station"], "title": station["title"], "distance": distance}
+	return result
+
+func find_shelf(key: String) -> Dictionary:
+	if key.is_empty():
+		return {}
+	for bay in range(bays.size()):
+		var items: Array = bays[bay]["items"]
+		for slot in range(items.size()):
+			var rating_key = items[slot].get("ratingKey", "")
+			if str(rating_key) == key or ((rating_key is float or rating_key is int) and rating_key == int(rating_key) and str(int(rating_key)) == key):
+				var center := _case_position(bay, slot)
+				var basis := Basis(Vector3.UP, float(bays[bay]["yaw"]))
+				var position_value := center + basis * Vector3(0, 0, 2.0)
+				position_value.y = 0.0
+				return {"bay": bay, "slot": slot, "position": position_value, "title": str(items[slot].get("title", "Title"))}
+	return {}
+
+func find_departments(query: String) -> Array[String]:
+	var needle := query.strip_edges().to_lower()
+	var result: Array[String] = []
+	if needle.is_empty():
+		return result
+	for bay in bays:
+		var title := str(bay["title"])
+		if title.to_lower().contains(needle) and not result.has(title):
+			result.append(title)
+	return result
+
+func find_department(title: String) -> Dictionary:
+	var result: Dictionary = {}
+	var best := INF
+	for bay in range(bays.size()):
+		if str(bays[bay]["title"]) != title:
+			continue
+		var spot := _bay_spot(bay)
+		var distance := Vector2(spot.x - camera.position.x, spot.z - camera.position.z).length_squared()
+		if distance < best:
+			best = distance
+			result = {"bay": bay, "title": title, "position": spot}
+	return result
+
+func _ensure_route_grid() -> void:
+	if route_grid != null:
+		return
+	var left := ceili(-ROOM_HALF_WIDTH + 2.0)
+	var right := floori(ROOM_HALF_WIDTH - 2.0)
+	var back := ceili(RACK_START_Z - float(rack_rows - 1) * RACK_Z - 8.2)
+	var front := floori(FRONT_Z - 1.5)
+	route_grid = AStarGrid2D.new()
+	route_grid.region = Rect2i(left, back, right - left + 1, front - back + 1)
+	route_grid.diagonal_mode = AStarGrid2D.DIAGONAL_MODE_NEVER
+	route_grid.update()
+	for z in range(back, front + 1):
+		for x in range(left, right + 1):
+			if _blocked(Vector3(x, 3.4, z)):
+				route_grid.set_point_solid(Vector2i(x, z))
+
+func _nearest_walkable(point: Vector3) -> Vector2i:
+	var rounded := Vector2i(roundi(point.x), roundi(point.z))
+	var best := Vector2i(2147483647, 2147483647)
+	var distance := INF
+	for z in range(-2, 3):
+		for x in range(-2, 3):
+			var candidate := rounded + Vector2i(x, z)
+			if not route_grid.region.has_point(candidate) or route_grid.is_point_solid(candidate):
+				continue
+			var score := Vector2(point.x - candidate.x, point.z - candidate.y).length_squared()
+			if score < distance and _walkable_segment(Vector3(point.x, 0.065, point.z), Vector3(candidate.x, 0.065, candidate.y)):
+				distance = score
+				best = candidate
+	return best
+
+func _walkable_segment(a: Vector3, b: Vector3) -> bool:
+	var steps := maxi(1, ceili(a.distance_to(b) * 4.0))
+	for i in range(steps + 1):
+		var point := a.lerp(b, float(i) / float(steps))
+		if _blocked(Vector3(point.x, 3.4, point.z)):
+			return false
+	return true
+
+func _calculate_route(goal: Vector3) -> PackedVector3Array:
+	_ensure_route_grid()
+	var start := _nearest_walkable(camera.position)
+	var finish := _nearest_walkable(goal)
+	if not route_grid.region.has_point(start) or not route_grid.region.has_point(finish):
+		return PackedVector3Array()
+	var ids := route_grid.get_id_path(start, finish)
+	if ids.is_empty():
+		return PackedVector3Array()
+	var points := PackedVector3Array()
+	var start_pos := Vector3(camera.position.x, 0.065, camera.position.z)
+	var end_pos := Vector3(goal.x, 0.065, goal.z)
+	var first := Vector3(ids[0].x, 0.065, ids[0].y)
+	if not _walkable_segment(start_pos, first):
+		return PackedVector3Array()
+	points.append(start_pos)
+	for id in ids:
+		var point := Vector3(id.x, 0.065, id.y)
+		if not points[-1].is_equal_approx(point):
+			if not _walkable_segment(points[-1], point):
+				return PackedVector3Array()
+			points.append(point)
+	if _walkable_segment(points[-1], end_pos) and not points[-1].is_equal_approx(end_pos):
+		points.append(end_pos)
+	return points
+
+func guide_to(target: Dictionary) -> bool:
+	if not target.has("position") or not target.has("bay"):
+		return false
+	var points := _calculate_route(target["position"])
+	if points.is_empty():
+		return false
+	clear_route()
+	route_target = target.duplicate()
+	route_points = points
+	if browsing:
+		browsing = false
+		back_selected = false
+		camera.rotation = walking_rotation
+	_draw_route()
+	_draw_route_marker()
+	_update_info()
+	return true
+
+func clear_route() -> void:
+	route_target.clear()
+	route_points.clear()
+	if is_instance_valid(route_mesh):
+		route_mesh.hide()
+		route_mesh.queue_free()
+	route_mesh = null
+	if is_instance_valid(route_marker):
+		route_marker.hide()
+		route_marker.queue_free()
+	route_marker = null
+	if is_instance_valid(route_clear_button):
+		route_clear_button.hide()
+
+func _route_material() -> StandardMaterial3D:
+	var material := StandardMaterial3D.new()
+	material.albedo_color = ROUTE_COLOR
+	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	material.cull_mode = BaseMaterial3D.CULL_DISABLED
+	return material
+
+func _draw_route() -> void:
+	if not is_instance_valid(route_mesh):
+		route_mesh = MeshInstance3D.new()
+		route_mesh.name = "AisleRoute"
+		route_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		geometry.add_child(route_mesh)
+	var mesh := ImmediateMesh.new()
+	mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLES, _route_material())
+	for i in range(route_points.size() - 1):
+		var a := route_points[i]
+		var b := route_points[i + 1]
+		var forward := (b - a).normalized()
+		var side := Vector3(-forward.z, 0, forward.x)
+		var half := side * 0.10
+		for vertex in [a - half, b - half, b + half, a - half, b + half, a + half]:
+			mesh.surface_add_vertex(vertex)
+		if i % 2 == 0:
+			var middle := a.lerp(b, 0.55) + Vector3(0, 0.004, 0)
+			for vertex in [middle + forward * 0.32, middle - forward * 0.22 + side * 0.29, middle - forward * 0.22 - side * 0.29]:
+				mesh.surface_add_vertex(vertex)
+	# A destination disc also works when the player is already at the goal.
+	var goal: Vector3 = route_points[-1]
+	for i in range(24):
+		var a := float(i) * TAU / 24.0
+		var b := float(i + 1) * TAU / 24.0
+		for vertex in [goal, goal + Vector3(cos(a), 0, sin(a)) * 0.44, goal + Vector3(cos(b), 0, sin(b)) * 0.44]:
+			mesh.surface_add_vertex(vertex)
+	# At arrival, the final arrow explicitly points at the rack face.
+	var bay := int(route_target["bay"])
+	var toward := Basis(Vector3.UP, float(bays[bay]["yaw"])) * Vector3.FORWARD
+	var across := Vector3(-toward.z, 0, toward.x)
+	var arrow_center := goal + Vector3(0, 0.004, 0)
+	for vertex in [arrow_center + toward * 0.78, arrow_center - toward * 0.26 + across * 0.38, arrow_center - toward * 0.26 - across * 0.38]:
+		mesh.surface_add_vertex(vertex)
+	mesh.surface_end()
+	route_mesh.mesh = mesh
+
+func _draw_route_marker() -> void:
+	if not route_target.has("slot"):
+		return
+	var bay := int(route_target["bay"])
+	var slot := int(route_target["slot"])
+	var yaw := float(bays[bay]["yaw"])
+	route_marker = Node3D.new()
+	route_marker.name = "DestinationCover"
+	geometry.add_child(route_marker)
+	route_marker.position = _case_position(bay, slot) + Basis(Vector3.UP, yaw) * Vector3(0, 0, 0.12)
+	route_marker.rotation.y = yaw
+	var material := _route_material()
+	for edge in range(4):
+		var mesh := BoxMesh.new()
+		var instance := MeshInstance3D.new()
+		if edge < 2:
+			mesh.size = Vector3(0.99, 0.06, 0.03)
+			instance.position.y = -0.58 if edge == 0 else 0.58
+		else:
+			mesh.size = Vector3(0.06, 1.16, 0.03)
+			instance.position.x = -0.48 if edge == 2 else 0.48
+		mesh.material = material
+		instance.mesh = mesh
+		instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		route_marker.add_child(instance)
+
+func _update_guide() -> void:
+	if route_target.is_empty() or route_points.is_empty() or Time.get_ticks_msec() - route_last_recalculate < 500:
+		return
+	var closest := INF
+	for point in route_points:
+		closest = minf(closest, Vector2(camera.position.x - point.x, camera.position.z - point.z).length())
+	if closest < 2.2:
+		return
+	route_last_recalculate = Time.get_ticks_msec()
+	var fresh := _calculate_route(route_target["position"])
+	if not fresh.is_empty():
+		route_points = fresh
+		_draw_route()

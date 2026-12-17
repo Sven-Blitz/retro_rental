@@ -1,6 +1,20 @@
 extends Node3D
 const RetroTheme = preload("res://scripts/retro_theme.gd")
 const DeviceSettings = preload("res://scripts/device_settings.gd")
+const RentalQueue = preload("res://scripts/rental_queue.gd")
+const StoreDirectory = preload("res://scripts/store_directory.gd")
+const DIRECTORY_PAGE_SIZE := 12
+var rental_keys: Array[String] = []
+var rental_scope := ""
+var rental_path := RentalQueue.PATH
+var phase3_entry := ""
+var phase3_section := ""
+var phase3_query := ""
+var phase3_filter := "all"
+var phase3_offset := 0
+var phase3_keyboard := false
+var phase3_search_input: LineEdit
+var phase3_continue_request := 0
 var settings_panel: CanvasLayer
 var settings_button: Button
 var device_preferences: Dictionary = DeviceSettings.DEFAULTS.duplicate()
@@ -268,6 +282,7 @@ func _ready() -> void:
 		await get_tree().process_frame
 		_test_store_navigation()
 		await _test_touch_selection()
+		_test_phase3_features(fixture_items)
 		var visible_key: int = full_store.pool_keys[0]
 		full_queue = [{"key": -99, "path": "stale"}, {"key": visible_key, "path": "same"}, {"key": visible_key, "path": "same"}]
 		var queued_poster := _take_full_poster_request()
@@ -1225,6 +1240,7 @@ func _clear_plex_list() -> void:
 		child.queue_free()
 
 func _open_plex() -> void:
+	_reset_phase3_navigation()
 	beta_continue_origin = false
 	if full_store_session and not full_sections.is_empty() and not plex.server_url.is_empty():
 		plex_panel.visible = false
@@ -1240,6 +1256,7 @@ func _open_plex() -> void:
 	plex.resume_or_signin()
 
 func _close_plex() -> void:
+	_reset_phase3_navigation()
 	beta_continue_origin = false
 	tv_list_key = ""
 	tv_list_stack.clear()
@@ -1293,6 +1310,7 @@ func _clear_and_signin() -> void:
 	plex.start()
 
 func _logout() -> void:
+	_reset_phase3_navigation()
 	load_phase = ""
 	if loading_bar:
 		loading_bar.visible = false
@@ -1314,6 +1332,9 @@ func _logout() -> void:
 		beta_manage_button.hide()
 	beta_items.clear()
 	beta_neighbors.clear()
+	rental_keys.clear()
+	rental_scope = ""
+	full_store.set_rental_count(0)
 	plex_panel.visible = false
 	connect_button.text = "Connect Plex"
 	main_canvas.show()
@@ -1434,6 +1455,7 @@ func _store_inventory_ready(items: Array, collections: Array, tv_artwork: Array 
 	if plex_screen != "store_loading":
 		return
 	_index_beta_catalog(items, tv_artwork)
+	_sync_rental_scope()
 	full_sections = preload("res://scripts/store_catalog.gd").new().build(items, collections if device_preferences["departments"] != "genres only" else [])
 	if device_preferences["sort"] != "title":
 		var field := "addedAt" if device_preferences["sort"] == "recent" else "rating"
@@ -1674,6 +1696,8 @@ func _show_details(item: Dictionary, from_store: bool = false) -> void:
 	var back_button: Button
 	if beta_continue_origin:
 		back_button = _browse_button("Back to Continue Watching", _show_continue_watching)
+	elif not phase3_entry.is_empty() and tv_list_key.is_empty():
+		back_button = _browse_button("Back to " + ("checkout" if phase3_section == "checkout" else "directory"), _phase3_render)
 	elif from_store:
 		back_button = _browse_button("Back to episodes" if not tv_list_key.is_empty() else "Back to shelf", _render_tv_list if not tv_list_key.is_empty() else _return_store)
 	else:
@@ -1756,12 +1780,20 @@ func _show_details(item: Dictionary, from_store: bool = false) -> void:
 		_update_resume_button()
 		if not resume_button.disabled:
 			primary = resume_button
+		if beta_items.has(key) and not _playback_scope().is_empty():
+			_sync_rental_scope()
+			var rental_button := _browse_button("Remove from rental queue" if rental_keys.has(key) else "Add to rental queue", func(): pass, content)
+			rental_button.pressed.connect(_toggle_rental.bind(key, rental_button, playback_status))
+		if kind == "movie":
+			_browse_button("Watch trailer (if available)", _play_selected_media.bind(key, true, "restart"), content)
 		resume_button.focus_neighbor_top = resume_button.get_path_to(back_button)
 		resume_button.focus_neighbor_bottom = resume_button.get_path_to(watch_button)
 		if not ("--smoke-test" in OS.get_cmdline_user_args()):
 			_refresh_resume_preview.call_deferred(key, playback_status)
 	elif kind in ["show", "season"] and key.is_valid_int():
 		primary = _browse_button("Browse seasons" if kind == "show" else "Browse episodes", _open_children.bind(key, str(item.get("title", "TV"))), content)
+	if full_store_session and kind in ["movie", "show", "episode"] and not full_store.find_shelf(_guide_key(item)).is_empty():
+		_browse_button("Guide to shelf", _guide_to_item.bind(item), content)
 	if is_instance_valid(primary):
 		RetroTheme.button(primary, true)
 		primary.focus_neighbor_top = primary.get_path_to(back_button)
@@ -1810,7 +1842,7 @@ func _poster_ready(request_id: int, image: Image) -> void:
 			detail_backdrop.texture = ImageTexture.create_from_image(image)
 			detail_backdrop.show()
 		return
-	if request_id == poster_request_id and is_instance_valid(tv_thumb_button) and plex_screen in ["tv_list", "page", "continue_watching"]:
+	if request_id == poster_request_id and is_instance_valid(tv_thumb_button) and plex_screen in ["tv_list", "page", "continue_watching", "phase3_search", "phase3_checkout"]:
 		if image != null:
 			image.resize(120, 68 if tv_thumb_episode else 180, Image.INTERPOLATE_BILINEAR)
 			tv_thumb_button.icon = ImageTexture.create_from_image(image)
@@ -1830,10 +1862,11 @@ func _poster_ready(request_id: int, image: Image) -> void:
 		_next_detail_background.call_deferred(request_id)
 
 func _open_children(key: String, title: String) -> void:
-	if full_store_session and full_store.visible:
+	if full_store_session and (full_store.visible or not phase3_entry.is_empty()):
 		if not tv_list_key.is_empty():
 			tv_list_stack.append({"key": tv_list_key, "title": tv_list_title, "items": tv_list_items.duplicate()})
-		full_store.pause_room()
+		if full_store.visible:
+			full_store.pause_room()
 		full_request_id = -1
 		_load_tv_list(key, title)
 		return
@@ -1878,11 +1911,17 @@ func _browse_error(text: String) -> void:
 
 func _plex_back() -> void:
 	plex.invalidate_browse()
+	if plex_screen in ["phase3_hub", "phase3_search", "phase3_checkout"] or (plex_screen == "continue_watching" and not phase3_entry.is_empty()):
+		_phase3_back()
+		return
 	if plex_screen in ["continue_watching", "beta_manage", "beta_libraries", "beta_servers"]:
 		_beta_return_menu()
 		return
 	if beta_continue_origin:
 		_show_continue_watching()
+		return
+	if not phase3_entry.is_empty() and plex_screen in ["store_detail", "detail"] and tv_list_key.is_empty():
+		_phase3_render()
 		return
 	match plex_screen:
 		"tv_episode":
@@ -2231,6 +2270,7 @@ func _full_worker_failed(request_id: int, index: int) -> void:
 	_schedule_full_pump()
 
 func _full_inspect(item: Dictionary) -> void:
+	_reset_phase3_navigation()
 	beta_continue_origin = false
 	_cancel_full_workers()
 	full_store.pause_room()
@@ -2295,7 +2335,10 @@ func _tv_list_back() -> void:
 	else:
 		tv_list_key = ""
 		tv_list_items.clear()
-		_return_store()
+		if not phase3_entry.is_empty():
+			_phase3_render()
+		else:
+			_return_store()
 
 
 func _full_exit() -> void:
@@ -2324,7 +2367,7 @@ func _full_exit() -> void:
 		full_logout_button = _button("Log out of Plex", _logout)
 	full_logout_button.visible = true
 	if not is_instance_valid(beta_continue_button):
-		beta_continue_button = _button("Continue Watching", _show_continue_watching)
+		beta_continue_button = _button("Browse library & rentals", _open_phase3_menu)
 		beta_manage_button = _button("Manage Plex & storage", _show_beta_manage)
 		menu.move_child(beta_continue_button, 1)
 		menu.move_child(beta_manage_button, 2)
@@ -2342,6 +2385,7 @@ func _build_store() -> void:
 	add_child(full_store)
 	full_store.cover_requested.connect(_full_cover_requested)
 	full_store.inspect_requested.connect(_full_inspect)
+	full_store.station_requested.connect(_open_store_station)
 	full_store.exit_requested.connect(_full_exit)
 	full_store.settings_requested.connect(_open_settings)
 	store_room = preload("res://scripts/store_shelf.gd").new()
@@ -2890,8 +2934,8 @@ var tv_thumb_queue: Array[Dictionary] = []
 var tv_thumb_button: Button
 var tv_thumb_episode := false
 
-func _tv_thumbnail_row(title: String, item: Dictionary, action: Callable) -> Button:
-	var button := _browse_button(title, action)
+func _tv_thumbnail_row(title: String, item: Dictionary, action: Callable, parent: Container = null) -> Button:
+	var button := _browse_button(title, action, parent)
 	var episode := str(item.get("type", "")) == "episode"
 	button.custom_minimum_size.y = 84 if episode else 196
 	button.alignment = HORIZONTAL_ALIGNMENT_LEFT
@@ -2905,7 +2949,7 @@ func _tv_thumbnail_row(title: String, item: Dictionary, action: Callable) -> But
 	return button
 
 func _next_tv_thumb() -> void:
-	if plex_screen not in ["tv_list", "page", "continue_watching"] or is_instance_valid(tv_thumb_button) or "--smoke-test" in OS.get_cmdline_user_args():
+	if plex_screen not in ["tv_list", "page", "continue_watching", "phase3_search", "phase3_checkout"] or is_instance_valid(tv_thumb_button) or "--smoke-test" in OS.get_cmdline_user_args():
 		return
 	while not tv_thumb_queue.is_empty():
 		var entry: Dictionary = tv_thumb_queue.pop_front()
@@ -2972,6 +3016,7 @@ func _poll_episode_navigation() -> void:
 	_play_selected_media.call_deferred(parts[2], false, parts[3])
 
 func _beta_return_menu() -> void:
+	_reset_phase3_navigation()
 	beta_continue_origin = false
 	_clear_plex_list()
 	plex_panel.hide()
@@ -2985,11 +3030,16 @@ func _show_continue_watching() -> void:
 	plex_screen = "continue_watching"
 	_clear_plex_list()
 	plex_text.text = "Continue Watching — checking Plex…"
-	_browse_button("Back to menu", _beta_return_menu).grab_focus()
+	_browse_button("Back" if not phase3_entry.is_empty() else "Back to menu", _phase3_back if not phase3_entry.is_empty() else _beta_return_menu).grab_focus()
+	phase3_continue_request += 1
+	var request := phase3_continue_request
+	if "--smoke-test" in OS.get_cmdline_user_args():
+		plex_text.text = "Continue Watching"
+		return
 	var server: String = plex.server_url
 	var token: String = plex.server_token
 	var response: Array = await plex._request(server + "/hubs/continueWatching?X-Plex-Container-Size=50", HTTPClient.METHOD_GET, token)
-	if not plex_panel.visible or plex_screen != "continue_watching" or server != plex.server_url or token != plex.server_token:
+	if request != phase3_continue_request or not plex_panel.visible or plex_screen != "continue_watching" or server != plex.server_url or token != plex.server_token:
 		return
 	var found: Dictionary = {}
 	if response[0] and response[1] is Dictionary:
@@ -3052,6 +3102,10 @@ func _show_beta_servers() -> void:
 		_browse_button(str(plex.servers[i]["name"]), _beta_switch_server.bind(i))
 
 func _beta_switch_server(index: int) -> void:
+	_reset_phase3_navigation()
+	rental_keys.clear()
+	rental_scope = ""
+	full_store.set_rental_count(0)
 	full_store_session = false
 	beta_items.clear()
 	beta_neighbors.clear()
@@ -3132,3 +3186,391 @@ func _test_beta_features() -> void:
 	assert(cache.get_entry("cover", "poster", -1).size() == 3 and cache.get_entry("page", "metadata", -1).is_empty(), "Selective clear touched artwork")
 	cache.clear_scope()
 	print("RETRO_RENTAL_BETA_FEATURES_OK")
+
+func _sync_rental_scope() -> void:
+	var scope := _playback_scope()
+	if scope != rental_scope:
+		rental_scope = scope
+		rental_keys = RentalQueue.load_queue(scope, rental_path)
+	full_store.set_rental_count(rental_keys.size())
+
+func _save_rentals(values: Array) -> bool:
+	if rental_scope != _playback_scope() or RentalQueue.save_queue(rental_scope, values, rental_path) != OK:
+		return false
+	rental_keys = RentalQueue.normalize(values)
+	full_store.set_rental_count(rental_keys.size())
+	return true
+
+func _toggle_rental(key: String, button: Button, notice: Label) -> void:
+	_sync_rental_scope()
+	var values := rental_keys.duplicate()
+	if values.has(key):
+		values.erase(key)
+	elif not beta_items.has(key) or values.size() >= RentalQueue.LIMIT:
+		notice.text = "Rental queue is full or the title is unavailable."
+		return
+	else:
+		values.append(key)
+	if _save_rentals(values):
+		button.text = "Remove from rental queue" if rental_keys.has(key) else "Add to rental queue"
+		notice.text = "Saved to your rental queue." if rental_keys.has(key) else "Removed from your rental queue."
+	else:
+		notice.text = "Could not save the rental queue. Try again."
+
+func _reset_phase3_navigation() -> void:
+	phase3_entry = ""
+	phase3_section = ""
+	phase3_continue_request += 1
+	phase3_keyboard = false
+
+func _phase3_begin(entry: String, section: String) -> void:
+	phase3_entry = entry
+	phase3_section = section
+	beta_continue_origin = false
+	tv_list_key = ""
+	tv_list_stack.clear()
+	tv_list_items.clear()
+	phase3_query = ""
+	phase3_filter = "all"
+	phase3_offset = 0
+	phase3_keyboard = false
+	_sync_rental_scope()
+	main_canvas.hide()
+	plex_panel.show()
+	_phase3_render()
+
+func _open_phase3_menu() -> void:
+	if full_store_session:
+		_phase3_begin("menu", "hub")
+
+func _open_store_station(station: String) -> void:
+	if not full_store.active or not full_store_session or not station in ["search", "checkout", "continue"]:
+		return
+	_cancel_full_workers()
+	full_store.pause_room()
+	full_request_id = -1
+	_phase3_begin("store", station)
+
+func _phase3_back() -> void:
+	if phase3_entry == "menu" and phase3_section != "hub":
+		phase3_section = "hub"
+		_phase3_render()
+		return
+	if phase3_entry == "store":
+		_reset_phase3_navigation()
+		beta_continue_origin = false
+		_return_store()
+		return
+	_beta_return_menu()
+
+func _phase3_choose(section: String) -> void:
+	phase3_section = section
+	phase3_offset = 0
+	_phase3_render()
+
+func _phase3_render() -> void:
+	beta_continue_origin = false
+	if phase3_section == "continue":
+		_show_continue_watching()
+		return
+	_clear_plex_list()
+	if phase3_section == "search":
+		_render_directory()
+	elif phase3_section == "checkout":
+		_render_checkout()
+	else:
+		plex_screen = "phase3_hub"
+		plex_text.text = "Retro Rental • Library & rentals"
+		_browse_button("Back to menu", _phase3_back).grab_focus()
+		_browse_button("Search or browse library", _phase3_choose.bind("search"))
+		_browse_button("Rental queue (%d)" % rental_keys.size(), _phase3_choose.bind("checkout"))
+		_browse_button("Continue Watching", _phase3_choose.bind("continue"))
+
+func _phase3_detail(item: Dictionary) -> void:
+	_show_details(item, true)
+
+func _render_directory() -> void:
+	plex_screen = "phase3_search"
+	plex_text.text = "Find a movie • Store directory"
+	_browse_button("Back", _phase3_back).grab_focus()
+	var bar := HBoxContainer.new()
+	plex_list.add_child(bar)
+	phase3_search_input = LineEdit.new()
+	phase3_search_input.placeholder_text = "Title, genre, or year"
+	phase3_search_input.text = phase3_query
+	phase3_search_input.max_length = 80
+	phase3_search_input.custom_minimum_size.y = 54
+	phase3_search_input.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	phase3_search_input.add_theme_font_size_override("font_size", 22)
+	phase3_search_input.text_changed.connect(func(value): phase3_query = value)
+	phase3_search_input.text_submitted.connect(func(_value): _directory_submit())
+	bar.add_child(phase3_search_input)
+	_browse_button("Search", _directory_submit, bar)
+	_browse_button("Keyboard", _directory_toggle_keyboard, bar)
+	if phase3_keyboard:
+		var keyboard := GridContainer.new()
+		keyboard.columns = 10
+		plex_list.add_child(keyboard)
+		for letter in "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789":
+			var key_button := _browse_button(letter, _directory_type.bind(letter), keyboard)
+			key_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_browse_button("Space", _directory_type.bind(" "), keyboard)
+		_browse_button("Delete", _directory_type.bind("DELETE"), keyboard)
+		_browse_button("Done", _directory_submit, keyboard)
+	var filters := HBoxContainer.new()
+	plex_list.add_child(filters)
+	for key in ["all", "movie", "show", "episode", "recommended"]:
+		var caption: String = {"all": "All", "movie": "Movies", "show": "TV shows", "episode": "Episodes", "recommended": "Recommendations"}[key]
+		var button := _browse_button(caption, _directory_filter.bind(key), filters)
+		RetroTheme.button(button, phase3_filter == key)
+	# A genre or collection search may lead directly to its physical department.
+	if not phase3_query.strip_edges().is_empty():
+		for department in full_store.find_departments(phase3_query):
+			_browse_button("Guide to " + str(department) + " section", _guide_to_department.bind(str(department)))
+	var results := StoreDirectory.find_titles(beta_items, phase3_query, phase3_filter)
+	phase3_offset = clampi(phase3_offset, 0, maxi(0, ((results.size() - 1) / DIRECTORY_PAGE_SIZE) * DIRECTORY_PAGE_SIZE))
+	var last := mini(phase3_offset + DIRECTORY_PAGE_SIZE, results.size())
+	plex_text.text += "  •  %d result%s" % [results.size(), "" if results.size() == 1 else "s"]
+	if results.is_empty():
+		plex_text.text += " — no matching titles"
+	_directory_pagination(results.size())
+	for i in range(phase3_offset, last):
+		var item: Dictionary = results[i]
+		var row := HBoxContainer.new()
+		plex_list.add_child(row)
+		var caption := _playback_caption(item, false)
+		var year := _format_year(item.get("year", null))
+		if year != "Unknown":
+			caption += "  •  " + year
+		var title := _tv_thumbnail_row(caption, item, _phase3_detail.bind(item), row)
+		title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		title.clip_text = true
+		if not full_store.find_shelf(_guide_key(item)).is_empty():
+			_browse_button("Guide", _guide_to_item.bind(item), row)
+	_next_tv_thumb.call_deferred()
+
+func _directory_filter(key: String) -> void:
+	phase3_filter = key
+	phase3_offset = 0
+	phase3_keyboard = false
+	_phase3_render()
+
+func _directory_submit() -> void:
+	phase3_offset = 0
+	phase3_keyboard = false
+	_phase3_render()
+
+func _directory_toggle_keyboard() -> void:
+	phase3_keyboard = not phase3_keyboard
+	_phase3_render()
+
+func _directory_type(letter: String) -> void:
+	if letter == "DELETE":
+		phase3_query = phase3_query.substr(0, maxi(0, phase3_query.length() - 1))
+	elif phase3_query.length() < 80:
+		phase3_query += letter
+	if is_instance_valid(phase3_search_input):
+		phase3_search_input.text = phase3_query
+
+func _directory_page(offset: int) -> void:
+	phase3_offset = offset
+	_phase3_render()
+
+func _directory_pagination(total: int) -> void:
+	if total <= DIRECTORY_PAGE_SIZE:
+		return
+	var row := HBoxContainer.new()
+	plex_list.add_child(row)
+	var previous := _browse_button("Previous", _directory_page.bind(maxi(0, phase3_offset - DIRECTORY_PAGE_SIZE)), row)
+	previous.disabled = phase3_offset <= 0
+	var page := Label.new()
+	page.text = "%d–%d of %d" % [phase3_offset + 1, mini(total, phase3_offset + DIRECTORY_PAGE_SIZE), total]
+	page.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	page.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	row.add_child(page)
+	var next := _browse_button("Next", _directory_page.bind(phase3_offset + DIRECTORY_PAGE_SIZE), row)
+	next.disabled = phase3_offset + DIRECTORY_PAGE_SIZE >= total
+
+func _render_checkout() -> void:
+	plex_screen = "phase3_checkout"
+	plex_text.text = "Checkout • %d title%s in your rental queue" % [rental_keys.size(), "" if rental_keys.size() == 1 else "s"]
+	_browse_button("Back", _phase3_back).grab_focus()
+	for key in rental_keys:
+		if beta_items.has(key):
+			_browse_button("Play next rental", _play_next_rental.bind(key))
+			break
+	if rental_keys.is_empty():
+		plex_text.text += " — add movies or episodes from their details"
+		_browse_button("Find a title", _phase3_choose.bind("search"))
+		return
+	phase3_offset = clampi(phase3_offset, 0, maxi(0, ((rental_keys.size() - 1) / DIRECTORY_PAGE_SIZE) * DIRECTORY_PAGE_SIZE))
+	_directory_pagination(rental_keys.size())
+	for i in range(phase3_offset, mini(phase3_offset + DIRECTORY_PAGE_SIZE, rental_keys.size())):
+		var key := rental_keys[i]
+		var row := HBoxContainer.new()
+		plex_list.add_child(row)
+		if beta_items.has(key):
+			var item: Dictionary = beta_items[key]
+			var title := _tv_thumbnail_row("%d. %s" % [i + 1, _playback_caption(item, false)], item, _phase3_detail.bind(item), row)
+			title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			title.clip_text = true
+		else:
+			var missing := Label.new()
+			missing.text = "Title unavailable in selected libraries"
+			missing.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			row.add_child(missing)
+		if i > 0:
+			_browse_button("Move first", _checkout_edit.bind(key, true), row)
+		_browse_button("Remove", _checkout_edit.bind(key, false), row)
+	_next_tv_thumb.call_deferred()
+
+func _checkout_edit(key: String, move_first: bool) -> void:
+	var values := rental_keys.duplicate()
+	values.erase(key)
+	if move_first:
+		values.push_front(key)
+	if _save_rentals(values):
+		_phase3_render()
+	else:
+		plex_text.text = "Unable to save rental queue. Try again."
+
+func _play_next_rental(key: String) -> void:
+	if not beta_items.has(key):
+		return
+	_phase3_detail(beta_items[key])
+	_play_selected_media.call_deferred(key, false, "auto")
+
+func _guide_key(item: Dictionary) -> String:
+	return _plex_rating_key(item.get("grandparentRatingKey", "")) if str(item.get("type", "")) == "episode" else _plex_rating_key(item.get("ratingKey", ""))
+
+func _guide_to_item(item: Dictionary) -> void:
+	var target: Dictionary = full_store.find_shelf(_guide_key(item))
+	if not target.is_empty() and full_store.guide_to(target):
+		_resume_guided_store()
+	else:
+		plex_text.text = "A walkable route to this title could not be found."
+
+func _guide_to_department(department: String) -> void:
+	var target: Dictionary = full_store.find_department(department)
+	if not target.is_empty() and full_store.guide_to(target):
+		_resume_guided_store()
+	else:
+		plex_text.text = "A walkable route to this department could not be found."
+
+func _resume_guided_store() -> void:
+	_reset_phase3_navigation()
+	beta_continue_origin = false
+	tv_list_key = ""
+	tv_list_stack.clear()
+	tv_list_items.clear()
+	_clear_plex_list()
+	plex_panel.hide()
+	main_canvas.hide()
+	_set_original_scene_visible(false)
+	get_viewport().gui_release_focus()
+	full_store.resume_room()
+	_schedule_full_pump()
+
+func _test_phase3_features(fixtures: Array) -> void:
+	var original_position: Vector3 = full_store.camera.position
+	var original_rotation: Vector3 = full_store.camera.rotation
+	var original_scope: String = plex.cache.scope
+	var old_path := rental_path
+	rental_path = "user://retro_rental_queue_smoke.cfg"
+	DirAccess.remove_absolute(rental_path)
+	plex.cache.scope = "a".repeat(64)
+	_index_beta_catalog(fixtures, [])
+	_sync_rental_scope()
+	assert(RentalQueue.normalize(["42", "42", "-1", "not-a-title", "43"]) == ["42", "43"], "Rental queue validation failed")
+	assert(_save_rentals(["42", "43"]) and RentalQueue.load_queue(plex.cache.scope, rental_path) == ["42", "43"], "Rental queue did not persist in order")
+	assert(RentalQueue.load_queue("b".repeat(64), rental_path).is_empty(), "Rental queue leaked across account/server scopes")
+	assert(StoreDirectory.find_titles(beta_items, "test movie 42")[0]["ratingKey"] == "42" and not StoreDirectory.find_titles(beta_items, "action").is_empty(), "Local title or genre search failed")
+	assert(full_store.find_departments("action").has("ACTION"), "Genre search did not find the store department")
+	# Both station-facing controls must use the same actual screen ray.
+	full_store_session = true
+	for station in full_store.interactive_stations:
+		var position_value: Vector3 = station["position"]
+		var side: float = station["side"]
+		full_store.camera.position = Vector3(position_value.x, 3.4, position_value.z + side * 3.0)
+		full_store.camera.rotation = Vector3(0, 0.0 if side > 0 else PI, 0)
+		full_store.camera.force_update_transform()
+		assert(full_store._station_hit(full_store.camera.global_position, -full_store.camera.global_transform.basis.z).get("station", "") == station["station"], "Remote could not aim at station")
+		var picked: Dictionary = full_store._touch_target(full_store.camera.unproject_position(position_value))
+		assert(picked.get("station", "") == station["station"], "Touch could not pick station")
+	# Start at the entrance; all test routes must remain walkable along each
+	# segment and reach real title locations on different sides of the store.
+	full_store.camera.position = Vector3(0, 3.4, 15)
+	full_store.camera.rotation = Vector3.ZERO
+	for key in ["42", "82", "175", "399"]:
+		var target: Dictionary = full_store.find_shelf(key)
+		assert(not target.is_empty(), "Missing destination from catalog")
+		assert(full_store.guide_to(target), "Could not route from entrance to movie " + key)
+		assert(full_store.route_points.size() > 1 and is_instance_valid(full_store.route_marker), "Route missing path or highlighted destination")
+		for i in range(full_store.route_points.size() - 1):
+			assert(full_store._walkable_segment(full_store.route_points[i], full_store.route_points[i+1]), "Route intersects store fixture")
+		var endpoint: Vector3 = full_store.route_points[-1]
+		var goal: Vector3 = target["position"]
+		assert(Vector2(endpoint.x - goal.x, endpoint.z - goal.z).length() < 1.1, "Route did not reach shelf")
+		full_store.clear_route()
+	assert(full_store.guide_to(full_store.find_department("ACTION")) and not full_store.route_target.has("slot"), "Department guidance failed")
+	full_store.go_back()
+	assert(full_store.active and full_store.route_target.is_empty(), "Back did not clear guidance")
+	# Open the actual search station, filter, and start a guide from a result.
+	_open_store_station("search")
+	assert(plex_screen == "phase3_search" and not full_store.active, "Search station did not open")
+	phase3_query = "test movie 399"
+	_directory_submit()
+	assert(plex_text.text.contains("1 result"), "Search screen did not show matching result")
+	_directory_toggle_keyboard()
+	assert(phase3_keyboard, "TV keyboard did not open")
+	_directory_type("DELETE")
+	assert(phase3_query.ends_with("39"), "TV keyboard delete did not edit search query")
+	_directory_type("9")
+	_directory_submit()
+	_guide_to_item(beta_items["399"])
+	assert(full_store.active and not plex_panel.visible and full_store.route_target.get("title", "") == "Test Movie 399", "Guide action did not resume store at correct destination")
+	# Deliberately wander away from the trail and confirm a fresh walkable path.
+	var farthest := Vector3.ZERO
+	var greatest := 0.0
+	for candidate in [Vector3(-40, 3.4, 15), Vector3(40, 3.4, 15)]:
+		var nearest := INF
+		for point in full_store.route_points:
+			nearest = minf(nearest, Vector2(candidate.x - point.x, candidate.z - point.z).length())
+		if nearest > greatest:
+			farthest = candidate
+			greatest = nearest
+	assert(greatest > 2.2, "Reroute fixture was not off the trail")
+	full_store.camera.position = farthest
+	full_store.route_last_recalculate = -1000
+	full_store._update_guide()
+	assert(Vector2(full_store.route_points[0].x - farthest.x, full_store.route_points[0].z - farthest.z).length() < 0.1, "Route did not recalculate after leaving the trail")
+	full_store.clear_route()
+	_open_store_station("checkout")
+	assert(plex_screen == "phase3_checkout" and plex_text.text.contains("2 titles"), "Checkout did not display saved queue")
+	_phase3_detail(beta_items["42"])
+	assert(plex_screen == "store_detail", "Checkout title could not be inspected")
+	_plex_back()
+	assert(plex_screen == "phase3_checkout", "Back from rental detail did not return to checkout")
+	_checkout_edit("43", true)
+	assert(rental_keys == ["43", "42"], "Checkout reorder did not persist")
+	_checkout_edit("42", false)
+	assert(rental_keys == ["43"], "Checkout remove did not persist")
+	_phase3_back()
+	assert(full_store.active and not plex_panel.visible, "Checkout did not return to store")
+	_open_store_station("continue")
+	assert(plex_screen == "continue_watching", "Continue Watching terminal did not open")
+	_plex_back()
+	assert(full_store.active and not plex_panel.visible, "Continue Watching terminal did not return to store")
+	full_store_session = false
+	_reset_phase3_navigation()
+	beta_items.clear()
+	beta_neighbors.clear()
+	rental_keys.clear()
+	rental_scope = ""
+	full_store.set_rental_count(0)
+	plex.cache.scope = original_scope
+	DirAccess.remove_absolute(rental_path)
+	rental_path = old_path
+	full_store.camera.position = original_position
+	full_store.camera.rotation = original_rotation
+	print("RETRO_RENTAL_PHASE3_GUIDANCE_OK")
