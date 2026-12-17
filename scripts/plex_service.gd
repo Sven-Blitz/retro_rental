@@ -27,6 +27,9 @@ var server_url := ""
 var server_token := ""
 var poster_request: HTTPRequest
 var poster_generation := 0
+# Per-request diagnostics are safe to expose: no URLs, tokens, or file paths.
+var last_poster_failure: Dictionary = {}
+var last_poster_from_cache := false
 var decode_active := false
 var decode_thread: Thread
 var pending_poster: Dictionary = {}
@@ -483,15 +486,32 @@ func cancel_poster() -> void:
 
 var artwork_profiles: Dictionary = {}
 
+func _poster_http_failure(result: int, status: int) -> Dictionary:
+	if result == HTTPRequest.RESULT_TIMEOUT:
+		return {"kind": "Request timeout", "retryable": true, "pressure": true}
+	if result == HTTPRequest.RESULT_BODY_SIZE_LIMIT_EXCEEDED:
+		return {"kind": "Response too large", "retryable": false, "pressure": false}
+	if result != HTTPRequest.RESULT_SUCCESS:
+		return {"kind": "Network/HTTP error %d" % result, "retryable": true, "pressure": true}
+	var transient := status == 408 or status == 429 or status >= 500
+	return {"kind": "HTTP %d" % status, "retryable": transient, "pressure": transient}
+
+func _fail_poster(request_id: int, kind: String, retryable: bool, pressure: bool = false) -> void:
+	last_poster_failure = {"kind": kind, "retryable": retryable, "pressure": pressure}
+	poster_failed.emit(request_id)
+
 func load_poster(path: String, request_id: int) -> void:
 	cancel_poster()
+	last_poster_failure.clear()
+	last_poster_from_cache = false
 	if server_url.is_empty() or not path.begins_with("/library/metadata/") or ".." in path or "\r" in path or "\n" in path:
-		poster_failed.emit(request_id)
+		_fail_poster(request_id, "Invalid artwork request", false)
 		return
 	var run := generation
 	var poster_run := poster_generation
 	var cached := cache.get_entry(path, "poster", 2147483647)
 	if not cached.is_empty():
+		last_poster_from_cache = true
 		_decode_poster_async(cached, path, request_id, run, poster_run, false)
 		return
 	var req := HTTPRequest.new()
@@ -511,7 +531,7 @@ func load_poster(path: String, request_id: int) -> void:
 	var error := req.request(server_url + resized_path, _headers(server_token), HTTPClient.METHOD_GET)
 	if error != OK:
 		cancel_poster()
-		poster_failed.emit(request_id)
+		_fail_poster(request_id, "Request start error %d" % error, true, true)
 		return
 	var result: Array = await req.request_completed
 	if not is_instance_valid(req) or req != poster_request or run != generation:
@@ -520,7 +540,8 @@ func load_poster(path: String, request_id: int) -> void:
 	poster_request = null
 	req.queue_free()
 	if result[0] != HTTPRequest.RESULT_SUCCESS or result[1] < 200 or result[1] >= 300:
-		poster_failed.emit(request_id)
+		var failure := _poster_http_failure(int(result[0]), int(result[1]))
+		_fail_poster(request_id, failure["kind"], failure["retryable"], failure["pressure"])
 		return
 	var bytes: PackedByteArray = result[3]
 	_decode_poster_async(bytes, path, request_id, run, poster_run)
@@ -535,7 +556,8 @@ func _decode_poster_async(bytes: PackedByteArray, path: String, request_id: int,
 	var result := thread.start(_decode_poster.bind(bytes, path, request_id, run, poster_run, thread, persist))
 	if result != OK:
 		decode_active = false
-		poster_failed.emit(request_id)
+		decode_thread = null
+		_fail_poster(request_id, "Image decoder start error %d" % result, true)
 
 func _decode_poster(bytes: PackedByteArray, path: String, request_id: int, run: int, poster_run: int, thread: Thread, persist: bool) -> void:
 	var image := Image.new()
@@ -557,12 +579,12 @@ func _finish_poster(request_id: int, run: int, poster_run: int, image: Image, by
 	if run == generation and poster_run == poster_generation:
 		if image != null:
 			if persist and not cache.put_entry(path, "poster", bytes):
-				poster_failed.emit(request_id)
+				_fail_poster(request_id, "Cache write failed", false)
 			else:
 				poster_ready.emit(request_id, image)
 		else:
 			cache.remove_entry(path, "poster")
-			poster_failed.emit(request_id)
+			_fail_poster(request_id, "Image decode failed", true)
 	if not pending_poster.is_empty():
 		var next := pending_poster.duplicate()
 		pending_poster.clear()

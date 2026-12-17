@@ -20,6 +20,22 @@ or Halcyon dependency. This is a startup/input test, not the full rental store.
   the screen. Movement stops when released, when a menu opens, or when
   the app loses focus.
 
+## Artwork loading (phase-2-plex)
+
+- Up to 50 concurrent artwork workers at startup. Three transient network
+  failures within five seconds reduce the limit by 20%, at most once every
+  two seconds, down to 10. After a quiet period and 30 successful network
+  requests, the limit can increase by five, up to 50. Cache hits do not
+  trigger recovery.
+- Transient failures retry automatically after 1, 2 and 4 seconds. Permanent
+  HTTP errors and cache write failures are reported without automatic retries.
+  Progress counts each asset once, after success or final failure.
+- The loading screen reports active workers, retry attempts, recoveries,
+  pending retries, unresolved assets and failure categories. The final
+  summary is also available through the diagnostics overlay and runtime log.
+- Store cover preparation stays at 45 workers, and background loading at 8.
+  The store opens automatically when preparation finishes successfully.
+
 ## 1. Create a separate GitHub repository
 
 1. Extract this archive to a new folder, for example `D:\Projects\retro-rental`.

@@ -14,6 +14,23 @@ var full_request_key := -1
 const FULL_POSTER_CONCURRENCY := 50
 const DISPLAY_POSTER_CONCURRENCY := 45
 const BACKGROUND_POSTER_CONCURRENCY := 8
+const MIN_POSTER_CONCURRENCY := 10
+const POSTER_RETRY_DELAYS_MS := [1000, 2000, 4000]
+const PRESSURE_WINDOW_MS := 5000
+const RECOVERY_SUCCESS_COUNT := 30
+var artwork_concurrency := FULL_POSTER_CONCURRENCY
+var retry_queue: Array[Dictionary] = []
+var pressure_failures: Array[int] = []
+var last_pressure_tick := -PRESSURE_WINDOW_MS
+var last_limit_change := -PRESSURE_WINDOW_MS
+var network_success_streak := 0
+var retry_attempts := 0
+var retry_recovered := 0
+var artwork_failure_counts: Dictionary = {}
+var last_artwork_summary := ""
+var full_pump_scheduled := false
+var overlay_last_refresh := -1000
+var overlay_last_phase := ""
 var tv_list_stack: Array[Dictionary] = []
 var tv_list_items: Array = []
 var tv_list_title := ""
@@ -62,6 +79,12 @@ func _refresh_download_overlay() -> void:
 		download_overlay.show()
 		download_cancel.grab_focus()
 	var now := Time.get_ticks_msec()
+	# Reading every worker's counters and rebuilding label layouts every frame
+	# competes with decoding and writing artwork on mobile devices.
+	if overlay_last_phase == load_phase and now - overlay_last_refresh < 250:
+		return
+	overlay_last_refresh = now
+	overlay_last_phase = load_phase
 	var received := maxi(0, _transfer_total() - download_baseline)
 	if now - download_last_tick >= 500:
 		download_rate = maxf(0.0, float(received - download_last_bytes) * 1000.0 / float(now - download_last_tick))
@@ -74,7 +97,11 @@ func _refresh_download_overlay() -> void:
 	var count := "Discovering assets…" if load_phase in ["reconnect", "catalog", "building"] else "%d / %d" % [preload_done, preload_total]
 	if load_phase == "display":
 		count = "%d / %d shelf covers" % [display_done, display_total]
-	download_stats.text = "DOWNLOAD SPEED     %s/s\n\nASSETS PROCESSED     %s\n\nDATA DOWNLOADED     %s\n\nELAPSED TIME     %02d:%02d" % [String.humanize_size(int(download_rate)), count, String.humanize_size(received), int(float(seconds) / 60.0), seconds % 60]
+	download_stats.text = "DOWNLOAD SPEED     %s/s\nASSETS PROCESSED     %s\nDATA DOWNLOADED     %s\nELAPSED TIME     %02d:%02d" % [String.humanize_size(int(download_rate)), count, String.humanize_size(received), int(float(seconds) / 60.0), seconds % 60]
+	if load_phase in ["artwork", "display"]:
+		download_stats.text += "\nACTIVE WORKERS     %d / %d\nRETRIES     %d started · %d recovered · %d waiting\nUNRESOLVED ASSETS     %d" % [_full_active_count(), _poster_worker_limit(), retry_attempts, retry_recovered, retry_queue.size(), preload_failed.size()]
+		if not artwork_failure_counts.is_empty():
+			download_stats.text += "\n" + _artwork_failure_summary(3)
 
 func _build_download_overlay(layer: CanvasLayer) -> void:
 	download_overlay = PanelContainer.new()
@@ -111,7 +138,8 @@ func _build_download_overlay(layer: CanvasLayer) -> void:
 	layout.add_child(download_progress)
 	download_stats = Label.new()
 	download_stats.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	download_stats.add_theme_font_size_override("font_size", 25)
+	download_stats.add_theme_font_size_override("font_size", 22)
+	download_stats.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	layout.add_child(download_stats)
 	download_cancel = Button.new()
 	download_cancel.text = "Cancel loading"
@@ -227,6 +255,7 @@ func _ready() -> void:
 		full_store.hide_room()
 		full_store_session = false
 		full_queue.clear()
+		_test_artwork_retries()
 		main_canvas.visible = true
 		_set_original_scene_visible(true)
 		assert(plex._page_sort_query(false, "addedAt:desc") == "&sort=addedAt%3Adesc", "Date added sorting failed")
@@ -600,6 +629,11 @@ func _focus_exit() -> void:
 
 func _process(delta: float) -> void:
 	_refresh_download_overlay()
+	if not retry_queue.is_empty() and _full_active_count() < _poster_worker_limit():
+		for request in retry_queue:
+			if int(request["due_ms"]) <= Time.get_ticks_msec():
+				_schedule_full_pump()
+				break
 	if pending_store_update:
 		_apply_store_inventory()
 	elapsed += delta
@@ -619,6 +653,8 @@ func _update_diagnostics() -> void:
 		Engine.get_frames_per_second(),
 		int(viewport_size.x), int(viewport_size.y),
 		str(DisplayServer.window_get_size()), last_input]
+	if not last_artwork_summary.is_empty():
+		diagnostics.text += "\n" + last_artwork_summary
 
 
 func _build_plex_interface() -> void:
@@ -706,7 +742,7 @@ func _open_plex() -> void:
 		_set_original_scene_visible(false)
 		full_request_id = -1
 		full_store.show_catalog(full_sections)
-		_full_next_poster.call_deferred()
+		_schedule_full_pump()
 		return
 	plex_screen = "connect"
 	plex_panel.visible = true
@@ -893,6 +929,7 @@ func _store_inventory_ready(items: Array, collections: Array, tv_artwork: Array 
 	full_queue.clear()
 	full_background.clear()
 	preload_failed.clear()
+	_reset_artwork_retry_stats()
 	fallback_paths.clear()
 	var seen := _select_artwork(items, collections, tv_artwork)
 	plex.artwork_profiles = seen
@@ -906,14 +943,12 @@ func _store_inventory_ready(items: Array, collections: Array, tv_artwork: Array 
 	_browse_button("Cancel loading", _close_plex).grab_focus()
 	loading_bar.visible = true
 	_update_loading_progress()
-	_full_next_poster.call_deferred()
+	_schedule_full_pump()
 
 func _update_loading_progress() -> void:
 	if load_phase == "artwork":
 		loading_bar.value = 100.0 * float(preload_done) / float(preload_total) if preload_total > 0 else 100.0
 		plex_text.text = "Loading artwork… " + str(preload_done) + " / " + str(preload_total)
-		if preload_done % 25 == 0 or preload_done == preload_total:
-			plex_text.text += "\n" + _cache_report_text()
 	elif load_phase == "display":
 		loading_bar.value = 100.0 * float(display_done) / float(display_total) if display_total > 0 else 0.0
 		plex_text.text = "Preparing your rental store… %d / %d shelf covers" % [display_done, display_total]
@@ -923,7 +958,8 @@ func _loading_failed() -> void:
 	download_overlay.hide()
 	loading_bar.visible = false
 	_clear_plex_list()
-	plex_text.text = str(preload_failed.size()) + " artwork downloads could not be saved or loaded. Check your connection and available device storage.\n" + _cache_report_text()
+	_save_artwork_summary("Artwork incomplete")
+	plex_text.text = "%d artwork assets remain unavailable.\n%s\n%s" % [preload_failed.size(), _artwork_failure_summary(6), _cache_report_text()]
 	_browse_button("Retry failed artwork", _retry_failed_artwork).grab_focus()
 	_browse_button("Enter with missing-cover placeholders", _enter_with_fallback)
 	_browse_button("Cancel", _close_plex)
@@ -938,12 +974,13 @@ func _retry_failed_artwork() -> void:
 	preload_total = full_background.size()
 	preload_done = 0
 	preload_failed.clear()
+	_reset_artwork_retry_stats()
 	load_phase = "artwork"
 	_clear_plex_list()
 	_browse_button("Cancel loading", _close_plex).grab_focus()
 	loading_bar.visible = true
 	_update_loading_progress()
-	_full_next_poster.call_deferred()
+	_schedule_full_pump()
 
 func _enter_with_fallback() -> void:
 	for path in preload_failed:
@@ -981,10 +1018,12 @@ func _prepare_store_display() -> void:
 	display_total = full_queue.size()
 	display_geometry_ready = true
 	_update_loading_progress()
-	_full_next_poster.call_deferred()
+	_schedule_full_pump()
 
 func _check_loading_complete() -> void:
-	if load_phase not in ["artwork", "display"] or not full_queue.is_empty() or not full_background.is_empty():
+	if load_phase not in ["artwork", "display"] or not full_queue.is_empty() or not full_background.is_empty() or not retry_queue.is_empty():
+		return
+	if load_phase == "display" and not display_geometry_ready:
 		return
 	for job in full_worker_jobs:
 		if not job.is_empty():
@@ -993,11 +1032,13 @@ func _check_loading_complete() -> void:
 		_loading_failed()
 		return
 	if load_phase == "artwork":
+		_save_artwork_summary("Artwork ready")
 		load_phase = "building"
 		plex_text.text = "Artwork ready. Building your rental store…"
 		if not ("--smoke-test" in OS.get_cmdline_user_args()):
 			_prepare_store_display.call_deferred()
 	else:
+		_save_artwork_summary("Store ready")
 		load_phase = ""
 		loading_bar.visible = false
 		_clear_plex_list()
@@ -1287,6 +1328,7 @@ func _ensure_full_workers() -> void:
 		worker.artwork_profiles = plex.artwork_profiles
 
 func _cancel_full_workers() -> void:
+	retry_queue.clear()
 	for i in range(full_workers.size()):
 		full_workers[i].cancel_poster()
 		full_workers[i].server_token = ""
@@ -1298,7 +1340,7 @@ func _full_cover_requested(key: int, item: Dictionary) -> void:
 	if not path.is_empty() and not fallback_paths.has(path):
 		full_queue.append({"key": key, "path": path})
 		if not ("--smoke-test" in OS.get_cmdline_user_args()):
-			_full_next_poster.call_deferred()
+			_schedule_full_pump()
 
 func _take_full_poster_request() -> Dictionary:
 	var best_path := ""
@@ -1337,18 +1379,188 @@ func _take_full_poster_request() -> Dictionary:
 		return {"path": full_background.pop_back(), "keys": []}
 	return {}
 
+func _test_artwork_retries() -> void:
+	_reset_artwork_retry_stats()
+	load_phase = "artwork"
+	preload_total = 2
+	preload_done = 0
+	preload_failed.clear()
+	var timeout_failure: Dictionary = plex._poster_http_failure(HTTPRequest.RESULT_TIMEOUT, 0)
+	assert(timeout_failure["kind"] == "Request timeout" and timeout_failure["retryable"], "Timeout classification failed")
+	assert(plex._poster_http_failure(HTTPRequest.RESULT_SUCCESS, 429)["retryable"], "Rate limiting must be retryable")
+	assert(plex._poster_http_failure(HTTPRequest.RESULT_SUCCESS, 503)["pressure"], "Server congestion must reduce concurrency")
+	assert(not plex._poster_http_failure(HTTPRequest.RESULT_SUCCESS, 404)["retryable"], "Permanent HTTP errors must not retry")
+	var request := {"path": "/library/metadata/1/thumb", "keys": [3, 5]}
+	var now := 10000
+	for delay in POSTER_RETRY_DELAYS_MS:
+		_handle_artwork_failure(request, timeout_failure, now)
+		assert(preload_done == 0 and preload_failed.is_empty(), "A retry must not count as a completed or failed asset")
+		_check_loading_complete()
+		assert(load_phase == "artwork", "Store advanced while a retry was pending")
+		assert(_take_ready_retry(now + int(delay) - 1).is_empty(), "Retry dispatched before its backoff")
+		now += int(delay)
+		request = _take_ready_retry(now)
+		assert(not request.is_empty() and request["keys"] == [3, 5], "Retry lost the original shelf keys")
+	assert(retry_attempts == 3 and artwork_concurrency == 40, "Retry budget or adaptive reduction failed")
+	_handle_artwork_failure(request, timeout_failure, now)
+	assert(preload_done == 1 and preload_failed.size() == 1 and retry_queue.is_empty(), "Exhausted retry did not become terminal exactly once")
+	var permanent: Dictionary = plex._poster_http_failure(HTTPRequest.RESULT_SUCCESS, 404)
+	_handle_artwork_failure({"path": "missing", "keys": []}, permanent, now)
+	assert(preload_done == 2 and preload_failed.size() == 2 and retry_queue.is_empty(), "Permanent error was retried")
+	now += PRESSURE_WINDOW_MS
+	for _i in range(RECOVERY_SUCCESS_COUNT):
+		_record_network_success(now)
+	assert(artwork_concurrency == 45, "Stable downloads did not restore capacity")
+	for burst in range(12):
+		now += PRESSURE_WINDOW_MS
+		for _i in range(3):
+			_record_pressure(now)
+	assert(artwork_concurrency == MIN_POSTER_CONCURRENCY, "Adaptive worker floor was not preserved")
+	_ensure_full_workers()
+	assert(full_workers.size() >= MIN_POSTER_CONCURRENCY, "Worker pool failed to allocate")
+	# Deliver one retried success through the actual worker callback, then
+	# cancel a pending retry to verify it cannot revive a closed session.
+	preload_done = 0
+	preload_failed.clear()
+	full_worker_jobs[0] = {"path": "recovered", "keys": [], "id": 777, "attempt": 1}
+	full_workers[0].last_poster_from_cache = true
+	_full_worker_ready(777, Image.create(2, 2, false, Image.FORMAT_RGBA8), 0)
+	assert(preload_done == 1 and retry_recovered == 1 and retry_queue.is_empty(), "Recovered asset was not counted exactly once")
+	_full_worker_ready(777, Image.create(2, 2, false, Image.FORMAT_RGBA8), 0)
+	assert(preload_done == 1, "Stale worker completion changed progress")
+	_handle_artwork_failure({"path": "cancelled", "keys": []}, timeout_failure, now)
+	_cancel_full_workers()
+	assert(retry_queue.is_empty() and _full_active_count() == 0, "Cancellation left retry work active")
+	load_phase = "display"
+	assert(_poster_worker_limit() == DISPLAY_POSTER_CONCURRENCY, "Display concurrency changed")
+	display_geometry_ready = false
+	_check_loading_complete()
+	assert(load_phase == "display", "Store opened before geometry was ready")
+	load_phase = ""
+	assert(_poster_worker_limit() == BACKGROUND_POSTER_CONCURRENCY, "Background concurrency changed")
+	_reset_artwork_retry_stats()
+	preload_failed.clear()
+	preload_total = 0
+	preload_done = 0
+	print("RETRO_RENTAL_ARTWORK_RETRY_OK")
+
+func _reset_artwork_retry_stats() -> void:
+	artwork_concurrency = FULL_POSTER_CONCURRENCY
+	retry_queue.clear()
+	pressure_failures.clear()
+	last_pressure_tick = -PRESSURE_WINDOW_MS
+	last_limit_change = -PRESSURE_WINDOW_MS
+	network_success_streak = 0
+	retry_attempts = 0
+	retry_recovered = 0
+	artwork_failure_counts.clear()
+	last_artwork_summary = ""
+
+func _artwork_failure_summary(max_kinds: int = 3) -> String:
+	var kinds := artwork_failure_counts.keys()
+	kinds.sort_custom(func(a, b): return int(artwork_failure_counts[a]) > int(artwork_failure_counts[b]))
+	var parts: PackedStringArray = []
+	for kind in kinds.slice(0, max_kinds):
+		parts.append("%s: %d" % [kind, artwork_failure_counts[kind]])
+	if kinds.size() > max_kinds:
+		parts.append("+%d other types" % (kinds.size() - max_kinds))
+	return " · ".join(parts)
+
+func _save_artwork_summary(label: String) -> void:
+	last_artwork_summary = "%s | Retries: %d | Recovered: %d | Unresolved: %d" % [label, retry_attempts, retry_recovered, preload_failed.size() + fallback_paths.size()]
+	if not artwork_failure_counts.is_empty():
+		last_artwork_summary += "\n" + _artwork_failure_summary(3)
+	print("Retro Rental: ", last_artwork_summary, " (artwork worker limit: ", artwork_concurrency, ")")
+
+func _record_pressure(now: int) -> void:
+	last_pressure_tick = now
+	network_success_streak = 0
+	while not pressure_failures.is_empty() and now - pressure_failures[0] > PRESSURE_WINDOW_MS:
+		pressure_failures.pop_front()
+	pressure_failures.append(now)
+	# Reduce by 20% on a burst; let existing requests finish without cancelling.
+	if pressure_failures.size() >= 3 and now - last_limit_change >= 2000:
+		var new_limit := maxi(MIN_POSTER_CONCURRENCY, int(float(artwork_concurrency) * 0.8))
+		if new_limit < artwork_concurrency:
+			artwork_concurrency = new_limit
+			last_limit_change = now
+			print("Retro Rental artwork worker limit reduced to ", artwork_concurrency)
+		pressure_failures.clear()
+
+func _record_network_success(now: int) -> void:
+	if artwork_concurrency >= FULL_POSTER_CONCURRENCY:
+		return
+	network_success_streak += 1
+	if network_success_streak >= RECOVERY_SUCCESS_COUNT and now - last_pressure_tick >= PRESSURE_WINDOW_MS and now - last_limit_change >= PRESSURE_WINDOW_MS:
+		artwork_concurrency = mini(FULL_POSTER_CONCURRENCY, artwork_concurrency + 5)
+		network_success_streak = 0
+		last_limit_change = now
+		print("Retro Rental artwork worker limit restored to ", artwork_concurrency)
+
+func _handle_artwork_failure(request: Dictionary, failure: Dictionary, now: int) -> void:
+	var kind := str(failure.get("kind", "Unknown artwork failure"))
+	artwork_failure_counts[kind] = int(artwork_failure_counts.get(kind, 0)) + 1
+	if load_phase == "artwork" and bool(failure.get("pressure", false)):
+		_record_pressure(now)
+	var attempt := int(request.get("attempt", 0))
+	if bool(failure.get("retryable", false)) and attempt < POSTER_RETRY_DELAYS_MS.size():
+		request["attempt"] = attempt + 1
+		request["due_ms"] = now + POSTER_RETRY_DELAYS_MS[attempt]
+		retry_queue.append(request)
+		return
+	var path := str(request["path"])
+	if not preload_failed.has(path):
+		preload_failed.append(path)
+	if load_phase == "artwork":
+		preload_done += 1
+	elif load_phase == "display":
+		display_done += request["keys"].size()
+	_update_loading_progress()
+
+func _take_ready_retry(now: int) -> Dictionary:
+	for i in range(retry_queue.size()):
+		if int(retry_queue[i]["due_ms"]) <= now:
+			var request: Dictionary = retry_queue[i]
+			retry_queue.remove_at(i)
+			retry_attempts += 1
+			return request
+	return {}
+
+func _full_active_count() -> int:
+	var count := 0
+	for job in full_worker_jobs:
+		if not job.is_empty():
+			count += 1
+	return count
+
+func _schedule_full_pump() -> void:
+	if full_pump_scheduled:
+		return
+	full_pump_scheduled = true
+	_full_next_poster.call_deferred()
+
 func _full_next_poster() -> void:
+	full_pump_scheduled = false
 	if not full_store.active and load_phase != "artwork":
 		return
-	if full_queue.is_empty() and full_background.is_empty():
+	if load_phase == "display" and not display_geometry_ready:
+		return
+	if load_phase in ["failed", "building"]:
+		return
+	if full_queue.is_empty() and full_background.is_empty() and retry_queue.is_empty():
 		_check_loading_complete()
 		return
 	_ensure_full_workers()
-	var limit := _poster_worker_limit()
-	for i in range(mini(full_workers.size(), limit)):
+	# Count all occupied workers. An adaptive reduction must not start extra
+	# requests just because an earlier-index worker is free.
+	for i in range(full_workers.size()):
+		if _full_active_count() >= _poster_worker_limit():
+			return
 		if not full_worker_jobs[i].is_empty():
 			continue
-		var request := _take_full_poster_request()
+		var request := _take_ready_retry(Time.get_ticks_msec())
+		if request.is_empty():
+			request = _take_full_poster_request()
 		if request.is_empty():
 			_check_loading_complete()
 			return
@@ -1364,16 +1576,20 @@ func _full_worker_ready(request_id: int, image: Image, index: int) -> void:
 	if request.is_empty() or int(request["id"]) != request_id:
 		return
 	full_worker_jobs[index] = {}
+	if full_store.active:
+		for key in request["keys"]:
+			full_store.set_cover(key, image)
+	if load_phase in ["artwork", "display"] and int(request.get("attempt", 0)) > 0:
+		retry_recovered += 1
 	if load_phase == "artwork":
+		if not full_workers[index].last_poster_from_cache:
+			_record_network_success(Time.get_ticks_msec())
 		preload_done += 1
 		_update_loading_progress()
 	elif load_phase == "display":
 		display_done += request["keys"].size()
 		_update_loading_progress()
-	if full_store.active:
-		for key in request["keys"]:
-			full_store.set_cover(key, image)
-	_full_next_poster.call_deferred()
+	_schedule_full_pump()
 
 func _full_worker_failed(request_id: int, index: int) -> void:
 	if index < 0 or index >= full_worker_jobs.size():
@@ -1383,13 +1599,8 @@ func _full_worker_failed(request_id: int, index: int) -> void:
 		return
 	full_worker_jobs[index] = {}
 	if load_phase in ["artwork", "display"]:
-		var path := str(request["path"])
-		if not preload_failed.has(path):
-			preload_failed.append(path)
-		if load_phase == "artwork":
-			preload_done += 1
-			_update_loading_progress()
-	_full_next_poster.call_deferred()
+		_handle_artwork_failure(request, full_workers[index].last_poster_failure, Time.get_ticks_msec())
+	_schedule_full_pump()
 
 func _full_inspect(item: Dictionary) -> void:
 	_cancel_full_workers()
@@ -1473,7 +1684,7 @@ func _full_exit() -> void:
 		full_store.nearby_bays.clear()
 		full_store._refresh_window()
 		full_store._update_info()
-		_full_next_poster.call_deferred()
+		_schedule_full_pump()
 		return
 	full_store.hide_room()
 	full_queue.clear()
@@ -1566,7 +1777,7 @@ func _return_store() -> void:
 		get_viewport().gui_release_focus()
 		full_request_id = -1
 		full_store.resume_room()
-		_full_next_poster.call_deferred()
+		_schedule_full_pump()
 		return
 	plex_panel.visible = false
 	get_viewport().gui_release_focus()
@@ -1699,7 +1910,7 @@ func _play_selected_media(key: String, trailer: bool) -> void:
 func _poster_worker_limit() -> int:
 	match load_phase:
 		"artwork":
-			return FULL_POSTER_CONCURRENCY
+			return artwork_concurrency
 		"display":
 			return DISPLAY_POSTER_CONCURRENCY
 		_:
