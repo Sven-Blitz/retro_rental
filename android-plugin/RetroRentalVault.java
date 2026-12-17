@@ -34,12 +34,23 @@ public final class RetroRentalVault extends GodotPlugin {
     }
 
     @UsedByGodot public boolean playMediaWithTitle(String url, String token, String title) {
+        if (url == null) return false;
+        return openPlayback(PlaybackRequest.direct(url, title), token);
+    }
+
+    @UsedByGodot public boolean playAdvancedMedia(String server, String token, String clientId, String payload) {
+        try {
+            return openPlayback(PlaybackRequest.parse(server, clientId, payload), token);
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
+    private boolean openPlayback(PlaybackRequest request, String token) {
         Activity activity = getActivity();
         if (activity == null || activity.isFinishing() || activity.isDestroyed() ||
-                url == null || token == null || token.isEmpty()) return false;
-        android.net.Uri uri = android.net.Uri.parse(url);
-        if (!"http".equals(uri.getScheme()) && !"https".equals(uri.getScheme())) return false;
-        if (uri.getHost() == null || !playbackOpen.compareAndSet(false, true)) return false;
+                request == null || token == null || token.isEmpty() ||
+                !playbackOpen.compareAndSet(false, true)) return false;
         activity.runOnUiThread(() -> {
             if (activity.isFinishing() || activity.isDestroyed()) {
                 playbackOpen.set(false);
@@ -47,7 +58,7 @@ public final class RetroRentalVault extends GodotPlugin {
             }
             RetroRentalPlayer player = null;
             try {
-                player = new RetroRentalPlayer(activity, uri, token, title, () -> playbackOpen.set(false));
+                player = new RetroRentalPlayer(activity, request, token, () -> playbackOpen.set(false));
                 player.open();
             } catch (RuntimeException ignored) {
                 try {

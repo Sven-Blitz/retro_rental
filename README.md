@@ -48,8 +48,9 @@ or Halcyon dependency. This is a startup/input test, not the full rental store.
 
 ## Native playback (phase-2-plex)
 
-- The Android player now uses Retro Rental's own fullscreen controls, not the
-  platform MediaController popup. Seek with the timeline (TV D-pad changes
+- The Android player uses Media3/ExoPlayer (pinned to 1.6.1 for the current
+  Android toolchain), retaining Retro Rental's own fullscreen controls instead
+  of the platform MediaController popup. Seek with the timeline (TV D-pad changes
   the focused timeline in ten-second increments), rewind ten seconds, skip
   thirty seconds, play/pause, or select **Exit playback**.
 - Tap the video or press a D-pad direction/Select to reveal the controls.
@@ -57,10 +58,20 @@ or Halcyon dependency. This is a startup/input test, not the full rental store.
   and error states keep controls available. Back, controller B or Exit
   playback dismiss the player and return to the title details.
 - Media keys and controller Start toggle playback, shoulder buttons skip,
-  and controller A activates a focused button. Playback retains the existing
-  native direct-play decoder and Plex authentication headers. Unsupported
-  codecs, audio/subtitle selection and server-side transcode/resume remain
-  separate future work.
+  and controller A activates a focused button.
+- Audio and subtitle menus list compatible tracks reported by Media3. Audio
+  can be returned to automatic selection; subtitles default to Off and can
+  be enabled or switched during playback. Embedded subtitles and available
+  Plex external text subtitles (SRT, WebVTT, SSA/ASS) are supported by the
+  direct-play pipeline when compatible with the file/device.
+- Watch requests fetch fresh Plex metadata before playback. An eligible
+  saved position offers Resume or Start from beginning; playing/paused/
+  buffering/stopped timeline updates go to the selected Plex server using
+  the existing client identifier and authentication header. Periodic
+  updates are best-effort every ten seconds; Plex determines watched
+  status. Trailers and multi-part files do not write whole-item progress.
+  No extra media cache, server-side transcoding or forced watched flag is
+  added. Codec and track compatibility still depend on the device.
 
 ## Device settings (phase-2-plex)
 

@@ -16,6 +16,16 @@ public final class PlaybackMathTest {
         expect(PlaybackMath.timeLabel(-1).equals("0:00"), "unknown position");
         expect(PlaybackMath.timeLabel(65000).equals("1:05"), "minute display");
         expect(PlaybackMath.timeLabel(3723000).equals("1:02:03"), "hour display");
+        expect(PlaybackMath.resumePosition(23000, 100000) == 23000, "valid resume");
+        expect(PlaybackMath.resumePosition(9999, 100000) == 0, "short viewing");
+        expect(PlaybackMath.resumePosition(95000, 100000) == 0, "finished title");
+        expect(PlaybackMath.resumePosition(30000, 0) == 0, "unknown duration");
+        expect(PlaybackMath.boundedTime(Long.MAX_VALUE) == Integer.MAX_VALUE, "bounded long");
+        expect(PlaybackMath.timelinePath("12","playing",110000,100000).equals(
+            "/:/timeline?ratingKey=12&key=%2Flibrary%2Fmetadata%2F12&identifier=com.plexapp.plugins.library&state=playing&time=100000&duration=100000"), "timeline path");
+        expect(PlaybackMath.timelinePath("12&bad=1","playing",2,3).isEmpty(), "reject injected key");
+        expect(PlaybackMath.timelinePath("12","bad",2,3).isEmpty(), "reject invalid state");
+        expect(PlaybackMath.timelinePath("12","stopped",2,0).isEmpty(), "reject unknown duration");
         System.out.println("RETRO_RENTAL_PLAYBACK_MATH_OK");
     }
 }

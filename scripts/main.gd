@@ -2352,6 +2352,36 @@ func _playback_caption(item: Dictionary, trailer: bool) -> String:
 			return series + number + " — " + title
 	return title
 
+func _safe_media_path(path: String, prefix: String) -> bool:
+	if not path.begins_with(prefix) or path.length() <= prefix.length():
+		return false
+	var decoded := path.uri_decode()
+	return not (".." in decoded or "?" in decoded or "#" in decoded or "\r" in decoded or "\n" in decoded or "\\" in decoded)
+
+func _playback_milliseconds(value) -> int:
+	if value is int or value is float:
+		return clampi(int(value), 0, 2147483647)
+	if value is String and value.is_valid_int():
+		return clampi(int(value), 0, 2147483647)
+	return 0
+
+func _external_subtitle_sources(part: Dictionary) -> Array[Dictionary]:
+	var result: Array[Dictionary] = []
+	var streams = part.get("Stream", [])
+	if not streams is Array:
+		return result
+	var seen := {}
+	for stream in streams:
+		if not stream is Dictionary or str(stream.get("streamType", "")) not in ["3", "3.0"]:
+			continue
+		var path := str(stream.get("key", ""))
+		var codec := str(stream.get("codec", "")).to_lower()
+		if not _safe_media_path(path, "/library/streams/") or seen.has(path) or codec not in ["srt", "subrip", "vtt", "webvtt", "ass", "ssa"]:
+			continue
+		seen[path] = true
+		result.append({"path": path, "codec": codec, "language": str(stream.get("languageTag", stream.get("languageCode", ""))), "label": str(stream.get("displayTitle", stream.get("language", "")))})
+	return result
+
 func _playback_sources(container: Dictionary, trailer: bool) -> Array[Dictionary]:
 	var entries = container.get("Metadata", [])
 	var sources: Array[Dictionary] = []
@@ -2380,17 +2410,24 @@ func _playback_sources(container: Dictionary, trailer: bool) -> Array[Dictionary
 					continue
 				var path := str(part.get("key", ""))
 				# Keep the existing same-server direct-play allowlist and header-only token.
-				if not path.begins_with("/library/parts/") or ".." in path or "?" in path or "#" in path or "\r" in path or "\n" in path or seen.has(path):
+				if not _safe_media_path(path, "/library/parts/") or seen.has(path):
 					continue
 				seen[path] = true
 				var caption: String = _playback_caption(candidate, trailer)
 				if trailer and str(candidate.get("title", "")).strip_edges().is_empty():
 					caption = _playback_caption(item, true)
-				sources.append({"path": path, "title": caption})
+				# Whole-item progress is valid only for one-part movie/episode sources.
+				var kind := str(candidate.get("type", ""))
+				var rating_key := str(candidate.get("ratingKey", ""))
+				var sync_allowed: bool = not trailer and kind in ["movie", "episode"] and rating_key.is_valid_int() and rating_key.to_int() > 0 and media["Part"].size() == 1
+				var duration := _playback_milliseconds(candidate.get("duration", media.get("duration", 0)))
+				sources.append({"path": path, "title": caption, "rating_key": rating_key if sync_allowed else "",
+					"duration_ms": duration, "resume_ms": _playback_milliseconds(candidate.get("viewOffset", 0)) if sync_allowed else 0,
+					"subtitles": _external_subtitle_sources(part)})
 	return sources
 
 func _test_playback_sources() -> void:
-	var sample := {"Metadata": [{"title": "Example", "type": "movie", "Media": [
+	var sample := {"Metadata": [{"title": "Example", "type": "movie", "ratingKey": "42", "duration": 600000, "viewOffset": 120000, "Media": [
 		{"Part": [{"key": "/library/parts/1/file.mp4"}, {"key": "/library/parts/1/file.mp4"},
 			{"key": "https://example.com/video"}, {"key": "/library/parts/../private"}, {"key": "/library/parts/2?token=invalid"}]}],
 		"Extras": {"Metadata": [
@@ -2403,6 +2440,19 @@ func _test_playback_sources() -> void:
 	assert(trailers.size() == 1 and trailers[0]["path"] == "/library/parts/4/trailer.mp4" and trailers[0]["title"] == "Official preview — Trailer", "Trailer caption or selection changed")
 	assert(_playback_caption({"title": "Pilot", "type": "episode", "grandparentTitle": "Example Series", "parentIndex": 1, "index": 2}, false) == "Example Series  S01E02 — Pilot", "Episode caption missing")
 	assert(_playback_sources({"Metadata": null}, false).is_empty(), "Malformed metadata must not launch playback")
+	var single := {"Metadata": [{"type": "episode", "title": "Episode", "ratingKey": "123", "duration": 600000, "viewOffset": 120000, "Media": [
+		{"Part": [{"key": "/library/parts/5/file.mkv", "Stream": [
+			{"streamType": 3, "key": "/library/streams/5", "codec": "srt", "languageCode": "eng", "displayTitle": "English"},
+			{"streamType": 3, "key": "/library/streams/5", "codec": "srt"},
+			{"streamType": 3, "key": "/library/streams/%2e%2e/private", "codec": "srt"},
+			{"streamType": 3, "key": "/library/streams/6", "codec": "pgs"},
+			{"streamType": 3, "key": "https://other.example/stream", "codec": "vtt"},
+			{"streamType": 2, "key": "/library/streams/7", "codec": "srt"}
+		]}]}]}]}
+	var episode := _playback_sources(single, false)
+	assert(episode.size() == 1 and episode[0]["rating_key"] == "123" and episode[0]["resume_ms"] == 120000 and episode[0]["duration_ms"] == 600000, "Live Plex resume metadata missing")
+	assert(episode[0]["subtitles"].size() == 1 and episode[0]["subtitles"][0]["path"] == "/library/streams/5", "External subtitle safety or deduplication failed")
+	assert(movies[0]["rating_key"] == "" and trailers[0]["rating_key"] == "" and trailers[0]["resume_ms"] == 0, "Multi-part sources and trailers must not update whole-title progress")
 	print("RETRO_RENTAL_PLAYBACK_SOURCES_OK")
 
 func _play_selected_media(key: String, trailer: bool) -> void:
@@ -2431,7 +2481,7 @@ func _play_selected_media(key: String, trailer: bool) -> void:
 		return
 	var player = Engine.get_singleton("RetroRentalVault")
 	for source in _playback_sources(container, trailer):
-		var opened: bool = player.playMediaWithTitle(server + source["path"], token, source["title"]) if player.has_method("playMediaWithTitle") else player.playMedia(server + source["path"], token)
+		var opened: bool = player.playAdvancedMedia(server, token, plex.client_id, JSON.stringify(source)) if player.has_method("playAdvancedMedia") else player.playMediaWithTitle(server + source["path"], token, source["title"])
 		if opened:
 			status.text = ""
 			return

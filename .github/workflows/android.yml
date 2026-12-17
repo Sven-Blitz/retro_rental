@@ -95,8 +95,9 @@ jobs:
           chmod +x android/build/gradlew
           test -f android/build/build.gradle
           mkdir -p android/build/src/main/java/com/svenblitz/retrorental
-          cp android-plugin/{RetroRentalVault,RetroRentalPlayer,PlaybackMath}.java android/build/src/main/java/com/svenblitz/retrorental/
+          cp android-plugin/{RetroRentalVault,RetroRentalPlayer,PlaybackMath,PlaybackRequest,PlexPlaybackProgress}.java android/build/src/main/java/com/svenblitz/retrorental/
           python3 android-plugin/install_manifest.py android/build/src/main/AndroidManifest.xml
+          python3 android-plugin/install_player_dependencies.py android/build/build.gradle
       - name: Cache Gradle dependencies
         uses: actions/cache@v4
         with:

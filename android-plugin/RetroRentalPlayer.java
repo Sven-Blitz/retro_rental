@@ -6,8 +6,6 @@ import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.StateListDrawable;
-import android.media.MediaPlayer;
-import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
 import android.text.TextUtils;
@@ -24,12 +22,27 @@ import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.SeekBar;
 import android.widget.TextView;
-import android.widget.VideoView;
+import android.widget.ScrollView;
+
+import androidx.media3.common.AudioAttributes;
+import androidx.media3.common.C;
+import androidx.media3.common.Format;
+import androidx.media3.common.PlaybackException;
+import androidx.media3.common.Player;
+import androidx.media3.common.TrackSelectionOverride;
+import androidx.media3.common.Tracks;
+import androidx.media3.common.util.UnstableApi;
+import androidx.media3.datasource.DefaultHttpDataSource;
+import androidx.media3.exoplayer.ExoPlayer;
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
+import androidx.media3.ui.PlayerView;
 
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Locale;
 
-/** Native fullscreen direct-play window, with one focusable controller in the dialog. */
+/** Media3 direct-play window retaining Retro Rental's focusable controller. */
+@UnstableApi
 final class RetroRentalPlayer extends Dialog {
     private static final int NAVY = 0xff101d32;
     private static final int PANEL = 0xff172b44;
@@ -39,7 +52,8 @@ final class RetroRentalPlayer extends Dialog {
     private static final long HIDE_AFTER_MS = 5000;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final FrameLayout frame;
-    private final VideoView video;
+    private final PlayerView video;
+    private ExoPlayer player;
     private final LinearLayout chrome;
     private final LinearLayout messagePanel;
     private final TextView message;
@@ -51,8 +65,21 @@ final class RetroRentalPlayer extends Dialog {
     private final Button rewind;
     private final Button forward;
     private final Button exit;
+    private final Button audio;
+    private final Button subtitles;
+    private final LinearLayout choicePanel;
+    private final LinearLayout choiceRows;
+    private final TextView choiceTitle;
+    private final PlaybackRequest request;
+    private final PlexPlaybackProgress progress;
+    private String choiceMode = "";
+    private View choiceOrigin;
+    private boolean startedPlayback;
+    private int lastDuration;
+    private int lastPosition;
+    private long lastReport;
+    private String lastState = "";
     private final Runnable release;
-    private final Uri uri;
     private final Map<String, String> headers = new HashMap<>();
     private boolean prepared;
     private boolean buffering;
@@ -62,13 +89,14 @@ final class RetroRentalPlayer extends Dialog {
     private boolean playRequested = true;
     private boolean receivedFocus;
     private int revealKey = KeyEvent.KEYCODE_UNKNOWN;
-    private int pendingSeek = -1;
-    private long seekStarted;
     private View lastFocus;
 
-    RetroRentalPlayer(Activity activity, Uri uri, String token, String title, Runnable release) {
+    RetroRentalPlayer(Activity activity, PlaybackRequest request, String token, Runnable release) {
         super(activity, android.R.style.Theme_Material_NoActionBar_Fullscreen);
-        this.uri = uri;
+        this.request = request;
+        this.progress = new PlexPlaybackProgress(request, token);
+        this.lastDuration = request.durationMs;
+        String title = request.title;
         this.release = release;
         headers.put("X-Plex-Token", token);
         setCancelable(true);
@@ -79,7 +107,9 @@ final class RetroRentalPlayer extends Dialog {
         frame.setFocusableInTouchMode(true);
         frame.setId(View.generateViewId());
 
-        video = new VideoView(activity);
+        video = new PlayerView(activity);
+        video.setUseController(false);
+        video.setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER);
         video.setFocusable(false);
         video.setFocusableInTouchMode(false);
         frame.addView(video, new FrameLayout.LayoutParams(-1, -1, Gravity.CENTER));
@@ -137,6 +167,18 @@ final class RetroRentalPlayer extends Dialog {
         timeline.addView(total, new LinearLayout.LayoutParams(dp(78), dp(48)));
         chrome.addView(timeline, new LinearLayout.LayoutParams(-1, -2));
 
+        LinearLayout tracks = new LinearLayout(activity);
+        tracks.setGravity(Gravity.CENTER_VERTICAL);
+        audio = action("Audio", false, () -> showTrackChoices(C.TRACK_TYPE_AUDIO));
+        subtitles = action("Subtitles: Off", false, () -> showTrackChoices(C.TRACK_TYPE_TEXT));
+        audio.setSingleLine(true);
+        audio.setEllipsize(TextUtils.TruncateAt.END);
+        subtitles.setSingleLine(true);
+        subtitles.setEllipsize(TextUtils.TruncateAt.END);
+        addButton(tracks, audio, 1f);
+        addButton(tracks, subtitles, 1f);
+        chrome.addView(tracks, new LinearLayout.LayoutParams(-1, -2));
+
         LinearLayout buttons = new LinearLayout(activity);
         buttons.setGravity(Gravity.CENTER_VERTICAL);
         rewind = action("−10 sec", false, () -> skip(-10000));
@@ -154,10 +196,18 @@ final class RetroRentalPlayer extends Dialog {
         for (int i = 0; i < row.length; i++) {
             row[i].setNextFocusLeftId(row[Math.max(0, i - 1)].getId());
             row[i].setNextFocusRightId(row[Math.min(row.length - 1, i + 1)].getId());
-            row[i].setNextFocusUpId(seek.getId());
+            row[i].setNextFocusUpId((i < 2 ? audio : subtitles).getId());
             row[i].setNextFocusDownId(row[i].getId());
         }
-        seek.setNextFocusDownId(play.getId());
+        audio.setNextFocusLeftId(audio.getId());
+        audio.setNextFocusRightId(subtitles.getId());
+        subtitles.setNextFocusLeftId(audio.getId());
+        subtitles.setNextFocusRightId(subtitles.getId());
+        audio.setNextFocusUpId(seek.getId());
+        subtitles.setNextFocusUpId(seek.getId());
+        audio.setNextFocusDownId(play.getId());
+        subtitles.setNextFocusDownId(exit.getId());
+        seek.setNextFocusDownId(audio.getId());
         seek.setNextFocusUpId(seek.getId());
 
         seek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
@@ -179,35 +229,22 @@ final class RetroRentalPlayer extends Dialog {
             }
         });
 
-        video.setOnPreparedListener(player -> {
-            if (released || failed) return;
-            prepared = true;
-            buffering = false;
-            hideMessage();
-            refreshControls();
-            if (playRequested) video.start();
-            else video.pause();
-            revealControls(true);
-        });
-        video.setOnInfoListener((player, what, extra) -> {
-            if (released || failed) return true;
-            if (what == MediaPlayer.MEDIA_INFO_BUFFERING_START) {
-                buffering = true;
-                showMessage("Buffering…", true);
-                revealControls(false);
-            } else if (what == MediaPlayer.MEDIA_INFO_BUFFERING_END ||
-                    (prepared && what == MediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START)) {
-                buffering = false;
-                hideMessage();
-                scheduleHide();
-            }
-            return true;
-        });
-        video.setOnErrorListener((player, what, extra) -> {
-            showFailure();
-            return true;
-        });
-        video.setOnCompletionListener(player -> dismiss());
+        // One in-window chooser means remote focus never escapes the playback dialog.
+        choicePanel = new LinearLayout(activity);
+        choicePanel.setOrientation(LinearLayout.VERTICAL);
+        choicePanel.setPadding(dp(28), dp(18), dp(28), dp(18));
+        choicePanel.setBackgroundColor(0xf4101d32);
+        choiceTitle = label("", 24, GOLD);
+        choiceTitle.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        choicePanel.addView(choiceTitle);
+        ScrollView choicesScroll = new ScrollView(activity);
+        choicesScroll.setFillViewport(true);
+        choiceRows = new LinearLayout(activity);
+        choiceRows.setOrientation(LinearLayout.VERTICAL);
+        choicesScroll.addView(choiceRows);
+        choicePanel.addView(choicesScroll, new LinearLayout.LayoutParams(-1, 0, 1f));
+        frame.addView(choicePanel, new FrameLayout.LayoutParams(-1, -1));
+        choicePanel.setVisibility(View.GONE);
         setContentView(frame);
         setOnDismissListener(dialog -> cleanUp());
         refreshControls();
@@ -222,13 +259,219 @@ final class RetroRentalPlayer extends Dialog {
                             WindowManager.LayoutParams.FLAG_FULLSCREEN);
         }
         exit.requestFocus();
+        if (request.resumeMs > 0) {
+            openChooser("resume", "Continue watching?");
+            addChoice("Resume from " + PlaybackMath.timeLabel(request.resumeMs), () -> startAt(request.resumeMs), true);
+            addChoice("Start from beginning", () -> startAt(0), false);
+            addChoice("Exit playback", this::dismiss, false);
+            choiceRows.getChildAt(0).requestFocus();
+        } else {
+            startAt(0);
+        }
+    }
+
+    private void startAt(int offset) {
+        if (released || player != null) return;
+        choicePanel.setVisibility(View.GONE);
+        choiceMode = "";
+        chrome.setVisibility(View.VISIBLE);
+        showMessage("Preparing playback…", true);
+        exit.requestFocus();
         try {
-            video.setVideoURI(uri, headers);
-            video.start();
+            DefaultHttpDataSource.Factory http = new DefaultHttpDataSource.Factory()
+                    .setDefaultRequestProperties(headers)
+                    .setAllowCrossProtocolRedirects(false)
+                    .setUserAgent("Retro Rental");
+            player = new ExoPlayer.Builder(getContext())
+                    .setMediaSourceFactory(new DefaultMediaSourceFactory(http))
+                    .build();
+            player.setAudioAttributes(AudioAttributes.DEFAULT, true);
+            player.setHandleAudioBecomingNoisy(true);
+            player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon()
+                    .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build());
+            player.addListener(new Player.Listener() {
+                @Override public void onPlaybackStateChanged(int state) {
+                    if (released || failed) return;
+                    if (state == Player.STATE_BUFFERING) {
+                        buffering = true;
+                        showMessage(prepared ? "Buffering…" : "Preparing playback…", true);
+                        revealControls(false);
+                        sendProgress(playRequested ? "buffering" : "paused", true);
+                    } else if (state == Player.STATE_READY) {
+                        boolean first = !prepared;
+                        prepared = true;
+                        buffering = false;
+                        hideMessage();
+                        refreshControls();
+                        if (first) revealControls(true);
+                        scheduleHide();
+                    } else if (state == Player.STATE_ENDED) {
+                        if (startedPlayback) {
+                            int duration = durationMs();
+                            progress.report("stopped", duration, duration);
+                        }
+                        dismiss();
+                    }
+                }
+                @Override public void onIsPlayingChanged(boolean isPlaying) {
+                    if (released || failed) return;
+                    if (isPlaying) {
+                        startedPlayback = true;
+                        sendProgress("playing", true);
+                        scheduleHide();
+                    } else if (startedPlayback) {
+                        sendProgress(playRequested && buffering ? "buffering" : "paused", true);
+                    }
+                }
+                @Override public void onPlayWhenReadyChanged(boolean playWhenReady, int reason) {
+                    if (released || failed) return;
+                    playRequested = playWhenReady;
+                    refreshControls();
+                    if (!playWhenReady) sendProgress("paused", true);
+                }
+                @Override public void onTracksChanged(Tracks tracks) {
+                    if (!released && !failed) refreshControls();
+                }
+                @Override public void onPlayerError(PlaybackException error) { showFailure(); }
+            });
+            video.setPlayer(player);
+            player.setMediaItem(request.mediaItem(), offset);
+            player.setPlayWhenReady(playRequested);
+            player.prepare();
             handler.post(tick);
         } catch (RuntimeException ignored) {
             showFailure();
         }
+    }
+
+    private void openChooser(String mode, String title) {
+        choiceMode = mode;
+        choiceOrigin = getCurrentFocus();
+        handler.removeCallbacks(hideControls);
+        choiceTitle.setText(title);
+        choiceRows.removeAllViews();
+        chrome.setVisibility(View.GONE);
+        messagePanel.setVisibility(View.GONE);
+        choicePanel.setVisibility(View.VISIBLE);
+    }
+
+    private void addChoice(String text, Runnable action, boolean selected) {
+        Button button = action(text, selected, action);
+        button.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, dp(50));
+        params.setMargins(0, dp(6), 0, 0);
+        choiceRows.addView(button, params);
+    }
+
+    private void closeChooser() {
+        if (choiceMode.isEmpty()) return;
+        if ("resume".equals(choiceMode)) {
+            dismiss();
+            return;
+        }
+        choiceMode = "";
+        choicePanel.setVisibility(View.GONE);
+        chrome.setVisibility(View.VISIBLE);
+        if (buffering) showMessage("Buffering…", true);
+        if (choiceOrigin != null && choiceOrigin.isEnabled()) choiceOrigin.requestFocus();
+        else play.requestFocus();
+        scheduleHide();
+    }
+
+    private String trackName(Format format, int type, int ordinal) {
+        String language = format.language;
+        String name = format.label;
+        if (name == null || name.trim().isEmpty()) {
+            name = language == null || language.equals("und") ? "Unknown language" :
+                    Locale.forLanguageTag(language).getDisplayLanguage();
+            if (name.isEmpty()) name = language;
+        }
+        if (type == C.TRACK_TYPE_AUDIO && format.channelCount > 0) {
+            if (format.channelCount == 6) name += " • 5.1";
+            else if (format.channelCount == 8) name += " • 7.1";
+            else name += " • " + format.channelCount + " ch";
+        }
+        return "Track " + ordinal + " • " + name;
+    }
+
+    private String selectedTrackName(int type, String fallback) {
+        if (player == null) return fallback;
+        int ordinal = 0;
+        for (Tracks.Group group : player.getCurrentTracks().getGroups()) {
+            if (group.getType() != type) continue;
+            for (int i = 0; i < group.length; i++) {
+                if (group.isTrackSupported(i)) {
+                    ordinal++;
+                    if (group.isTrackSelected(i)) return trackName(group.getTrackFormat(i), type, ordinal);
+                }
+            }
+        }
+        return fallback;
+    }
+
+    private boolean hasTrack(int type) {
+        if (player == null) return false;
+        for (Tracks.Group group : player.getCurrentTracks().getGroups())
+            if (group.getType() == type)
+                for (int i = 0; i < group.length; i++)
+                    if (group.isTrackSupported(i)) return true;
+        return false;
+    }
+
+    private void showTrackChoices(int type) {
+        if (player == null || !prepared || failed) return;
+        boolean text = type == C.TRACK_TYPE_TEXT;
+        openChooser(text ? "text" : "audio", text ? "Subtitles" : "Audio tracks");
+        addChoice(text ? "Off" : "Automatic (device default)", () -> {
+            player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon()
+                    .clearOverridesOfType(type).setTrackTypeDisabled(type, text).build());
+            closeChooser();
+        }, text && selectedTrackName(type, "").isEmpty());
+        int ordinal = 0;
+        for (Tracks.Group group : player.getCurrentTracks().getGroups()) {
+            if (group.getType() != type) continue;
+            for (int i = 0; i < group.length; i++) {
+                if (!group.isTrackSupported(i)) continue;
+                final int index = i;
+                String name = trackName(group.getTrackFormat(i), type, ++ordinal);
+                addChoice(name, () -> {
+                    player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon()
+                            .setTrackTypeDisabled(type, false)
+                            .setOverrideForType(new TrackSelectionOverride(group.getMediaTrackGroup(), index))
+                            .build());
+                    closeChooser();
+                }, group.isTrackSelected(i));
+            }
+        }
+        if (ordinal == 0) {
+            TextView none = label("No compatible tracks are available in this file.", 17, MUTED);
+            none.setPadding(0, dp(12), 0, dp(12));
+            choiceRows.addView(none);
+        }
+        addChoice("Cancel", this::closeChooser, false);
+        choiceRows.getChildAt(0).requestFocus();
+    }
+
+    private int durationMs() {
+        if (player == null) return lastDuration;
+        long duration = player.getDuration();
+        if (duration > 0 && duration != C.TIME_UNSET) lastDuration = PlaybackMath.boundedTime(duration);
+        return lastDuration;
+    }
+
+    private void sendProgress(String state, boolean force) {
+        if (!startedPlayback || player == null) return;
+        int duration = durationMs();
+        if (duration <= 0) return;
+        int current = PlaybackMath.boundedTime(player.getCurrentPosition());
+        if (failed && current == 0) current = lastPosition;
+        lastPosition = current;
+        long now = android.os.SystemClock.uptimeMillis();
+        if (!force && state.equals(lastState) && now - lastReport < 10000) return;
+        if (force && state.equals(lastState) && now - lastReport < 500) return;
+        lastReport = now;
+        lastState = state;
+        progress.report(state, current, duration);
     }
 
     private int dp(int amount) {
@@ -297,7 +540,7 @@ final class RetroRentalPlayer extends Dialog {
     private void showMessage(String text, boolean loading) {
         message.setText(text);
         spinner.setVisibility(loading ? View.VISIBLE : View.GONE);
-        messagePanel.setVisibility(View.VISIBLE);
+        if (choiceMode.isEmpty()) messagePanel.setVisibility(View.VISIBLE);
     }
 
     private void hideMessage() { messagePanel.setVisibility(View.GONE); }
@@ -307,24 +550,31 @@ final class RetroRentalPlayer extends Dialog {
         failed = true;
         buffering = false;
         playRequested = false;
-        pendingSeek = -1;
+        sendProgress("stopped", true);
+        if (player != null) player.setPlayWhenReady(false);
         handler.removeCallbacks(hideControls);
-        showMessage("Playback unavailable. This format may require transcoding.\nExit playback to return to the title.", false);
         refreshControls();
+        choiceMode = "";
+        choicePanel.setVisibility(View.GONE);
+        showMessage("Playback unavailable. This format may require transcoding.\nExit playback to return to the title.", false);
         revealControls(true);
         exit.requestFocus();
     }
 
     private boolean seekable() {
-        return prepared && !failed && video.getDuration() > 0;
+        return player != null && prepared && !failed && player.isCurrentMediaItemSeekable() && durationMs() > 0;
     }
 
     private void refreshControls() {
         boolean ready = prepared && !failed;
         boolean canSeek = seekable();
         play.setEnabled(ready);
-        rewind.setEnabled(canSeek && video.canSeekBackward());
-        forward.setEnabled(canSeek && video.canSeekForward());
+        rewind.setEnabled(canSeek);
+        forward.setEnabled(canSeek);
+        audio.setEnabled(ready && hasTrack(C.TRACK_TYPE_AUDIO));
+        subtitles.setEnabled(ready);
+        audio.setText("Audio: " + selectedTrackName(C.TRACK_TYPE_AUDIO, "Automatic"));
+        subtitles.setText("Subtitles: " + selectedTrackName(C.TRACK_TYPE_TEXT, "Off"));
         seek.setEnabled(canSeek);
         play.setText(playRequested && !failed ? "Pause" : "Play");
         if (!ready || !canSeek) total.setText("--:--");
@@ -336,8 +586,7 @@ final class RetroRentalPlayer extends Dialog {
     private void setPlaying(boolean value) {
         if (!prepared || failed || released) return;
         playRequested = value;
-        if (value) video.start();
-        else video.pause();
+        player.setPlayWhenReady(value);
         refreshControls();
         revealControls(false);
     }
@@ -345,37 +594,20 @@ final class RetroRentalPlayer extends Dialog {
     private void togglePlayback() { setPlaying(!playRequested); }
 
     private int effectivePosition() {
-        int position = Math.max(0, video.getCurrentPosition());
-        if (pendingSeek >= 0) {
-            // VideoView seeks asynchronously. Keep the requested position until
-            // it catches up so repeated skips accumulate rather than cancel out.
-            if (Math.abs((long) position - pendingSeek) <= 1500 ||
-                    android.os.SystemClock.uptimeMillis() - seekStarted > 2500) {
-                pendingSeek = -1;
-            } else {
-                return pendingSeek;
-            }
-        }
-        return position;
+        return player == null ? 0 : PlaybackMath.boundedTime(player.getCurrentPosition());
     }
 
     private void skip(int delta) {
-        if (!seekable()) return;
-        if ((delta < 0 && !video.canSeekBackward()) ||
-                (delta > 0 && !video.canSeekForward())) return;
-        seekTo(PlaybackMath.seekTarget(effectivePosition(), delta, video.getDuration()));
+        if (seekable()) seekTo(PlaybackMath.seekTarget(effectivePosition(), delta, durationMs()));
     }
 
     private void seekTo(int target) {
         if (!seekable()) return;
-        int current = effectivePosition();
-        if ((target < current && !video.canSeekBackward()) ||
-                (target > current && !video.canSeekForward())) return;
-        pendingSeek = PlaybackMath.seekTarget(target, 0, video.getDuration());
-        seekStarted = android.os.SystemClock.uptimeMillis();
-        video.seekTo(pendingSeek);
-        seek.setProgress(pendingSeek);
-        elapsed.setText(PlaybackMath.timeLabel(pendingSeek));
+        int position = PlaybackMath.seekTarget(target, 0, durationMs());
+        player.seekTo(position);
+        seek.setProgress(position);
+        elapsed.setText(PlaybackMath.timeLabel(position));
+        sendProgress(playRequested ? "playing" : "paused", true);
     }
 
     private final Runnable tick = new Runnable() {
@@ -383,7 +615,7 @@ final class RetroRentalPlayer extends Dialog {
             if (released || !isShowing()) return;
             refreshControls();
             if (seekable()) {
-                int duration = video.getDuration();
+                int duration = durationMs();
                 int position = PlaybackMath.seekTarget(effectivePosition(), 0, duration);
                 if (!dragging) {
                     seek.setMax(duration);
@@ -393,6 +625,8 @@ final class RetroRentalPlayer extends Dialog {
                 }
                 total.setText(PlaybackMath.timeLabel(duration));
             }
+            if (startedPlayback && player != null && !failed)
+                sendProgress(player.isPlaying() ? "playing" : (playRequested && buffering ? "buffering" : "paused"), false);
             handler.postDelayed(this, 500);
         }
     };
@@ -400,7 +634,7 @@ final class RetroRentalPlayer extends Dialog {
     private final Runnable hideControls = this::hideWhenIdle;
 
     private void hideWhenIdle() {
-        if (released || !prepared || failed || buffering || dragging || !playRequested || !video.isPlaying())
+        if (released || !choiceMode.isEmpty() || !prepared || failed || buffering || dragging || !playRequested || (player == null || !player.isPlaying()))
             return;
         lastFocus = getCurrentFocus();
         chrome.setVisibility(View.GONE);
@@ -409,12 +643,12 @@ final class RetroRentalPlayer extends Dialog {
 
     private void scheduleHide() {
         handler.removeCallbacks(hideControls);
-        if (!released && prepared && !failed && !buffering && !dragging && playRequested)
+        if (!released && choiceMode.isEmpty() && prepared && !failed && !buffering && !dragging && playRequested)
             handler.postDelayed(hideControls, HIDE_AFTER_MS);
     }
 
     private void revealControls(boolean focus) {
-        if (released) return;
+        if (released || !choiceMode.isEmpty()) return;
         boolean wasHidden = chrome.getVisibility() != View.VISIBLE;
         chrome.setVisibility(View.VISIBLE);
         if (focus || wasHidden) {
@@ -436,6 +670,17 @@ final class RetroRentalPlayer extends Dialog {
     @Override public boolean dispatchKeyEvent(KeyEvent event) {
         int code = event.getKeyCode();
         boolean down = event.getAction() == KeyEvent.ACTION_DOWN;
+        if (!choiceMode.isEmpty() && (code == KeyEvent.KEYCODE_BACK ||
+                code == KeyEvent.KEYCODE_BUTTON_B || code == KeyEvent.KEYCODE_ESCAPE)) {
+            if (event.getAction() == KeyEvent.ACTION_UP && !event.isCanceled()) closeChooser();
+            return true;
+        }
+        if (!choiceMode.isEmpty() && code == KeyEvent.KEYCODE_BUTTON_A && getCurrentFocus() instanceof Button) {
+            if (event.getAction() == KeyEvent.ACTION_UP && !event.isCanceled())
+                getCurrentFocus().performClick();
+            return true;
+        }
+        if (!choiceMode.isEmpty()) return super.dispatchKeyEvent(event);
         // Android Back uses the dialog's normal cancel action (no controller popup).
         // Controller B and Escape explicitly dismiss from either overlay state.
         if (code == KeyEvent.KEYCODE_BUTTON_B || code == KeyEvent.KEYCODE_ESCAPE ||
@@ -487,7 +732,7 @@ final class RetroRentalPlayer extends Dialog {
             // Going Home, locking the phone or changing apps should not keep playing audio,
             // even if the player was still preparing when the window lost focus.
             playRequested = false;
-            video.pause();
+            if (player != null) player.setPlayWhenReady(false);
             refreshControls();
             revealControls(false);
         }
@@ -495,17 +740,22 @@ final class RetroRentalPlayer extends Dialog {
 
     private void cleanUp() {
         if (released) return;
+        sendProgress("stopped", true);
         released = true;
         handler.removeCallbacksAndMessages(null);
-        video.setOnPreparedListener(null);
-        video.setOnInfoListener(null);
-        video.setOnErrorListener(null);
-        video.setOnCompletionListener(null);
-        try { video.stopPlayback(); }
-        finally {
+        try {
+            video.setPlayer(null);
+            if (player != null) player.release();
+        } finally {
+            player = null;
             headers.clear();
             release.run();
         }
+    }
+
+    @Override public void onBackPressed() {
+        if (!choiceMode.isEmpty()) closeChooser();
+        else dismiss();
     }
 
     @Override public void dismiss() {
