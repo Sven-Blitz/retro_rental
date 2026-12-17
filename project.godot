@@ -2,6 +2,9 @@ config_version=5
 
 [application]
 config/name="Retro Rental"
+config/icon="res://assets/retro_rental.svg"
+boot_splash/image="res://assets/retro_rental.svg"
+boot_splash/bg_color=Color(0.078, 0.145, 0.255, 1)
 config/quit_on_go_back=false
 config/version="0.1.0"
 run/main_scene="res://scenes/main.tscn"
