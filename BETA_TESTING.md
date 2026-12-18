@@ -1,4 +1,4 @@
-# Retro Rental — Phase 1/2 beta candidate
+# Retro Rental — playback and device regression checks
 
 Install the latest signed APK as an update, without uninstalling the existing
 com.svenblitz.retrorental installation. No signing or package ID changes are
@@ -38,5 +38,5 @@ storage. Settings are also available from the store's settings control.
 
 Capture device, build number, network, title codec/resolution, expected/actual
 result, screenshot and Plex Dashboard when reporting issues. Never include
-Plex access tokens or credentials. Phase 3 interactive checkout/search is
-intentionally separate from this stabilization pass.
+Plex access tokens or credentials. See the [Phase 3 checklist](PHASE3_TESTING.md)
+for the signed baseline and interactive store regression checks.

@@ -1,9 +1,35 @@
-# Retro Rental — Phase 1
+# Retro Rental
 
-A standalone Godot Android/Android TV starter. Native Compatibility rendering,
-GDScript, original procedural 3D geometry, remote/touch UI, diagnostic overlay,
-and automated debug APK export. No WebView, application server, Plex credentials,
-or Halcyon dependency. This is a startup/input test, not the full rental store.
+A standalone Android and Android TV Plex client built with Godot and
+Media3. Browse your library in a walkable rental store or a 2D directory.
+No WebView, Halcyon, or separate application server is needed.
+
+## Current milestone: Phase 3 beta
+
+**Phase 3 feature work is complete.** The tested sideload baseline is
+[signed Android Build #120](https://github.com/Sven-Blitz/retro_rental/actions/runs/50238247712#artifacts)
+on `phase-2-plex`. It is still a debug beta, not a store release.
+
+- Search at **Find a Movie** or **Checkout → Find a title** to get walking
+  directions to a shelf. Individual detail screens do not offer directions.
+- Use the rental queue, Continue Watching, recommendations, or the 2D
+  directory. The queue is per device, Plex account, and server.
+- Watch Plex-supplied trailers on supported movie and TV-series detail
+  screens. There is no trailer TV in the lobby.
+- Switch between accessible Plex servers and look for the connected name on
+  the lobby's `<server name> Rentals` banner.
+- Choose two store colors independently in **Settings → Appearance**. For
+  sharper shelf box fronts, **Graphics & performance → Shelf texture
+  resolution** offers an opt-in **140 px** setting without larger downloads.
+
+Download and extract the artifact, then install the APK as an update over an
+existing build signed with the same key. The APK includes 32-bit ARM, 64-bit
+ARM, and x86_64. On Shield, press Back while walking to reach the title menu,
+then open Settings with the remote.
+
+See the [Phase 3 test checklist](PHASE3_TESTING.md) and [validation
+record](VALIDATION.md). Non-debug builds and store or public download
+distribution are separate release work.
 
 ## Store movement (phase-2-plex)
 
@@ -42,7 +68,7 @@ or Halcyon dependency. This is a startup/input test, not the full rental store.
   tapered rack end panels use small, shared original procedural textures.
 - The store uses department accent colors, readable signage and batched
   contact shadows; no additional Plex artwork requests or realtime shadow
-  maps are needed. Resident shelf art keeps its 128-pixel size with mipmaps.
+  maps are needed. Shelf art defaults to 128 pixels with mipmaps; the optional 140 px\n  setting takes effect on a full store reload.
 - Touch, TV remote and controller navigation, automatic store preparation,
   Plex session storage and APK signing are unchanged.
 
@@ -112,7 +138,12 @@ or Halcyon dependency. This is a startup/input test, not the full rental store.
 - Store cover preparation stays at 45 workers, and background loading at 8.
   The store opens automatically when preparation finishes successfully.
 
-## 1. Create a separate GitHub repository
+## Original setup and device installation
+
+The repository creation steps below are for starting a separate copy, not for
+installing an existing beta APK.
+
+### 1. Create a separate GitHub repository
 
 1. Extract this archive to a new folder, for example `D:\Projects\retro-rental`.
    Enable Windows Explorer **View > Show > Hidden items** so `.github` is visible.
@@ -132,7 +163,7 @@ Replace YOUR_USERNAME. Authenticate to GitHub when prompted. These commands targ
 the new repository only. If `git` is unavailable, install Git for Windows first.
 Alternatively upload all files through GitHub, preserving `.github/workflows/android.yml`.
 
-## 2. Build the first APK (no local Android toolchain required)
+### 2. Build the first APK (no local Android toolchain required)
 
 1. Open the repository **Actions** tab; enable Actions if GitHub requests it.
 2. Select **Android debug APK**, then the run for your commit. You can also use
@@ -149,7 +180,7 @@ Android APK template is used in Phase 1, so Gradle/NDK compilation is not requir
 Later Kotlin/Media3 integration will switch to a Gradle build with a Godot Android
 plugin; no replacement MainActivity.java is needed now.
 
-## 3. Install on the Shield TV Pro (2019)
+### 3. Install on the Shield TV Pro (2019)
 
 1. Install Android SDK Platform-Tools on Windows and open PowerShell in its folder.
 2. On Shield: **Settings > Device Preferences > About**, select **Build** seven
@@ -169,10 +200,10 @@ Accept the debugging authorization on the TV. Confirm the Shield is listed as
 shows a different port, use the displayed port. Launch Retro Rental from Apps too.
 Disable network debugging when finished.
 
-## 4. Install on an Android phone
+### 4. Install on an Android phone
 
-The Phase 2 APK targets ARM64 phones and the Shield, and x86_64 Android
-Studio emulators. It does not support 32-bit devices. For an x86_64 emulator,
+The current beta APK includes ARM64, 32-bit ARM (armeabi-v7a), and x86_64.
+Fire TV devices must run Android-based Fire OS to install this APK. For an x86_64 emulator,
 start an Android Virtual Device with an x86_64 system image, then drag the APK
 onto the running emulator or use adb install. Emulator behavior and performance
 are not a substitute for testing on physical devices. Enable developer options and USB debugging, connect
@@ -187,7 +218,7 @@ Use the serial shown by `adb devices`. When multiple devices are connected, also
 add `-s SHIELD_SERIAL` to Shield install and shell commands. On the phone, open
 Retro Rental from the app drawer. It should stay in landscape.
 
-## 5. Phase 1 acceptance checklist
+### 5. Phase 1 acceptance checklist
 
 - [ ] GitHub Actions passes import, startup, APK export, signature and TV checks.
 - [ ] Shield launches from its TV Apps screen, showing a 3D room and colored cases.
@@ -204,7 +235,7 @@ of HDMI output resolution or movie decode resolution. FPS is a sampled engine
 value; this tiny scene is not a performance prediction for the finished store.
 4K Media3 playback will have its own surface and capability checks in Phase 5.
 
-## 6. Edit locally on Windows (optional for first APK)
+### 6. Edit locally on Windows (optional for first APK)
 
 1. Download the **standard, non-.NET Godot 4.6 stable Windows x86_64** editor from
    https://godotengine.org/download/archive/4.6-stable/ .
@@ -248,10 +279,7 @@ Plex tokens. This APK is for sideload testing, not Play Store release.
 Share the failing workflow log or logcat and a photo of diagnostics. Logs can
 contain device information; review before sharing.
 
-## Next milestone
+## After Phase 3
 
-After both devices pass the checklist: implement native Plex PIN sign-in, server
-discovery and a paginated movie list. Then build the explorable store, cover cache,
-and Kotlin Media3 playback plugin. CRT effects, quality presets and 2.5D mode are
-later milestones. The Raspberry Pi is not involved in this app, but keep your
-existing Halcyon install until the replacement meets your needs.
+Keep checking device-specific regressions on the beta. A non-debug release
+build, signed upgrade testing, and distribution are separate release tasks.

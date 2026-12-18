@@ -1,7 +1,9 @@
 # Retro Rental — Phase 3 interactive store
 
-This update builds on the signed Phase 1/2 beta (Build 109). Existing direct
-playback, Plex connection, store controls, and download settings are unchanged.
+Phase 3 feature work is complete in
+[signed Android Build #120](https://github.com/Sven-Blitz/retro_rental/actions/runs/50238247712#artifacts).
+This is the sideload beta baseline. The checks below remain useful for
+device regressions and are not a claim that every combination passed.
 
 ## Search and walking directions
 
@@ -57,6 +59,9 @@ playback, Plex connection, store controls, and download settings are unchanged.
 4. Check direct Watch/Resume, episode navigation, subtitles and all previous
    settings. Verify warm-cache reentry does not re-download the entire library.
 5. Confirm floor arrows and cover outline are visible on phone and Shield TV.
+6. On Shield, exit and relaunch with an existing artwork cache. If the app
+   closes during preparation, record the loading step and capture the Android
+   crash log before clearing data. Review logs before sharing.
 
 ## Detail trailers and store music
 
@@ -76,8 +81,8 @@ playback, Plex connection, store controls, and download settings are unchanged.
   saving and relaunching. Music should pause in Settings, on detail screens,
   during playback, and in the background.
 
-
 ## Shared Plex server
+
 - Use a Plex account that can open another person's movie or TV library in the
   official Plex app. In Retro Rental open **Manage Plex & storage → Change
   server**, pick the shared server, then open a title from one of its libraries.
@@ -86,8 +91,15 @@ playback, Plex connection, store controls, and download settings are unchanged.
 - If a server is unreachable, confirm its error is shown without needing to
   sign in again. Press Back and verify your existing store still opens.
 
+- Use **Refresh server list** before retrying if server routes changed since
+  launch. If it still fails, capture the Local / Remote / Relay error lines.
+  They should show error types, not addresses or tokens.
+- If Plex advertises an unreachable local IP, a working remote route should
+  still open. If none works, the app should return an error in around 12 seconds.
+  Back cancels the attempt without replacing your previously connected server.
 
 ## Custom store colors
+
 - In **Settings → Appearance**, use the remote's D-pad and Select (or tap)
   to pick a **Primary color** and an **Alternate color** independently.
 - Compare the draft swatches, then choose **Save & return**. Check the title
@@ -97,15 +109,8 @@ playback, Plex connection, store controls, and download settings are unchanged.
   alone, and **Blue** and **Gold** restore the classic look without changing
   other settings.
 
-- Use **Refresh server list** before retrying if server routes changed since
-  launch. If it still fails, capture the Local / Remote / Relay error lines.
-  They should show error types, not addresses or tokens.
-- If Plex advertises an unreachable local IP, a working remote route should
-  still open. If none works, the app should return an error in around 12 seconds.
-  Back cancels the attempt without replacing your previously connected server.
-
 ## Server name banner
-- The lobby banner over the catalog reads **<server name> Rentals**. Change
+- The lobby banner over the catalog reads `<server name> Rentals`. Change
   servers from **Manage Plex & storage** and verify it uses the newly connected
   server's name. A failed switch should not rename the existing store.
 - Confirm the reverse side still points toward Checkout and Featured.
