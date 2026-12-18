@@ -4,7 +4,13 @@ A standalone Android and Android TV Plex client built with Godot and
 Media3. Browse your library in a walkable rental store or a 2D directory.
 No WebView, Halcyon, or separate application server is needed.
 
-## Current milestone: Phase 3 beta
+## Current milestone: Phase 4 release preparation
+
+For signed non-debuggable APKs, secure key setup, GitHub Actions Secrets,
+and an upgrade that preserves existing beta data, see [Android release builds](ANDROID_RELEASE.md).
+The active development branch is `phase-2-plex`.
+
+### Phase 3 beta baseline
 
 **Phase 3 feature work is complete.** The tested sideload baseline is
 [signed Android Build #120](https://github.com/Sven-Blitz/retro_rental/actions/runs/50238247712#artifacts)
@@ -28,8 +34,7 @@ ARM, and x86_64. On Shield, press Back while walking to reach the title menu,
 then open Settings with the remote.
 
 See the [Phase 3 test checklist](PHASE3_TESTING.md) and [validation
-record](VALIDATION.md). Non-debug builds and store or public download
-distribution are separate release work.
+record](VALIDATION.md). The release workflow is now configured; production signing setup and device validation are required before public distribution.
 
 ## Store movement (phase-2-plex)
 
@@ -166,8 +171,8 @@ Alternatively upload all files through GitHub, preserving `.github/workflows/and
 ### 2. Build the first APK (no local Android toolchain required)
 
 1. Open the repository **Actions** tab; enable Actions if GitHub requests it.
-2. Select **Android debug APK**, then the run for your commit. You can also use
-   **Run workflow** on main.
+2. Select the Android APK workflow and the run for your commit. On the active
+   `phase-2-plex` branch, pushes produce debug builds and manual runs default to release.
 3. Wait for all steps to pass. Download the artifact at the bottom of the run.
 4. Extract it; the APK is `retro-rental-debug.apk`. Also retain the logs,
    SHA256SUMS.txt and apk-info.txt for diagnosis.
@@ -281,5 +286,4 @@ contain device information; review before sharing.
 
 ## After Phase 3
 
-Keep checking device-specific regressions on the beta. A non-debug release
-build, signed upgrade testing, and distribution are separate release tasks.
+Keep checking device-specific regressions on the beta. Follow [the release guide](ANDROID_RELEASE.md) for signing setup, signed upgrade testing and distribution.
