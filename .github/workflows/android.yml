@@ -1,23 +1,39 @@
-name: Android debug APK
+name: Android APK (release / debug)
 
 on:
   push:
     branches: [main, phase-2-plex]
   pull_request:
   workflow_dispatch:
+    inputs:
+      build_type:
+        description: 'APK type (release is non-debuggable)'
+        type: choice
+        options: [release, debug]
+        default: release
+      allow_signing_key_change:
+        description: 'Allow a different certificate (requires uninstall/reinstall)'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 env:
   GODOT_VERSION: '4.6'
+  BUILD_TYPE: ${{ github.event_name == 'workflow_dispatch' && (inputs.build_type || 'release') || 'debug' }}
 
 jobs:
   apk:
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     steps:
+      - name: Validate release branch
+        if: env.BUILD_TYPE == 'release'
+        run: test "$GITHUB_REF" = 'refs/heads/phase-2-plex'
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -42,8 +58,6 @@ jobs:
           mv /tmp/export-templates/templates/* "$HOME/.local/share/godot/export_templates/${GODOT_VERSION}.stable/"
           godot --version
       - name: Configure export environment
-        env:
-          RETRO_RENTAL_KEYSTORE_BASE64: ${{ secrets.RETRO_RENTAL_KEYSTORE_BASE64 }}
         shell: bash
         run: |
           set -euo pipefail
@@ -54,19 +68,12 @@ jobs:
           export/android/android_sdk_path = "$ANDROID_HOME"
           export/android/java_sdk_path = "$JAVA_HOME"
           EOF
-          if [[ -z "$RETRO_RENTAL_KEYSTORE_BASE64" ]]; then
-            echo "::error::Configure RETRO_RENTAL_KEYSTORE_BASE64 in repository Actions secrets before building an installable APK."
-            exit 1
-          fi
-          umask 077
-          printf '%s' "$RETRO_RENTAL_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "$HOME/.android/debug.keystore" || { echo "::error::Signing secret is not valid Base64"; exit 1; }
-          test -s "$HOME/.android/debug.keystore" || { echo "::error::Decoded keystore is empty"; exit 1; }
-          keytool -list -storetype PKCS12 -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey || { echo "::error::Keystore validation failed: check password, format and alias"; exit 1; }
+          # Keep the original workflow run-number sequence across release/debug.
+          # Re-runs deliberately retain their version; start a new run to increment it.
+          version_name="0.4.$GITHUB_RUN_NUMBER"
           sed -i -E "s/^version\/code=.*/version\/code=$GITHUB_RUN_NUMBER/" export_presets.cfg
-          sed -i -E "s/^version\/name=.*/version\/name=\"0.1.$GITHUB_RUN_NUMBER\"/" export_presets.cfg
-          echo "GODOT_ANDROID_KEYSTORE_DEBUG_PATH=$HOME/.android/debug.keystore" >> "$GITHUB_ENV"
-          echo 'GODOT_ANDROID_KEYSTORE_DEBUG_USER=androiddebugkey' >> "$GITHUB_ENV"
-          echo 'GODOT_ANDROID_KEYSTORE_DEBUG_PASSWORD=android' >> "$GITHUB_ENV"
+          sed -i -E "s/^version\/name=.*/version\/name=\"$version_name\"/" export_presets.cfg
+          sed -i -E "s/^config\/version=.*/config\/version=\"$version_name\"/" project.godot
       - name: Import and check startup
         shell: bash
         run: |
@@ -85,6 +92,7 @@ jobs:
           java -cp /tmp/retro-playback-tests com.svenblitz.retrorental.PlaybackMathTest | tee build/playback-test.log
           grep -q RETRO_RENTAL_PLAYBACK_MATH_OK build/playback-test.log
       - name: Prepare Android build template
+        if: github.event_name != 'pull_request'
         shell: bash
         run: |
           set -euo pipefail
@@ -99,6 +107,7 @@ jobs:
           python3 android-plugin/install_manifest.py android/build/src/main/AndroidManifest.xml
           python3 android-plugin/install_player_dependencies.py android/build/build.gradle
       - name: Cache Gradle dependencies
+        if: github.event_name != 'pull_request'
         uses: actions/cache@v4
         with:
           path: |
@@ -110,53 +119,133 @@ jobs:
           restore-keys: |
             retro-gradle-java17-${{ runner.os }}-${{ runner.arch }}-${{ env.GODOT_VERSION }}-
       - name: Export and verify APK
+        if: github.event_name != 'pull_request'
+        env:
+          LEGACY_KEYSTORE_BASE64: ${{ secrets.RETRO_RENTAL_KEYSTORE_BASE64 }}
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RETRO_RENTAL_RELEASE_KEYSTORE_BASE64 }}
+          RELEASE_ALIAS: ${{ secrets.RETRO_RENTAL_RELEASE_KEY_ALIAS }}
+          RELEASE_PASSWORD: ${{ secrets.RETRO_RENTAL_RELEASE_KEYSTORE_PASSWORD }}
+          ALLOW_KEY_CHANGE: ${{ inputs.allow_signing_key_change }}
         shell: bash
         run: |
           set -euo pipefail
-          # Reuse downloaded artifacts and retry only known rate-limit failures.
+          umask 077
+          key_dir="$(mktemp -d "$RUNNER_TEMP/retro-signing.XXXXXX")"
+          trap 'rm -rf "$key_dir"' EXIT
+          decode_key() {
+            printf '%s' "$1" | tr -d '[:space:]' | base64 --decode > "$2"
+            test -s "$2"
+          }
+          if [[ "$BUILD_TYPE" == release ]]; then
+            if [[ -z "$RELEASE_KEYSTORE_BASE64" || -z "$RELEASE_ALIAS" || -z "$RELEASE_PASSWORD" ]]; then
+              echo "::error::Configure the three RETRO_RENTAL_RELEASE_* Actions secrets. See ANDROID_RELEASE.md."
+              exit 1
+            fi
+            decode_key "$RELEASE_KEYSTORE_BASE64" "$key_dir/release.keystore"
+            export GODOT_ANDROID_KEYSTORE_RELEASE_PATH="$key_dir/release.keystore"
+            export GODOT_ANDROID_KEYSTORE_RELEASE_USER="$RELEASE_ALIAS"
+            export GODOT_ANDROID_KEYSTORE_RELEASE_PASSWORD="$RELEASE_PASSWORD"
+            expected_cert="$(keytool -exportcert -keystore "$key_dir/release.keystore" -storepass:env RELEASE_PASSWORD -alias "$RELEASE_ALIAS" | sha256sum | cut -d ' ' -f 1)"
+            if [[ "$ALLOW_KEY_CHANGE" != true ]]; then
+              if [[ -z "$LEGACY_KEYSTORE_BASE64" ]]; then
+                echo "::error::Cannot verify upgrade compatibility without the existing debug signing secret. See ANDROID_RELEASE.md."
+                exit 1
+              fi
+              decode_key "$LEGACY_KEYSTORE_BASE64" "$key_dir/legacy.keystore"
+              old_cert="$(keytool -exportcert -keystore "$key_dir/legacy.keystore" -storepass android -alias androiddebugkey | sha256sum | cut -d ' ' -f 1)"
+              if [[ "$expected_cert" != "$old_cert" ]]; then
+                echo "::error::Release key differs from installed beta key. Preserve the existing certificate or explicitly approve a key change."
+                exit 1
+              fi
+            fi
+            export_flag=--export-release
+            apk=build/retro-rental.apk
+          else
+            if [[ -z "$LEGACY_KEYSTORE_BASE64" ]]; then
+              echo "::error::Configure the existing RETRO_RENTAL_KEYSTORE_BASE64 secret."
+              exit 1
+            fi
+            decode_key "$LEGACY_KEYSTORE_BASE64" "$key_dir/debug.keystore"
+            export GODOT_ANDROID_KEYSTORE_DEBUG_PATH="$key_dir/debug.keystore"
+            export GODOT_ANDROID_KEYSTORE_DEBUG_USER=androiddebugkey
+            export GODOT_ANDROID_KEYSTORE_DEBUG_PASSWORD=android
+            expected_cert="$(keytool -exportcert -keystore "$key_dir/debug.keystore" -storepass android -alias androiddebugkey | sha256sum | cut -d ' ' -f 1)"
+            export_flag=--export-debug
+            apk=build/retro-rental-debug.apk
+          fi
+          unset LEGACY_KEYSTORE_BASE64 RELEASE_KEYSTORE_BASE64 RELEASE_ALIAS RELEASE_PASSWORD
+          # Keep raw signing/export logs out of downloadable artifacts.
+          # GitHub masks configured secrets in the console; do not enable verbose export.
           exported=false
           for attempt in 1 2 3; do
-            rm -f build/retro-rental-debug.apk
-            log="build/export-attempt-$attempt.log"
-            if godot --headless --verbose --path . --export-debug Android build/retro-rental-debug.apk 2>&1 | tee "$log" && test -s build/retro-rental-debug.apk; then
-              cp "$log" build/export.log
+            rm -f "$apk"
+            log="$key_dir/export-attempt-$attempt.log"
+            if godot --headless --path . "$export_flag" Android "$apk" 2>&1 | tee "$log" && test -s "$apk"; then
               exported=true
               break
             fi
-            cp "$log" build/export.log
-            rm -f build/retro-rental-debug.apk
+            rm -f "$apk"
             if ! grep -Eqi 'received status code 429|429 Too Many Requests' "$log"; then
-              echo "::error::Android export failed for a reason other than Maven rate limiting."
+              echo "::error::Android export failed; inspect the masked Actions console."
               exit 1
             fi
             if [[ "$attempt" == 3 ]]; then
               echo "::error::Maven dependency downloads are still rate-limited after three attempts."
               exit 1
             fi
-            delay=$((45 * attempt))
-            echo "::warning::Maven dependency downloads rate-limited (HTTP 429); retrying in ${delay}s."
-            sleep "$delay"
+            sleep "$((45 * attempt))"
           done
           [[ "$exported" == true ]]
-          test -s build/retro-rental-debug.apk
-          "$ANDROID_HOME/build-tools/35.0.1/apksigner" verify --verbose --print-certs build/retro-rental-debug.apk | tee build/signing-info.txt
-          expected_cert="$(keytool -exportcert -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey | sha256sum | cut -d " " -f 1)"
+          test -s "$apk"
+          "$ANDROID_HOME/build-tools/35.0.1/apksigner" verify --verbose --print-certs "$apk" | tee build/signing-info.txt
           grep -qi "certificate SHA-256 digest: $expected_cert" build/signing-info.txt
-          "$ANDROID_HOME/build-tools/35.0.1/aapt" dump badging build/retro-rental-debug.apk | tee build/apk-info.txt
-          "$ANDROID_HOME/build-tools/35.0.1/aapt" dump xmltree build/retro-rental-debug.apk AndroidManifest.xml > build/manifest-info.txt
+          "$ANDROID_HOME/build-tools/35.0.1/aapt" dump badging "$apk" | tee build/apk-info.txt
+          "$ANDROID_HOME/build-tools/35.0.1/aapt" dump xmltree "$apk" AndroidManifest.xml > build/manifest-info.txt
           grep -q "package: name='com.svenblitz.retrorental'" build/apk-info.txt
+          grep -q "versionCode='$GITHUB_RUN_NUMBER'" build/apk-info.txt
+          grep -q "versionName='0.4.$GITHUB_RUN_NUMBER'" build/apk-info.txt
           grep -q 'android.intent.category.LEANBACK_LAUNCHER' build/manifest-info.txt
           grep -q 'arm64-v8a' build/apk-info.txt
           grep -q 'x86_64' build/apk-info.txt
+          grep -q 'armeabi-v7a' build/apk-info.txt
           grep -q 'org.godotengine.plugin.v2.RetroRentalVault' build/manifest-info.txt
           grep -q 'com.svenblitz.retrorental.RetroRentalVault' build/manifest-info.txt
-          sha256sum build/retro-rental-debug.apk > build/SHA256SUMS.txt
-      - name: Upload APK and logs
+          # Android ApplicationInfo.CATEGORY_VIDEO is integer 2.
+          grep -Eq 'android:appCategory\([^)]*\)=\(type 0x10\)0x0*2[[:space:]]*$' build/manifest-info.txt
+          if grep -Eq 'android:isGame\([^)]*\)=\(type 0x12\)0xffffffff' build/manifest-info.txt; then
+            echo "::error::APK is still categorized as a game."
+            exit 1
+          fi
+          if [[ "$BUILD_TYPE" == release ]]; then
+            if grep -q '^application-debuggable' build/apk-info.txt || grep -Eq 'android:debuggable\([^)]*\)=\(type 0x12\)0xffffffff' build/manifest-info.txt; then
+              echo "::error::Release APK is debuggable."
+              exit 1
+            fi
+          else
+            grep -q '^application-debuggable' build/apk-info.txt
+          fi
+          sha256sum "$apk" > build/SHA256SUMS.txt
+      - name: Upload verified APK
+        if: success() && github.event_name != 'pull_request'
+        uses: actions/upload-artifact@v4
+        with:
+          name: retro-rental-${{ env.BUILD_TYPE }}-${{ github.run_number }}
+          path: |
+            build/*.apk
+            build/SHA256SUMS.txt
+            build/apk-info.txt
+            build/manifest-info.txt
+            build/signing-info.txt
+          if-no-files-found: error
+          retention-days: 14
+      - name: Upload startup and playback test logs
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: retro-rental-android-${{ github.run_number }}
-          path: build/
+          name: retro-rental-tests-${{ github.run_number }}
+          path: |
+            build/import.log
+            build/smoke.log
+            build/playback-test.log
           if-no-files-found: warn
           retention-days: 14
-
