@@ -274,7 +274,9 @@ func _ready() -> void:
 		var sections: Array = preload("res://scripts/store_catalog.gd").new().build(fixture_items, [{"title": "Test Collection", "items": fixture_items.slice(0, 3)}])
 		assert(sections.size() == 2, "Store catalog must contain only collection and genre sections")
 		assert(sections[0]["items"].size() == 3 and sections[1]["items"].size() == 397, "Collection titles must not be duplicated in genre shelves")
+		full_store.set_server_name("Example-Server")
 		full_store.show_catalog(sections)
+		_test_server_banner()
 		assert(full_store.active and full_store.bays.size() > 4, "Full catalog did not create the required racks")
 		assert(full_store.covers.size() == full_store.bays.size() * full_store.SLOTS_PER_BAY and full_store.rack_count <= full_store.rack_rows * full_store.RACK_COLUMNS, "Rack count or resident poster pool is wrong")
 		var expected_covers := 0
@@ -538,6 +540,18 @@ func _test_device_settings() -> void:
 	assert(device_preferences == DeviceSettings.DEFAULTS and Engine.max_fps == 0 and shadow.visible, "Default settings were not restored")
 	DirAccess.remove_absolute(settings_path)
 	print("RETRO_RENTAL_DEVICE_SETTINGS_OK")
+
+func _test_server_banner() -> void:
+	var banner: Label3D = full_store.geometry.get_node("ServerRentalsBanner")
+	assert(banner.text == "Example-Server Rentals" and not banner.double_sided, "The lobby sign must use the connected server name")
+	var geometry_count: int = full_store.geometry.get_child_count()
+	full_store.set_server_name("  AnotherServer  ")
+	assert(banner.text == "AnotherServer Rentals" and full_store.geometry.get_child_count() == geometry_count, "Switching servers should update the banner in place")
+	full_store.set_server_name("A".repeat(80) + "\nB")
+	assert(banner.scale.x < 1.0 and banner.text.ends_with("… Rentals") and not banner.text.contains("\n"), "Long server names must fit on one line and retain Rentals")
+	full_store.set_server_name("")
+	assert(banner.text == "Retro Rental" and is_equal_approx(banner.scale.x, 1.0), "No connected server should show the default store name")
+	print("RETRO_RENTAL_SERVER_BANNER_OK")
 
 func _test_visual_polish() -> void:
 	var surfaces = preload("res://scripts/store_surfaces.gd")
@@ -1414,6 +1428,7 @@ func _close_plex() -> void:
 	shelf_queue.clear()
 	shelf_request_id = -1
 	plex.cancel()
+	full_store.set_server_name("")
 	plex_panel.visible = false
 	main_canvas.visible = true
 	_set_original_scene_visible(true)
@@ -1441,6 +1456,7 @@ func _clear_and_signin() -> void:
 	if not plex.forget_session():
 		_restore_problem("Could not remove the saved session. Please retry.")
 		return
+	full_store.set_server_name("")
 	plex.start()
 
 func _logout() -> void:
@@ -1454,6 +1470,7 @@ func _logout() -> void:
 	if not plex.forget_session():
 		_restore_problem("Could not remove the saved session. Please retry.")
 		return
+	full_store.set_server_name("")
 	_cancel_full_workers()
 	full_background.clear()
 	full_store_session = false
@@ -1552,6 +1569,7 @@ func _plex_server_connection_failed(reason: String) -> void:
 	plex_text.text = reason
 
 func _plex_connected(server_name: String) -> void:
+	full_store.set_server_name(server_name)
 	if plex_screen == "beta_servers":
 		_reset_phase3_navigation()
 		rental_keys.clear()

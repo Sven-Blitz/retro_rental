@@ -103,3 +103,9 @@ playback, Plex connection, store controls, and download settings are unchanged.
 - If Plex advertises an unreachable local IP, a working remote route should
   still open. If none works, the app should return an error in around 12 seconds.
   Back cancels the attempt without replacing your previously connected server.
+
+## Server name banner
+- The lobby banner over the catalog reads **<server name> Rentals**. Change
+  servers from **Manage Plex & storage** and verify it uses the newly connected
+  server's name. A failed switch should not rename the existing store.
+- Confirm the reverse side still points toward Checkout and Featured.

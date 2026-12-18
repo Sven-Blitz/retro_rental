@@ -24,6 +24,7 @@ const RACK_Z := 13.0
 const RACK_COLUMNS := 5
 const ROOM_HALF_WIDTH := 44.0
 const FRONT_Z := 19.0
+const RENTAL_BANNER_TEXT_WIDTH := 12.9
 const RACK_START_Z := -4.0
 var shared_cover_textures: Dictionary = {}
 var active := false
@@ -59,6 +60,8 @@ var info_hint: Label
 var info_panel: PanelContainer
 var diagnostics_label: Label
 var geometry: Node3D
+var rental_banner: Label3D
+var rental_server_name := ""
 var lobby_displays: Array[Dictionary] = []
 var lobby_highlight: Node3D
 var interactive_stations: Array[Dictionary] = []
@@ -237,6 +240,7 @@ func show_catalog(sections: Array) -> void:
 	interactive_stations.clear()
 	checkout_count_labels.clear()
 	lobby_highlight = null
+	rental_banner = null
 	for child in geometry.get_children():
 		geometry.remove_child(child)
 		child.queue_free()
@@ -1308,12 +1312,37 @@ func _tapered_endcap() -> ArrayMesh:
 	builder.generate_normals()
 	return builder.commit()
 
+func set_server_name(server_name: String) -> void:
+	var safe := ""
+	for letter in server_name.strip_edges():
+		var code: int = letter.unicode_at(0)
+		if code in [9, 10, 13, 8232, 8233]:
+			safe += " "
+		elif code >= 32 and not code in [127, 8234, 8235, 8236, 8237, 8238, 8294, 8295, 8296, 8297]:
+			safe += letter
+		if safe.length() > 60:
+			safe = safe.left(59).strip_edges() + "…"
+			break
+	rental_server_name = safe.strip_edges()
+	_update_rental_banner()
+
+func _update_rental_banner() -> void:
+	if not is_instance_valid(rental_banner):
+		return
+	rental_banner.text = "Retro Rental" if rental_server_name.is_empty() else rental_server_name + " Rentals"
+	var sign_font: Font = rental_banner.font if rental_banner.font != null else ThemeDB.fallback_font
+	var width := sign_font.get_string_size(rental_banner.text, HORIZONTAL_ALIGNMENT_LEFT, -1, rental_banner.font_size).x
+	width = (width + 2.0 * rental_banner.outline_size) * rental_banner.pixel_size
+	rental_banner.scale = Vector3.ONE * minf(1.0, RENTAL_BANNER_TEXT_WIDTH / maxf(width, 0.001))
+
 func _add_wayfinding() -> void:
 	# Front lobby overhead wayfinding, entirely above walking/selection height.
 	_box(Vector3(14.0, 0.86, 0.26), Vector3(0, 7.28, 5.2), Color("142541"))
 	_box(Vector3(14.1, 0.06, 0.32), Vector3(0, 7.76, 5.2), RetroTheme.GOLD)
 	_box(Vector3(14.1, 0.06, 0.32), Vector3(0, 6.82, 5.2), RetroTheme.GOLD)
-	_store_sign("GENRES & COLLECTIONS", Vector3(0, 7.29, 5.37), 0, 43)
+	rental_banner = _store_sign("", Vector3(0, 7.29, 5.37), 0, 43)
+	rental_banner.name = "ServerRentalsBanner"
+	_update_rental_banner()
 	_store_sign("←  CHECKOUT     •     FEATURED  →", Vector3(0, 7.29, 5.03), PI, 32)
 	for x in [-6.2, 6.2]:
 		_box(Vector3(0.11, 0.34, 0.11), Vector3(float(x), 7.95, 5.2), Color("30343b"))
