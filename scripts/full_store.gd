@@ -75,6 +75,8 @@ var route_marker: Node3D
 var route_clear_button: Button
 var route_last_recalculate := 0
 const ROUTE_COLOR := Color("62f4ce")
+const TREATS_POSITION := Vector3(-8.6, 0.0, 9.2)
+const TREATS_HALF_FOOTPRINT := Vector2(2.62, 1.37)
 const KIOSK_Z := 10.6
 const SEARCH_KIOSK_X := 8.3
 const CONTINUE_KIOSK_X := 12.4
@@ -363,6 +365,7 @@ func show_catalog(sections: Array) -> void:
 	_add_contact_shadows()
 	_add_lobby_details()
 	_build_interactive_stations()
+	_build_treats_stand()
 	_add_store_lighting()
 	_add_shelf_details()
 	_add_retail_finishes()
@@ -619,6 +622,8 @@ func _browse_direction(direction: Vector2i) -> void:
 		_vertical(direction.y)
 
 func _blocked(destination: Vector3) -> bool:
+	if absf(destination.x - TREATS_POSITION.x) < TREATS_HALF_FOOTPRINT.x and absf(destination.z - TREATS_POSITION.z) < TREATS_HALF_FOOTPRINT.y:
+		return true
 	if not interactive_stations.is_empty() and absf(destination.z - KIOSK_Z) < 0.9:
 		for x in [SEARCH_KIOSK_X, CONTINUE_KIOSK_X]:
 			if absf(destination.x - float(x)) < 1.35:
@@ -1404,6 +1409,84 @@ func _watch_badge(item: Dictionary) -> String:
 	if int(item.get("viewOffset", 0)) >= 1000:
 		return "  •  In progress"
 	return "  •  Watched" if int(item.get("viewCount", 0)) > 0 else "  •  Unwatched"
+
+# Decorative, native geometry only: no plex art, lights, physics bodies or
+# interactive purchase flow. The floor guide uses the same footprint as walking.
+func _build_treats_stand() -> void:
+	var p := TREATS_POSITION
+	var berry := Color("8c2940")
+	var cream := Color("fff0cf")
+	var trim := Color("eab15e")
+	var counter := _box(Vector3(4.65, 1.94, 1.72), p + Vector3(0, 0.97, 0), berry)
+	counter.name = "AshleysTreatsCounter"
+	_box(Vector3(4.84, 0.18, 1.88), p + Vector3(0, 2.0, 0), cream)
+	_box(Vector3(4.70, 0.16, 1.76), p + Vector3(0, 0.13, 0), Color("521d31"))
+	_box(Vector3(4.45, 0.055, 0.04), p + Vector3(0, 1.72, 0.88), trim)
+	_repeat_fixture(Vector3(0.135, 2.12, 0.135), [p + Vector3(-2.13, 3.10, -0.62), p + Vector3(2.13, 3.10, -0.62)], berry)
+	_box(Vector3(4.83, 0.15, 1.86), p + Vector3(0, 4.10, -0.08), cream)
+	var awning_stripes: Array[Vector3] = []
+	for i in range(6):
+		awning_stripes.append(p + Vector3(-2.0 + i * 0.8, 4.11, -0.055))
+	_repeat_fixture(Vector3(0.39, 0.21, 1.92), awning_stripes, berry)
+	var sign_center := p + Vector3(0, 4.47, 0.48)
+	_double_sided_sign("Ashley's Treats", sign_center, 4.72, 0.69, 40)
+	var subtitle := _store_sign("CANDY  •  POPCORN", p + Vector3(0, 3.75, 0.74), 0.0, 24, 4)
+	subtitle.name = "AshleysTreatsSubtitle"
+	var badge := Sprite3D.new()
+	badge.name = "AshleysTreatsBadge"
+	badge.texture = preload("res://assets/treats_badge.svg")
+	badge.pixel_size = 0.009
+	badge.position = p + Vector3(0, 0.99, 0.89)
+	badge.shaded = false
+	badge.no_depth_test = false
+	geometry.add_child(badge)
+	# Cream tubs with red vertical stripes and a single batched popcorn topping.
+	var tubs: Array[Vector3] = []
+	var stripes: Array[Vector3] = []
+	var rim: Array[Vector3] = []
+	var kernels: Array[Vector3] = []
+	for x in [-1.62, -0.99, -0.36]:
+		var tub := p + Vector3(float(x), 2.40, 0.10)
+		tubs.append(tub)
+		rim.append(tub + Vector3(0, 0.28, 0))
+		for offset in [-0.15, 0.0, 0.15]:
+			stripes.append(tub + Vector3(float(offset), 0, 0.241))
+		for i in range(7):
+			var angle := float(i) * TAU / 7.0
+			kernels.append(tub + Vector3(cos(angle) * 0.16, 0.32 + float(i % 3) * 0.025, sin(angle) * 0.16))
+		kernels.append(tub + Vector3(0, 0.40, 0))
+	_repeat_fixture(Vector3(0.48, 0.61, 0.48), tubs, cream)
+	_repeat_fixture(Vector3(0.061, 0.53, 0.018), stripes, berry)
+	_repeat_fixture(Vector3(0.52, 0.07, 0.52), rim, Color("dd5264"))
+	_treats_popcorn(kernels)
+	var wrappers: Array[Color] = [Color("0a847e"), Color("cf6531"), Color("9b3c80")]
+	var labels: Array[Vector3] = []
+	for i in range(wrappers.size()):
+		var box_pos := p + Vector3(0.45 + 0.59 * i, 2.42, 0.27)
+		_box(Vector3(0.48, 0.66, 0.19), box_pos, wrappers[i])
+		labels.append(box_pos + Vector3(0, 0.02, 0.098))
+	_repeat_fixture(Vector3(0.34, 0.185, 0.016), labels, cream)
+
+func _treats_popcorn(centers: Array[Vector3]) -> void:
+	var mesh := SphereMesh.new()
+	mesh.radius = 0.112
+	mesh.height = 0.19
+	mesh.radial_segments = 6
+	mesh.rings = 3
+	var material := StandardMaterial3D.new()
+	material.albedo_color = Color("ffe49d")
+	mesh.material = material
+	var pieces := MultiMesh.new()
+	pieces.transform_format = MultiMesh.TRANSFORM_3D
+	pieces.mesh = mesh
+	pieces.instance_count = centers.size()
+	for i in range(centers.size()):
+		pieces.set_instance_transform(i, Transform3D(Basis.IDENTITY, centers[i]))
+	var toppings := MultiMeshInstance3D.new()
+	toppings.name = "AshleysTreatsPopcorn"
+	toppings.multimesh = pieces
+	toppings.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	geometry.add_child(toppings)
 
 # These props use the same touch/remote interaction and low-cost primitive
 # geometry as the store.

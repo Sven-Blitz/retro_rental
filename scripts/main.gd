@@ -277,6 +277,7 @@ func _ready() -> void:
 		full_store.set_server_name("Example-Server")
 		full_store.show_catalog(sections)
 		_test_server_banner()
+		_test_treats_stand()
 		assert(full_store.active and full_store.bays.size() > 4, "Full catalog did not create the required racks")
 		assert(full_store.covers.size() == full_store.bays.size() * full_store.SLOTS_PER_BAY and full_store.rack_count <= full_store.rack_rows * full_store.RACK_COLUMNS, "Rack count or resident poster pool is wrong")
 		var expected_covers := 0
@@ -596,6 +597,20 @@ func _test_visual_polish() -> void:
 	assert(download_stage_labels.size() == 4, "Loading stage strip missing")
 	assert(connect_button.get_theme_color("font_color") == RetroTheme.NAVY, "Primary menu action contrast missing")
 	print("RETRO_RENTAL_VISUAL_RESOURCES_OK")
+
+func _test_treats_stand() -> void:
+	var counter := full_store.geometry.get_node_or_null("AshleysTreatsCounter") as MeshInstance3D
+	var badge := full_store.geometry.get_node_or_null("AshleysTreatsBadge") as Sprite3D
+	var sign_label := full_store.geometry.get_node_or_null("SignFront_ashley's_treats") as Label3D
+	assert(counter != null and badge != null and badge.texture != null, "Lobby concession artwork is missing")
+	assert(sign_label != null and sign_label.text == "Ashley's Treats", "Concession stand lettering changed")
+	var center: Vector3 = full_store.TREATS_POSITION
+	assert(full_store._blocked(center), "Player can walk through the stand")
+	assert(not full_store._blocked(Vector3(0, 3.4, center.z)), "Concession stand obstructs the entrance aisle")
+	full_store._ensure_route_grid()
+	assert(full_store.route_grid.is_point_solid(Vector2i(roundi(center.x), roundi(center.z))), "Shelf directions ignore the stand footprint")
+	assert(not full_store.route_grid.is_point_solid(Vector2i(0, roundi(center.z))), "Concession stand blocks entrance directions")
+	print("RETRO_RENTAL_TREATS_STAND_OK")
 
 func _test_lobby_displays() -> void:
 	var items: Array = []
