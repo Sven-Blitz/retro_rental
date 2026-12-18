@@ -11,12 +11,29 @@ The current signed debug beta uses a persistent private certificate stored in
 and package ID for an in-place update. Debug versus release is separate from
 certificate identity. The existing key can sign a non-debuggable release.
 
-**Recommended for current testers:** if you have a private local backup of that
-existing PKCS12 key, repackage the same private key/certificate with a strong
-new password and a release alias. Do not create a new key if you intend to keep
-all current app data. Changing an alias/password does NOT change the certificate.
-Only do this if the existing key has remained private; if it was exposed, use a
-new key and accept the one-time migration below.
+## Recommended: reuse the existing Actions secret (no computer required)
+
+The release workflow now uses `RETRO_RENTAL_KEYSTORE_BASE64` automatically if
+no dedicated release signing secrets have been configured. It reads the key
+only in the signing step, decodes it into a private temporary runner directory,
+uses Godot's release export, verifies the APK certificate and non-debug flag,
+and removes the temporary directory. No key or raw signing log is uploaded.
+
+Keep that secret unchanged. You do not need three new secrets or a new keystore.
+This preserves the existing signing identity for normal updates. The original
+keystore uses the standard debug password, so the confidentiality of the
+encrypted GitHub secret and the repository's write access is particularly
+important. A GitHub secret is not a recoverable offline backup; if the secret
+is deleted and no original key exists, future in-place updates may be impossible.
+Do not try to retrieve the key from logs or build artifacts.
+
+## Optional: dedicated release keystore
+
+If you later locate a private local backup of the original PKCS12 key, you can
+repackage the same private key/certificate with a strong new password and alias.
+Changing an alias/password does not change the certificate. Only reuse a key
+that has remained private; if it was exposed, use a new key and accept the
+one-time migration below.
 
 ### On Windows (JDK 17 keytool; one-time)
 
@@ -40,8 +57,8 @@ keytool -list -v -keystore "C:\PrivateKeys\retro-release.p12" -alias retro-renta
 
 They must be identical. GitHub secrets cannot be downloaded as plaintext; if
 your existing private key backup is unavailable, do not attempt to retrieve
-it from CI logs or print it in a workflow. Proceed with a new key only if you
-accept the data reset.
+it from CI logs or print it in a workflow. Use the existing Actions secret by
+default instead; create a new key only if you accept the data reset.
 
 ### Alternative: new permanent key (one-time data reset)
 
@@ -53,10 +70,11 @@ Choose a unique strong password at the prompt, keep the key and its password
 backed up in encrypted, separate private storage. Do not replace/regenerate
 this key for subsequent builds. Losing it can prevent future sideload updates.
 
-## GitHub Actions secrets
+## Optional dedicated GitHub Actions secrets
 
-Open https://github.com/Sven-Blitz/retro_rental/settings/secrets/actions
-and create these repository secrets:
+No new secrets are needed for the recommended existing-key path. If you have
+chosen to use a separate release keystore, open https://github.com/Sven-Blitz/retro_rental/settings/secrets/actions
+and create all three of these repository secrets (partial setup fails closed):
 
 | Secret | Value |
 |---|---|
@@ -85,7 +103,7 @@ Never commit the keystore, password, Base64 or signed export credentials.
    in a browser signed in to the repository. The workflow may still display
    the old name from main; choose Run workflow and select `phase-2-plex`.
 2. Choose `release` if a build_type selector appears. A manual run on that
-   branch defaults to release; normal pushes still build debug APKs.
+   branch defaults to release, as do normal pushes to the active branch.
 3. Keep allow_signing_key_change off for an in-place update. Only enable it
    if intentionally migrating to a different key. If the UI does not show it,
    dispatch from GitHub CLI on a trusted PC:

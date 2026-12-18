@@ -34,7 +34,7 @@ ARM, and x86_64. On Shield, press Back while walking to reach the title menu,
 then open Settings with the remote.
 
 See the [Phase 3 test checklist](PHASE3_TESTING.md) and [validation
-record](VALIDATION.md). The release workflow is now configured; production signing setup and device validation are required before public distribution.
+record](VALIDATION.md). The release workflow reuses the existing permanent GitHub signing secret by default; release APK and device validation are required before public distribution.
 
 ## Store movement (phase-2-plex)
 
@@ -172,9 +172,9 @@ Alternatively upload all files through GitHub, preserving `.github/workflows/and
 
 1. Open the repository **Actions** tab; enable Actions if GitHub requests it.
 2. Select the Android APK workflow and the run for your commit. On the active
-   `phase-2-plex` branch, pushes produce debug builds and manual runs default to release.
+   `phase-2-plex` branch, pushes and manual runs default to release; debug is optional.
 3. Wait for all steps to pass. Download the artifact at the bottom of the run.
-4. Extract it; the APK is `retro-rental-debug.apk`. Also retain the logs,
+4. Extract it; the release APK is `retro-rental.apk` (debug: `retro-rental-debug.apk`). Also retain the logs,
    SHA256SUMS.txt and apk-info.txt for diagnosis.
 5. If anything fails, inspect the first failing step and share its log.
 
