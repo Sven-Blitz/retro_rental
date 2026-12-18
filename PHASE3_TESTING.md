@@ -109,3 +109,11 @@ playback, Plex connection, store controls, and download settings are unchanged.
   servers from **Manage Plex & storage** and verify it uses the newly connected
   server's name. A failed switch should not rename the existing store.
 - Confirm the reverse side still points toward Checkout and Featured.
+
+## Slightly sharper shelf covers
+- In **Settings → Graphics & performance → Shelf texture resolution (next load)**,
+  choose **140 px (slightly sharper)**, save, and fully close and reopen the app
+  before comparing the same shelf and viewing distance to **128 px**.
+- 140 px is opt-in. It uses the same downloaded artwork without clearing the
+  disk cache or requesting larger images. The typical shelf texture has about
+  20% more pixels than at 128 px. Compare smoothness on Shield and Fire TV.

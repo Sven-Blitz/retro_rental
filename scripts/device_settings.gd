@@ -21,7 +21,7 @@ const OPTIONS := {
 	"primary_color": RetroTheme.PRIMARY_OPTIONS, "alternate_color": RetroTheme.ALTERNATE_OPTIONS,
 	"graphics": ["performance", "balanced", "quality"], "fps": [0, 30, 60, 120],
 	"walk": [0.65, 1.0, 1.35], "look": [0.65, 1.0, 1.35], "invert_y": [false, true],
-	"cover_resolution": [96, 128, 192], "distance": [60, 120, 220],
+	"cover_resolution": [96, 128, 140, 192], "distance": [60, 120, 220],
 	"shadows": ["preset", "on", "off"], "msaa": [0, 2, 4], "lighting": ["dim", "standard", "bright"],
 	"cache_budget_mb": [0, 512, 1024, 2048, 4096],
 	"download_workers": [20, 30, 50, 70, 100], "display_workers": [16, 32, 45, 60],

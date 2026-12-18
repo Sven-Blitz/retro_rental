@@ -218,6 +218,8 @@ func _refresh() -> void:
 			caption += " sec"
 		elif key == "cover_resolution":
 			caption += " px"
+			if value == 140:
+				caption += " (slightly sharper)"
 		elif key == "cache_budget_mb":
 			caption = "Unlimited" if value == 0 else "%d MB" % value
 		elif key == "msaa":
