@@ -96,3 +96,7 @@ playback, Plex connection, store controls, and download settings are unchanged.
 - Relaunch to verify the saved pair persists. Cancel should leave the theme
   alone, and **Blue** and **Gold** restore the classic look without changing
   other settings.
+
+- Use **Refresh server list** before retrying if server routes changed since
+  launch. If it still fails, capture the Local / Remote / Relay error lines.
+  They should show error types, not addresses or tokens.

@@ -1522,6 +1522,27 @@ func _plex_servers(items: Array) -> void:
 		if i == 0:
 			button.grab_focus()
 
+	_browse_button("Refresh server list", _refresh_plex_servers)
+
+func _refresh_plex_servers() -> void:
+	var from_switch := plex_screen == "beta_servers"
+	load_phase = ""
+	download_overlay.hide()
+	plex_text.text = "Refreshing server routes from Plex…"
+	_clear_plex_list()
+	var selection: int = plex.selection_generation + 1
+	var refreshed: bool = await plex.refresh_server_routes()
+	if plex.selection_generation != selection or not plex_panel.visible or plex_screen != ("beta_servers" if from_switch else "connect"):
+		return
+	if from_switch:
+		_show_beta_servers()
+	else:
+		_plex_servers(plex.servers)
+	if not refreshed:
+		plex_text.text = "Couldn't refresh server routes. Your existing connection has not changed."
+	elif plex.servers.is_empty():
+		plex_text.text = "Plex lists no servers for this account."
+
 func _plex_server_connection_failed(reason: String) -> void:
 	if plex_screen == "beta_servers":
 		_show_beta_servers()
@@ -3345,6 +3366,7 @@ func _show_beta_servers() -> void:
 	_clear_plex_list()
 	plex_text.text = "Choose a Plex server"
 	_browse_button("Back", _show_beta_manage).grab_focus()
+	_browse_button("Refresh server list", _refresh_plex_servers)
 	for i in range(plex.servers.size()):
 		_browse_button(str(plex.servers[i]["name"]), _beta_switch_server.bind(i))
 

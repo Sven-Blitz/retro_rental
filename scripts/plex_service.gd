@@ -52,8 +52,11 @@ var account_id := ""
 var preferred_server := ""
 var selection_generation := 0
 var pending_library_probe: Array = []
+var library_sections_path := "/library/sections"
 var storage_warning := ""
 const PAGE_SIZE := 40
+const RESOURCE_PATH := "/api/v2/resources?includeHttps=1&includeRelay=1&includeIPv6=1"
+const REDIRECT_CODES := [301, 302, 303, 307, 308]
 
 func _ready() -> void:
 	var file := FileAccess.open("user://plex_client_id.txt", FileAccess.READ)
@@ -68,6 +71,7 @@ func _ready() -> void:
 func cancel() -> void:
 	cancel_server_selection()
 	pending_library_probe.clear()
+	library_sections_path = "/library/sections"
 	inventory_generation += 1
 	generation += 1
 	token = ""
@@ -93,16 +97,18 @@ func _request(url: String, method: HTTPClient.Method, auth: String = "") -> Arra
 	var err := req.request(url, _headers(auth), method)
 	if err != OK:
 		req.queue_free()
-		return [false, null, 0]
+		return [false, null, 0, HTTPRequest.RESULT_CANT_CONNECT if err == ERR_CANT_CONNECT else -1]
 	metadata_requests.append(req)
 	var result: Array = await req.request_completed
 	transfer_bytes += (result[3] as PackedByteArray).size()
 	metadata_requests.erase(req)
 	req.queue_free()
-	if result[0] != HTTPRequest.RESULT_SUCCESS or result[1] < 200 or result[1] >= 300:
-		return [false, null, int(result[1]) if result[0] == HTTPRequest.RESULT_SUCCESS else 0]
+	var status: int = result[1]
+	if result[0] != HTTPRequest.RESULT_SUCCESS or status < 200 or status >= 300:
+		return [false, null, status, int(result[0])]
 	var body := (result[3] as PackedByteArray).get_string_from_utf8()
-	return [true, JSON.parse_string(body) if not body.strip_edges().is_empty() else null, int(result[1])]
+	var parsed := JSON.new()
+	return [true, parsed.data if not body.strip_edges().is_empty() and parsed.parse(body) == OK else null, status, HTTPRequest.RESULT_SUCCESS]
 
 func _vault():
 	if OS.get_name() == "Android" and Engine.has_singleton("RetroRentalVault"):
@@ -208,18 +214,13 @@ func start() -> void:
 
 func discover(run: int) -> void:
 	message.emit("Finding Plex servers…")
-	var reply := await _request("https://plex.tv/api/v2/resources?includeHttps=1&includeRelay=1&includeIPv6=1", HTTPClient.METHOD_GET, token)
+	var updated = await _fetch_resources(run)
 	if run != generation:
 		return
-	if not reply[0] or not reply[1] is Array:
+	if updated == null:
 		message.emit("Could not discover servers. Check your connection and retry.")
 		return
-	servers.clear()
-	for resource in reply[1]:
-		if not resource is Dictionary or not "server" in str(resource.get("provides", "")).split(","):
-			continue
-		var server_access = resource.get("accessToken")
-		servers.append({"id": str(resource.get("clientIdentifier", "")), "name": str(resource.get("name", "Plex server")), "token": server_access if server_access is String else "", "connections": _secure_connections(resource.get("connections", []))})
+	servers = updated
 	if servers.is_empty():
 		message.emit("No Plex servers found. Connect Plex to retry.")
 	else:
@@ -229,6 +230,52 @@ func discover(run: int) -> void:
 					select_server(i)
 					return
 		servers_ready.emit(servers)
+
+func _fetch_resources(run: int):
+	# Use Plex's documented resource service; retain the original host as a fallback.
+	for host in ["https://clients.plex.tv", "https://plex.tv"]:
+		var reply := await _request(host + RESOURCE_PATH, HTTPClient.METHOD_GET, token)
+		if run != generation:
+			return null
+		if not reply[0] or not reply[1] is Array:
+			continue
+		var found: Array = []
+		for resource in reply[1]:
+			if not resource is Dictionary or not "server" in str(resource.get("provides", "")).split(","):
+				continue
+			var server_access = resource.get("accessToken")
+			found.append({"id": str(resource.get("clientIdentifier", "")), "name": str(resource.get("name", "Plex server")), "token": server_access.strip_edges() if server_access is String else "", "connections": _secure_connections(resource.get("connections", []))})
+		return found
+	return null
+
+func refresh_server_routes() -> bool:
+	cancel_server_selection()
+	if token.is_empty():
+		return false
+	var selection := selection_generation
+	var run := generation
+	var updated = await _fetch_resources(run)
+	if run != generation or selection != selection_generation or updated == null:
+		return false
+	servers = updated
+	return true
+
+func _route_failure(reply: Array) -> String:
+	var status: int = reply[2]
+	var result: int = reply[3] if reply.size() > 3 else -1
+	if status in REDIRECT_CODES or result == HTTPRequest.RESULT_REDIRECT_LIMIT_REACHED:
+		return "redirect blocked"
+	if result not in [HTTPRequest.RESULT_SUCCESS, -1]:
+		match result:
+			HTTPRequest.RESULT_CANT_RESOLVE: return "DNS lookup failed"
+			HTTPRequest.RESULT_TLS_HANDSHAKE_ERROR: return "TLS check failed"
+			HTTPRequest.RESULT_TIMEOUT: return "timed out"
+			HTTPRequest.RESULT_CANT_CONNECT, HTTPRequest.RESULT_CONNECTION_ERROR, HTTPRequest.RESULT_NO_RESPONSE:
+				return "unreachable"
+			_: return "network error"
+	if not reply[0]:
+		return "HTTP %d" % status if status > 0 else "no response"
+	return "invalid library response"
 
 func _secure_connections(connections) -> Array:
 	var candidates: Array = []
@@ -261,21 +308,29 @@ func select_server(index: int) -> void:
 	var run := generation
 	var server: Dictionary = servers[index]
 	var access: String = server["token"]
-	var denied := false
-	var unexpected := false
-	var http_status := 0
+	var route_errors := {}
+	var route_names := ["Local", "Remote", "Relay"]
 	message.emit("Testing secure connections to " + server["name"] + "…")
 	if not access.is_empty():
 		for connection in server["connections"]:
 			# Test the actual library endpoint with the server-scoped token. A
 			# shared account need not have access to a server's landing page.
 			var base: String = connection["uri"]
-			var reply := await _request(base + "/library/sections", HTTPClient.METHOD_GET, access)
+			var library_path := "/library/sections"
+			var reply := await _request(base + library_path, HTTPClient.METHOD_GET, access)
 			if run != generation or selection != selection_generation:
 				return
+			if reply[2] in REDIRECT_CODES or (reply.size() > 3 and reply[3] == HTTPRequest.RESULT_REDIRECT_LIMIT_REACHED):
+				# Some reverse proxies normalize the trailing slash. Retry only
+				# this known path on the advertised HTTPS origin, never Location.
+				library_path += "/"
+				reply = await _request(base + library_path, HTTPClient.METHOD_GET, access)
+				if run != generation or selection != selection_generation:
+					return
 			if reply[0] and reply[1] is Dictionary and reply[1].get("MediaContainer") is Dictionary:
 				server_url = base
 				server_token = access
+				library_sections_path = library_path
 				var account_scope := account_id if not account_id.is_empty() else token.sha256_text()
 				var server_scope := str(server["id"]) if not str(server["id"]).is_empty() else server_url
 				cache.configure(account_scope + ":" + server_scope)
@@ -287,24 +342,25 @@ func select_server(index: int) -> void:
 				pending_library_probe = reply
 				connected.emit(server["name"])
 				return
-			var code: int = reply[2]
-			if code != 0:
-				http_status = code
-			denied = denied or code in [401, 403]
-			unexpected = unexpected or bool(reply[0]) or code in [301, 302, 303, 307, 308, 404]
+			var route: String = route_names[connection["rank"]]
+			var failure := _route_failure(reply)
+			var errors: Array = route_errors.get(route, [])
+			if not failure in errors:
+				errors.append(failure)
+			route_errors[route] = errors
 	preferred_server = ""
-	var reason := "None of its secure routes responded. Check that Plex can open it, then retry."
+	var reason := ""
 	if access.is_empty():
 		reason = "Plex didn't give Retro Rental a server access token."
 	elif server["connections"].is_empty():
-		reason = "Plex didn't advertise a secure connection for this server."
-	elif denied:
-		reason = "The server declined access to its libraries (401 or 403)."
-	elif unexpected:
-		reason = "The server returned an unexpected library response."
-	elif http_status != 0:
-		reason = "The library request failed (HTTP %d)." % http_status
-	server_connection_failed.emit("Couldn't open " + server["name"] + ". " + reason)
+		reason = "Plex didn't advertise an HTTPS route for this server."
+	else:
+		var summary := PackedStringArray()
+		for route in route_names:
+			if route_errors.has(route):
+				summary.append(route + ": " + ", ".join(PackedStringArray(route_errors[route].slice(0, 3))))
+		reason = "\n".join(summary)
+	server_connection_failed.emit("Couldn't open " + server["name"] + " securely.\n" + reason)
 
 func invalidate_browse() -> void:
 	browse_generation += 1
@@ -319,7 +375,7 @@ func load_libraries() -> void:
 	var reply := pending_library_probe
 	pending_library_probe = []
 	if reply.is_empty():
-		reply = await _cached_metadata("/library/sections")
+		reply = await _cached_metadata(library_sections_path)
 	if run != generation or request_id != browse_generation:
 		return
 	if not reply[0] or not reply[1] is Dictionary or not reply[1].get("MediaContainer") is Dictionary:
