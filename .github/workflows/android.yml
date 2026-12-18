@@ -27,6 +27,8 @@ jobs:
   apk:
     runs-on: ubuntu-24.04
     timeout-minutes: 35
+    outputs:
+      verified_release: ${{ steps.verify_apk.outputs.verified_release }}
     steps:
       - name: Validate signed build branch
         if: github.event_name != 'pull_request'
@@ -119,6 +121,7 @@ jobs:
           restore-keys: |
             retro-gradle-java17-${{ runner.os }}-${{ runner.arch }}-${{ env.GODOT_VERSION }}-
       - name: Export and verify APK
+        id: verify_apk
         if: github.event_name != 'pull_request'
         env:
           LEGACY_KEYSTORE_BASE64: ${{ secrets.RETRO_RENTAL_KEYSTORE_BASE64 }}
@@ -239,7 +242,10 @@ jobs:
           else
             grep -q '^application-debuggable' build/apk-info.txt
           fi
-          sha256sum "$apk" > build/SHA256SUMS.txt
+          (cd build && sha256sum "$(basename "$apk")" > SHA256SUMS.txt)
+          if [[ "$BUILD_TYPE" == release ]]; then
+            echo "verified_release=true" >> "$GITHUB_OUTPUT"
+          fi
       - name: Upload verified APK
         if: success() && github.event_name != 'pull_request'
         uses: actions/upload-artifact@v4
@@ -264,3 +270,77 @@ jobs:
             build/playback-test.log
           if-no-files-found: warn
           retention-days: 14
+
+  publish:
+    name: Publish verified release APK
+    needs: apk
+    if: >-
+      needs.apk.result == 'success' &&
+      needs.apk.outputs.verified_release == 'true' &&
+      github.ref == 'refs/heads/phase-2-plex' &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+      inputs.allow_signing_key_change != true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    concurrency:
+      group: retro-rental-public-release
+      queue: max
+      cancel-in-progress: false
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: retro-rental-release-${{ github.run_number }}
+          path: publish
+      - name: Validate verified release artifact
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd publish
+          test -s retro-rental.apk
+          test ! -e retro-rental-debug.apk
+          sha256sum --check SHA256SUMS.txt
+          grep -q "package: name='com.svenblitz.retrorental'" apk-info.txt
+          grep -q "versionCode='$GITHUB_RUN_NUMBER'" apk-info.txt
+          if grep -q '^application-debuggable' apk-info.txt; then
+            echo "::error::Refusing to publish a debuggable APK."
+            exit 1
+          fi
+      - name: Publish versioned release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="0.4.$GITHUB_RUN_NUMBER"
+          tag="v$version"
+          # List all releases, including drafts, without treating API failure as absence.
+          releases="$(gh api --paginate "repos/$GH_REPO/releases?per_page=100" --jq '.[] | [.tag_name, .draft, .prerelease] | @tsv')"
+          latest=true
+          while IFS=$'\t' read -r existing draft prerelease; do
+            [[ -n "$existing" ]] || continue
+            if [[ "$existing" == "$tag" ]]; then
+              if [[ "$draft" == true || "$prerelease" == true ]]; then
+                echo "::error::A draft or prerelease exists for $tag; review it before publishing."
+                exit 1
+              fi
+              # Reruns never overwrite an existing published APK.
+              gh release view "$tag" --json assets --jq '.assets[].name' > "$RUNNER_TEMP/release-assets.txt"
+              grep -Fxq retro-rental.apk "$RUNNER_TEMP/release-assets.txt"
+              grep -Fxq SHA256SUMS.txt "$RUNNER_TEMP/release-assets.txt"
+              echo "Release $tag already published; leaving its assets unchanged."
+              exit 0
+            fi
+            # An older build finishing late must not replace a newer latest release.
+            if [[ "$draft" == false && "$prerelease" == false && "$existing" =~ ^v0\.4\.([0-9]+)$ ]]; then
+              if (( 10#${BASH_REMATCH[1]} > GITHUB_RUN_NUMBER )); then
+                latest=false
+              fi
+            fi
+          done <<< "$releases"
+          notes="$(printf 'Verified signed Android release %s (build %s).\n\n- APK: retro-rental.apk (Android phone / TV; ARM64, ARMv7, x86_64)\n- SHA256SUMS.txt: verify download integrity\n- Install as an update over compatible previous versions; do not uninstall first.\n\n[Build and verification logs](%s/%s/actions/runs/%s)\n' "$version" "$GITHUB_RUN_NUMBER" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID")"
+          gh release create "$tag" publish/retro-rental.apk publish/SHA256SUMS.txt \
+            --target "$GITHUB_SHA" --title "Retro Rental $version" --notes "$notes" --latest="$latest"
+          echo "Published $tag (latest=$latest)."
