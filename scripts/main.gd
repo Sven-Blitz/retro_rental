@@ -18,6 +18,7 @@ var phase3_search_input: LineEdit
 var phase3_continue_request := 0
 var settings_panel: CanvasLayer
 var settings_button: Button
+var menu_scrim_gradient: Gradient
 var device_preferences: Dictionary = DeviceSettings.DEFAULTS.duplicate()
 var settings_path := DeviceSettings.PATH
 var settings_origin := ""
@@ -130,7 +131,7 @@ func _refresh_download_overlay() -> void:
 	download_status.text = plex_text.text.split("\n")[0]
 	var stage: int = {"reconnect": 0, "catalog": 1, "artwork": 2, "building": 3, "display": 3}.get(load_phase, 0)
 	for i in range(download_stage_labels.size()):
-		download_stage_labels[i].add_theme_color_override("font_color", RetroTheme.GOLD if i == stage else (RetroTheme.TEAL if i < stage else RetroTheme.MUTED))
+		RetroTheme.ink(download_stage_labels[i], "font_color", RetroTheme.GOLD if i == stage else (RetroTheme.TEAL if i < stage else RetroTheme.MUTED))
 	download_progress.indeterminate = load_phase in ["reconnect", "catalog", "building"] or (load_phase == "display" and not display_geometry_ready)
 	download_progress.value = loading_bar.value if not download_progress.indeterminate else 0.0
 	var count := "Discovering assets…" if load_phase in ["reconnect", "catalog", "building"] else "%d / %d" % [preload_done, preload_total]
@@ -145,7 +146,7 @@ func _refresh_download_overlay() -> void:
 func _build_download_overlay(layer: CanvasLayer) -> void:
 	download_overlay = PanelContainer.new()
 	var style := StyleBoxFlat.new()
-	style.bg_color = RetroTheme.NAVY
+	RetroTheme.paint(style, "bg_color", RetroTheme.NAVY)
 	download_overlay.add_theme_stylebox_override("panel", style)
 	layer.add_child(download_overlay)
 	download_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -286,6 +287,7 @@ func _ready() -> void:
 		assert(actual_covers == expected_covers, "Not all catalog covers are assigned")
 		_test_visual_polish()
 		_test_device_settings()
+		_test_theme_preferences()
 		_test_store_music()
 		_test_beta_features()
 		_test_playback_sources()
@@ -836,7 +838,7 @@ func _build_scene() -> void:
 	camera.current = true
 	var environment := Environment.new()
 	environment.background_mode = Environment.BG_COLOR
-	environment.background_color = Color("192b49")
+	RetroTheme.paint(environment, "background_color", Color("192b49"))
 	environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	environment.ambient_light_color = Color("e9e4d7")
 	environment.ambient_light_energy = 0.62
@@ -909,7 +911,7 @@ func _box(size: Vector3, location: Vector3, color: Color, unlit: bool = false) -
 	var mesh := BoxMesh.new()
 	mesh.size = size
 	var material := StandardMaterial3D.new()
-	material.albedo_color = color
+	RetroTheme.paint(material, "albedo_color", color)
 	material.roughness = 0.9
 	if unlit:
 		material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
@@ -926,6 +928,7 @@ func _build_interface() -> void:
 	# remains legible on a TV, including devices with low contrast displays.
 	var scrim := TextureRect.new()
 	var gradient := Gradient.new()
+	menu_scrim_gradient = gradient
 	gradient.offsets = PackedFloat32Array([0.0, 0.35, 0.65, 1.0])
 	gradient.colors = PackedColorArray([Color(0.025, 0.045, 0.08, 1), Color(0.025, 0.045, 0.08, 0.94), Color(0.025, 0.045, 0.08, 0.12), Color(0.025, 0.045, 0.08, 0.04)])
 	var texture := GradientTexture2D.new()
@@ -1002,6 +1005,9 @@ func _button(text: String, callback: Callable, primary: bool = false) -> Button:
 
 func _apply_device_preferences() -> void:
 	device_preferences = DeviceSettings.validate(device_preferences)
+	RetroTheme.use_palette(device_preferences["primary_color"], device_preferences["alternate_color"])
+	var tint := RetroTheme.color(Color(0.025, 0.045, 0.08))
+	menu_scrim_gradient.colors = PackedColorArray([tint, Color(tint, 0.94), Color(tint, 0.12), Color(tint, 0.04)])
 	var graphics: String = device_preferences["graphics"]
 	get_viewport().scaling_3d_mode = Viewport.SCALING_3D_MODE_BILINEAR
 	get_viewport().scaling_3d_scale = float(DeviceSettings.RENDER_SCALE[graphics])
@@ -1143,6 +1149,61 @@ func _refresh_store_music() -> void:
 	elif not store_music.playing:
 		store_music.play()
 
+func _test_theme_preferences() -> void:
+	var blue := RetroTheme.NAVY
+	var gold := RetroTheme.GOLD
+	var menu_style := connect_button.get_theme_stylebox("normal") as StyleBoxFlat
+	assert(menu_style.bg_color == gold, "Blue and Gold must remain the default theme")
+	var original_nodes: int = full_store.geometry.get_child_count()
+	var primary_material: StandardMaterial3D
+	var alternate_material: StandardMaterial3D
+	for child in full_store.geometry.get_children():
+		if child is MeshInstance3D and child.mesh is PrimitiveMesh and child.mesh.material is StandardMaterial3D:
+			var material: StandardMaterial3D = child.mesh.material
+			if material.albedo_color == Color("244a80"):
+				primary_material = material
+			elif material.albedo_color == gold:
+				alternate_material = material
+	assert(primary_material != null and alternate_material != null, "Can't test real store geometry colors")
+	_open_settings()
+	var primary_button: Button = settings_panel.choices["primary_color"]
+	var alternate_button: Button = settings_panel.choices["alternate_color"]
+	assert(get_viewport().gui_get_focus_owner() == primary_button and primary_button.get_node(primary_button.focus_neighbor_bottom) == alternate_button and alternate_button.get_node(alternate_button.focus_neighbor_right) == settings_panel.apply_button, "A remote must reach both color choices")
+	primary_button.pressed.emit()
+	alternate_button.pressed.emit()
+	assert(settings_panel.preview_surface.bg_color == RetroTheme.PRIMARY_COLORS["forest"] and settings_panel.preview_accent.bg_color == RetroTheme.ALTERNATE_COLORS["aqua"], "Draft preview must reflect both color choices")
+	assert(menu_style.bg_color == gold and alternate_material.albedo_color == gold, "Unsaved colors leaked into the app")
+	settings_panel.cancel_button.pressed.emit()
+	assert(not settings_panel.visible and device_preferences["primary_color"] == "blue", "Cancel saved the draft")
+	_open_settings()
+	primary_button.pressed.emit()
+	alternate_button.pressed.emit()
+	settings_panel.apply_button.pressed.emit()
+	var saved := DeviceSettings.load_preferences(settings_path)
+	assert(saved["primary_color"] == "forest" and saved["alternate_color"] == "aqua", "Theme settings did not persist")
+	assert(menu_style.bg_color == RetroTheme.ALTERNATE_COLORS["aqua"], "Existing menu controls did not update")
+	assert(full_store.geometry.get_child_count() == original_nodes and alternate_material.albedo_color == RetroTheme.ALTERNATE_COLORS["aqua"] and primary_material.albedo_color != Color("244a80"), "Store trim should recolor without rebuilding")
+	assert(RetroTheme.color(Color("62f4ce")) == Color("62f4ce"), "The route color should not change")
+	for primary in RetroTheme.PRIMARY_OPTIONS:
+		for alternate in RetroTheme.ALTERNATE_OPTIONS:
+			var base := RetroTheme.palette_color(blue, primary, alternate)
+			var raised := RetroTheme.palette_color(RetroTheme.PANEL, primary, alternate)
+			var accent := RetroTheme.palette_color(gold, primary, alternate)
+			var hover := RetroTheme.palette_color(Color("254b6a"), primary, alternate)
+			assert(_theme_contrast(base, accent) >= 4.5 and _theme_contrast(raised, RetroTheme.CREAM) >= 4.5 and _theme_contrast(raised, accent) >= 4.5 and _theme_contrast(hover, RetroTheme.CREAM) >= 4.5,
+				"Theme pairing failed contrast: %s and %s" % [primary, alternate])
+	_open_settings()
+	settings_panel.reset_button.pressed.emit()
+	settings_panel.apply_button.pressed.emit()
+	assert(menu_style.bg_color == gold and primary_material.albedo_color == Color("244a80"), "Reset did not restore the classic theme")
+	assert(DeviceSettings.validate({"primary_color": "invalid", "alternate_color": 5}) == DeviceSettings.DEFAULTS, "Invalid color names must fall back to Blue and Gold")
+	print("RETRO_RENTAL_THEME_PALETTE_OK")
+
+func _theme_contrast(a: Color, b: Color) -> float:
+	var first := a.srgb_to_linear().get_luminance()
+	var second := b.srgb_to_linear().get_luminance()
+	return (maxf(first, second) + 0.05) / (minf(first, second) + 0.05)
+
 func _test_store_music() -> void:
 	assert(DeviceSettings.validate({"store_music": "invalid"})["store_music"] == "off", "Invalid music preference must default to Off")
 	assert(DeviceSettings.validate({"store_music": "medium"})["store_music"] == "medium", "Music level was not retained")
@@ -1236,7 +1297,7 @@ func _build_plex_interface() -> void:
 	add_child(layer)
 	plex_panel = PanelContainer.new()
 	var plex_background := StyleBoxFlat.new()
-	plex_background.bg_color = RetroTheme.NAVY
+	RetroTheme.paint(plex_background, "bg_color", RetroTheme.NAVY)
 	plex_panel.add_theme_stylebox_override("panel", plex_background)
 	layer.add_child(plex_panel)
 	plex_panel.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -1258,7 +1319,7 @@ func _build_plex_interface() -> void:
 	plex_text = Label.new()
 	plex_text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	plex_text.add_theme_font_size_override("font_size", 32)
-	plex_text.add_theme_color_override("font_color", Color("efbd56"))
+	RetroTheme.ink(plex_text, "font_color", RetroTheme.GOLD)
 	layout.add_child(plex_text)
 	loading_bar = ProgressBar.new()
 	loading_bar.custom_minimum_size.y = 26
@@ -1798,8 +1859,8 @@ func _show_details(item: Dictionary, from_store: bool = false) -> void:
 	# primary action and synopsis rather than making users scroll past the cover.
 	var card := PanelContainer.new()
 	var card_style := StyleBoxFlat.new()
-	card_style.bg_color = Color(0.055, 0.09, 0.16, 0.86)
-	card_style.border_color = Color("41618c")
+	RetroTheme.paint(card_style, "bg_color", Color(0.055, 0.09, 0.16, 0.86))
+	RetroTheme.paint(card_style, "border_color", Color("41618c"))
 	card_style.set_border_width_all(1)
 	card_style.set_corner_radius_all(14)
 	card_style.content_margin_left = 20
@@ -1820,7 +1881,7 @@ func _show_details(item: Dictionary, from_store: bool = false) -> void:
 	poster_view.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	artwork.add_child(poster_view)
 	var placeholder := Image.create(2, 2, false, Image.FORMAT_RGB8)
-	placeholder.fill(Color("244a80"))
+	placeholder.fill(RetroTheme.color(Color("244a80")))
 	poster_view.texture = ImageTexture.create_from_image(placeholder)
 	poster_status = Label.new()
 	poster_status.text = "Cover unavailable"
@@ -1848,7 +1909,7 @@ func _show_details(item: Dictionary, from_store: bool = false) -> void:
 	metadata.text = "  •  ".join(properties)
 	metadata.visible = not properties.is_empty()
 	metadata.add_theme_font_size_override("font_size", 22)
-	metadata.add_theme_color_override("font_color", Color("efbd56"))
+	RetroTheme.ink(metadata, "font_color", RetroTheme.GOLD)
 	content.add_child(metadata)
 	if not genres.is_empty():
 		var genre_line := Label.new()

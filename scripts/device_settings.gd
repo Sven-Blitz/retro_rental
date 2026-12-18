@@ -1,5 +1,6 @@
 extends RefCounted
 ## Per-device, non-account preferences. No Plex credentials or cache data.
+const RetroTheme = preload("res://scripts/retro_theme.gd")
 const PATH := "user://retro_rental_settings.cfg"
 const DEFAULTS := {"graphics": "balanced", "fps": 0, "walk": 1.0, "look": 1.0,
 	"invert_y": false, "cover_resolution": 128, "distance": 220, "shadows": "preset",
@@ -7,8 +8,9 @@ const DEFAULTS := {"graphics": "balanced", "fps": 0, "walk": 1.0, "look": 1.0,
 	"retries": 3, "timeout": 10, "artwork": "standard", "rack_fill": 40, "sort": "title",
 	"departments": "collections and genres", "store_music": "off", "quality": "auto", "autoplay": true,
 	"audio_language": "automatic", "subtitle_language": "off", "subtitle_size": "normal",
-	"subtitle_color": "white", "subtitle_position": "lower"}
+	"subtitle_color": "white", "subtitle_position": "lower", "primary_color": "blue", "alternate_color": "gold"}
 const GROUPS := {
+	"Appearance": ["primary_color", "alternate_color"],
 	"Graphics & performance": ["graphics", "fps", "cover_resolution", "distance", "shadows", "msaa", "lighting"],
 	"Navigation": ["walk", "look", "invert_y"],
 	"Network & artwork": ["download_workers", "display_workers", "background_workers", "retries", "timeout", "artwork", "cache_budget_mb"],
@@ -16,6 +18,7 @@ const GROUPS := {
 	"Store atmosphere": ["store_music"],
 	"Playback": ["quality", "autoplay", "audio_language", "subtitle_language", "subtitle_size", "subtitle_color", "subtitle_position"]}
 const OPTIONS := {
+	"primary_color": RetroTheme.PRIMARY_OPTIONS, "alternate_color": RetroTheme.ALTERNATE_OPTIONS,
 	"graphics": ["performance", "balanced", "quality"], "fps": [0, 30, 60, 120],
 	"walk": [0.65, 1.0, 1.35], "look": [0.65, 1.0, 1.35], "invert_y": [false, true],
 	"cover_resolution": [96, 128, 192], "distance": [60, 120, 220],
@@ -31,7 +34,7 @@ const OPTIONS := {
 	"subtitle_language": ["off", "automatic", "en", "es", "fr", "de", "ja"],
 	"subtitle_size": ["small", "normal", "large"], "subtitle_color": ["white", "yellow"],
 	"subtitle_position": ["lower", "raised"]}
-const LABELS := {"graphics": "Graphics preset", "fps": "Frame rate limit", "walk": "Walking speed", "look": "Look sensitivity",
+const LABELS := {"primary_color": "Primary color", "alternate_color": "Alternate color", "graphics": "Graphics preset", "fps": "Frame rate limit", "walk": "Walking speed", "look": "Look sensitivity",
 	"invert_y": "Invert vertical look", "cover_resolution": "Shelf texture resolution (next load)", "distance": "View distance",
 	"shadows": "Rack contact shadows", "msaa": "Multisample anti-aliasing", "lighting": "Store lighting",
 	"cache_budget_mb": "Artwork cache limit (trim on exit)", "download_workers": "Artwork download maximum",

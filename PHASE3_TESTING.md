@@ -85,3 +85,14 @@ playback, Plex connection, store controls, and download settings are unchanged.
   verify library loading. Test playback separately.
 - If a server is unreachable, confirm its error is shown without needing to
   sign in again. Press Back and verify your existing store still opens.
+
+
+## Custom store colors
+- In **Settings → Appearance**, use the remote's D-pad and Select (or tap)
+  to pick a **Primary color** and an **Alternate color** independently.
+- Compare the draft swatches, then choose **Save & return**. Check the title
+  menu, 3D signs and trim, details, and shelf highlight. Poster art, genre
+  markers and the guide route should keep their original colors.
+- Relaunch to verify the saved pair persists. Cancel should leave the theme
+  alone, and **Blue** and **Gold** restore the classic look without changing
+  other settings.

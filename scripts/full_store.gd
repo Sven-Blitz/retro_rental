@@ -188,7 +188,7 @@ func _box(size: Vector3, position_value: Vector3, color: Color, unlit: bool = fa
 	var mesh := BoxMesh.new()
 	mesh.size = size
 	var material := StandardMaterial3D.new()
-	material.albedo_color = color
+	RetroTheme.paint(material, "albedo_color", color)
 	if unlit:
 		material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	mesh.material = material
@@ -374,7 +374,7 @@ func show_catalog(sections: Array) -> void:
 	endcaps.transform_format = MultiMesh.TRANSFORM_3D
 	var end_mesh := _tapered_endcap()
 	var end_material := StandardMaterial3D.new()
-	end_material.albedo_color = Color("244a80")
+	RetroTheme.paint(end_material, "albedo_color", Color("244a80"))
 	end_mesh.surface_set_material(0, end_material)
 	endcaps.mesh = end_mesh
 	endcaps.instance_count = rack_count * 2
@@ -668,11 +668,11 @@ func _update_info() -> void:
 	var desired := pool_keys.find(selected_bay * SLOTS_PER_BAY + selected_slot) if browsing and not back_selected else -1
 	if highlighted_case != desired:
 		if highlighted_case >= 0 and highlighted_case < cases.size():
-			(cases[highlighted_case].material_override as StandardMaterial3D).albedo_color = Color("263d78")
+			RetroTheme.paint(cases[highlighted_case].material_override, "albedo_color", Color("263d78"))
 			cases[highlighted_case].scale = Vector3.ONE
 		highlighted_case = desired
 		if highlighted_case >= 0:
-			(cases[highlighted_case].material_override as StandardMaterial3D).albedo_color = Color("efbd56")
+			RetroTheme.paint(cases[highlighted_case].material_override, "albedo_color", RetroTheme.GOLD)
 			cases[highlighted_case].scale = Vector3(1.08, 1.08, 1)
 	if is_instance_valid(lobby_highlight):
 		lobby_highlight.hide()
@@ -825,7 +825,7 @@ func _ensure_cover_slots(count: int) -> void:
 		var body := MeshInstance3D.new()
 		body.mesh = case_body_mesh
 		var mat := StandardMaterial3D.new()
-		mat.albedo_color = Color("263d78")
+		RetroTheme.paint(mat, "albedo_color", Color("263d78"))
 		body.material_override = mat
 		add_child(body)
 		cases.append(body)
@@ -877,7 +877,7 @@ func _repeat_fixture(size: Vector3, positions: Array[Vector3], color: Color, unl
 	var mesh := BoxMesh.new()
 	mesh.size = size
 	var material := StandardMaterial3D.new()
-	material.albedo_color = color
+	RetroTheme.paint(material, "albedo_color", color)
 	material.roughness = 0.85
 	if unlit:
 		material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
@@ -971,7 +971,7 @@ func _add_lobby_details() -> void:
 func _add_store_lighting() -> void:
 	var environment := Environment.new()
 	environment.background_mode = Environment.BG_COLOR
-	environment.background_color = Color("142541")
+	RetroTheme.paint(environment, "background_color", Color("142541"))
 	environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	environment.ambient_light_color = Color("fff1dc")
 	environment.ambient_light_energy = 0.78 * lighting_multiplier
@@ -1019,7 +1019,7 @@ func _wall_fixture(size: Vector3, location: Vector3, yaw: float, color: Color) -
 	var mesh := BoxMesh.new()
 	mesh.size = size
 	var material := StandardMaterial3D.new()
-	material.albedo_color = color
+	RetroTheme.paint(material, "albedo_color", color)
 	if color == Color("c8c1b1") or color == Color("eee5d4"):
 		material = StoreSurfaces.material("maple", Vector2(3.8, 2.0) if size.y > 1.0 else Vector2(3.8, 0.65))
 	mesh.material = material
@@ -1072,7 +1072,7 @@ func _build_featured_posters() -> void:
 		mesh.size = Vector2(2.2, 3.3)
 		var material := StandardMaterial3D.new()
 		material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		material.albedo_color = Color("244a80")
+		RetroTheme.paint(material, "albedo_color", Color("244a80"))
 		var poster := MeshInstance3D.new()
 		poster.mesh = mesh
 		poster.material_override = material
@@ -1260,7 +1260,7 @@ func _build_lobby_highlight() -> void:
 	lobby_highlight = Node3D.new()
 	geometry.add_child(lobby_highlight)
 	var gold := StandardMaterial3D.new()
-	gold.albedo_color = Color("ffda74")
+	RetroTheme.paint(gold, "albedo_color", Color("ffda74"))
 	gold.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	for edge in range(4):
 		var bar := MeshInstance3D.new()

@@ -13,11 +13,14 @@ var apply_button: Button
 var reset_button: Button
 var cancel_button: Button
 var panel: PanelContainer
+var preview_surface: StyleBoxFlat
+var preview_accent: StyleBoxFlat
+var preview_label: Label
 
 func _ready() -> void:
 	layer = 4
 	var background := ColorRect.new()
-	background.color = Color(0.025, 0.045, 0.08, 0.94)
+	RetroTheme.paint(background, "color", Color(0.025, 0.045, 0.08, 0.94))
 	add_child(background)
 	background.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	var center := CenterContainer.new()
@@ -39,7 +42,7 @@ func _ready() -> void:
 	header.add_child(heading)
 	content.add_child(header)
 	var hint := Label.new()
-	hint.text = "Select a setting to cycle through its options. Changes apply on save."
+	hint.text = "Select to cycle. On either color choice, press Right to jump to Save & return."
 	hint.add_theme_font_size_override("font_size", 18)
 	hint.add_theme_color_override("font_color", RetroTheme.MUTED)
 	content.add_child(hint)
@@ -56,7 +59,7 @@ func _ready() -> void:
 	for group in DeviceSettings.GROUPS:
 		var group_label := Label.new()
 		group_label.text = group
-		group_label.add_theme_color_override("font_color", RetroTheme.GOLD)
+		RetroTheme.ink(group_label, "font_color", RetroTheme.GOLD)
 		rows.add_child(group_label)
 		for key in DeviceSettings.GROUPS[group]:
 			_add_choice(rows, key, DeviceSettings.LABELS[key], DeviceSettings.OPTIONS[key])
@@ -66,6 +69,8 @@ func _ready() -> void:
 				description.add_theme_font_size_override("font_size", 16)
 				description.add_theme_color_override("font_color", RetroTheme.MUTED)
 				rows.add_child(description)
+		if group == "Appearance":
+			_add_color_preview(rows)
 	error_label = Label.new()
 	error_label.add_theme_color_override("font_color", Color("ffb08c"))
 	error_label.add_theme_font_size_override("font_size", 17)
@@ -98,7 +103,39 @@ func _ready() -> void:
 	cancel_button.focus_neighbor_left = cancel_button.get_path_to(reset_button)
 	cancel_button.focus_neighbor_right = cancel_button.get_path_to(apply_button)
 	apply_button.focus_neighbor_left = apply_button.get_path_to(cancel_button)
+	for key in ["primary_color", "alternate_color"]:
+		var button: Button = choices[key]
+		button.focus_neighbor_right = button.get_path_to(apply_button)
 	visible = false
+
+func _add_color_preview(parent: VBoxContainer) -> void:
+	var preview := PanelContainer.new()
+	preview_surface = StyleBoxFlat.new()
+	preview_surface.set_corner_radius_all(8)
+	preview_surface.set_border_width_all(2)
+	preview_surface.content_margin_left = 16
+	preview_surface.content_margin_right = 16
+	preview_surface.content_margin_top = 7
+	preview_surface.content_margin_bottom = 7
+	preview.add_theme_stylebox_override("panel", preview_surface)
+	parent.add_child(preview)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 12)
+	preview.add_child(row)
+	var caption := Label.new()
+	caption.text = "Color preview"
+	caption.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	caption.add_theme_color_override("font_color", RetroTheme.CREAM)
+	row.add_child(caption)
+	var chip := PanelContainer.new()
+	chip.custom_minimum_size.x = 190
+	preview_accent = StyleBoxFlat.new()
+	preview_accent.set_corner_radius_all(6)
+	chip.add_theme_stylebox_override("panel", preview_accent)
+	row.add_child(chip)
+	preview_label = Label.new()
+	preview_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	chip.add_child(preview_label)
 
 func _button(caption: String, action: Callable, primary: bool = false) -> Button:
 	var button := Button.new()
@@ -129,7 +166,7 @@ func open(values: Dictionary) -> void:
 	error_label.hide()
 	_refresh()
 	visible = true
-	choices["graphics"].grab_focus()
+	choices["primary_color"].grab_focus()
 
 func _cycle(key: String, options: Array) -> void:
 	var index := options.find(draft[key])
@@ -154,6 +191,13 @@ func _speed_label(value: float) -> String:
 	return "Normal"
 
 func _refresh() -> void:
+	var primary: Color = RetroTheme.PRIMARY_COLORS[draft["primary_color"]]
+	var alternate: Color = RetroTheme.ALTERNATE_COLORS[draft["alternate_color"]]
+	preview_surface.bg_color = primary
+	preview_surface.border_color = alternate
+	preview_accent.bg_color = alternate
+	preview_label.text = str(draft["alternate_color"]).capitalize()
+	preview_label.add_theme_color_override("font_color", primary)
 	choices["graphics"].text = str(draft["graphics"]).capitalize() + "  ›"
 	match draft["graphics"]:
 		"performance":

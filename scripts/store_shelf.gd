@@ -36,7 +36,7 @@ func _ready() -> void:
 	store_camera.fov = 68.0
 	var environment := Environment.new()
 	environment.background_mode = Environment.BG_COLOR
-	environment.background_color = RetroTheme.NAVY
+	RetroTheme.paint(environment, "background_color", RetroTheme.NAVY)
 	environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	environment.ambient_light_color = Color("fff1dc")
 	environment.ambient_light_energy = 0.75
@@ -159,7 +159,7 @@ func _box(size: Vector3, position_value: Vector3, color: Color) -> MeshInstance3
 	var mesh := BoxMesh.new()
 	mesh.size = size
 	var material := StandardMaterial3D.new()
-	material.albedo_color = color
+	RetroTheme.paint(material, "albedo_color", color)
 	mesh.material = material
 	instance.mesh = mesh
 	instance.position = position_value
