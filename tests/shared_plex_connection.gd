@@ -68,11 +68,29 @@ func run() -> void:
 	plex.cancel_server_selection()
 	await get_tree().process_frame
 	await get_tree().process_frame
-	assert(plex.calls.size() == 1 and failures.size() == 2, "Backing out must cancel the pending selection")
+	assert(plex.calls.size() == 2 and failures.size() == 2, "Backing out must cancel pending checks without starting Relay")
 	plex.requests[LEGACY_DISCOVERY] = plex.requests[DISCOVERY].duplicate(true)
 	plex.requests[LEGACY_DISCOVERY][1][0]["accessToken"] = "rotated-fixture-token"
 	plex.requests[DISCOVERY] = [false, null, 503]
 	var refreshed: bool = await plex.refresh_server_routes()
 	assert(refreshed and plex.servers[0]["token"] == "rotated-fixture-token" and plex.server_token == "fixture-shared-token", "Refreshing routes must retain the active session and use the alternate resource service")
+	# A local-only IP that stalls must not block a usable remote route.
+	var local := "https://local.example:32400" + LIBRARIES
+	var direct := "https://direct.example" + LIBRARIES
+	plex.delays[local] = 1.4
+	plex.requests[direct] = [true, {"MediaContainer": {"Directory": []}}, 200]
+	var started := Time.get_ticks_msec()
+	await plex.select_server(0)
+	assert(plex.server_url == "https://direct.example" and Time.get_ticks_msec() - started < 1200, "Slow local route blocked secure direct access")
+	# If underlying requests never finish before the deadline, fail visibly.
+	plex.delays[direct] = 1.4
+	plex.delays["https://relay.example" + LIBRARIES] = 1.4
+	plex.connection_budget_seconds = 0.20
+	started = Time.get_ticks_msec()
+	await plex.select_server(0)
+	assert(failures.size() == 3 and "Local: timed out" in failures[2] and "Remote: timed out" in failures[2] and Time.get_ticks_msec() - started < 1200, "Selection must finish even if transport callbacks stall")
+	# Let canceled fixture requests finish before freeing the fake transport.
+	await get_tree().create_timer(1.5).timeout
+	assert(failures.size() == 3 and plex.server_url == "https://direct.example", "Late callbacks must not modify the active server")
 	plex.queue_free()
 	print("RETRO_RENTAL_SHARED_PLEX_OK")

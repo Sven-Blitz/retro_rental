@@ -51,6 +51,7 @@ var cache = preload("res://scripts/plex_cache.gd").new()
 var account_id := ""
 var preferred_server := ""
 var selection_generation := 0
+var connection_budget_seconds := 12.0
 var pending_library_probe: Array = []
 var library_sections_path := "/library/sections"
 var storage_warning := ""
@@ -89,9 +90,9 @@ func _headers(auth: String = "") -> PackedStringArray:
 		h.append("X-Plex-Token: " + auth)
 	return h
 
-func _request(url: String, method: HTTPClient.Method, auth: String = "") -> Array:
+func _request(url: String, method: HTTPClient.Method, auth: String = "", timeout_override: float = 0.0) -> Array:
 	var req := HTTPRequest.new()
-	req.timeout = http_timeout
+	req.timeout = timeout_override if timeout_override > 0.0 else http_timeout
 	req.max_redirects = 0
 	add_child(req)
 	var err := req.request(url, _headers(auth), method)
@@ -300,6 +301,46 @@ func _secure_connections(connections) -> Array:
 func cancel_server_selection() -> void:
 	selection_generation += 1
 
+func _selection_current(run: int, selection: int) -> bool:
+	return run == generation and selection == selection_generation
+
+func _probe_library(state: Dictionary, access: String, run: int, selection: int, deadline: int) -> void:
+	var base: String = state["uri"]
+	var path := "/library/sections"
+	var allowance := clampf(float(deadline - Time.get_ticks_msec()) / 1000.0, 0.1, 8.0)
+	var reply := await _request(base + path, HTTPClient.METHOD_GET, access, allowance)
+	if not _selection_current(run, selection):
+		return
+	var redirected: bool = reply[2] in REDIRECT_CODES or (reply.size() > 3 and reply[3] == HTTPRequest.RESULT_REDIRECT_LIMIT_REACHED)
+	var remaining := float(deadline - Time.get_ticks_msec()) / 1000.0
+	if redirected and remaining >= 0.15:
+		# Retry the known path on the same secure origin, not the Location header.
+		path += "/"
+		reply = await _request(base + path, HTTPClient.METHOD_GET, access, minf(remaining, 8.0))
+		if not _selection_current(run, selection):
+			return
+	state["path"] = path
+	state["reply"] = reply
+	state["finished_at"] = Time.get_ticks_msec()
+
+func _is_library_reply(reply: Array) -> bool:
+	return not reply.is_empty() and reply[0] and reply[1] is Dictionary and reply[1].get("MediaContainer") is Dictionary
+
+func _activate_server(server: Dictionary, probe: Dictionary) -> void:
+	server_url = probe["uri"]
+	server_token = server["token"]
+	library_sections_path = probe["path"]
+	var account_scope := account_id if not account_id.is_empty() else token.sha256_text()
+	var server_scope := str(server["id"]) if not str(server["id"]).is_empty() else server_url
+	cache.configure(account_scope + ":" + server_scope)
+	var vault = _vault()
+	storage_warning = ""
+	if vault == null or str(server["id"]).is_empty() or not vault.saveSession(token, str(server["id"])):
+		storage_warning = "Could not save this session securely; a previously saved session may be restored next time."
+	preferred_server = ""
+	pending_library_probe = probe["reply"]
+	connected.emit(server["name"])
+
 func select_server(index: int) -> void:
 	if index < 0 or index >= servers.size():
 		return
@@ -308,53 +349,68 @@ func select_server(index: int) -> void:
 	var run := generation
 	var server: Dictionary = servers[index]
 	var access: String = server["token"]
-	var route_errors := {}
-	var route_names := ["Local", "Remote", "Relay"]
-	message.emit("Testing secure connections to " + server["name"] + "…")
+	var started := Time.get_ticks_msec()
+	var deadline := started + int(connection_budget_seconds * 1000.0)
+	var probes: Array[Dictionary] = []
+	var count_by_rank := [0, 0, 0]
 	if not access.is_empty():
 		for connection in server["connections"]:
-			# Test the actual library endpoint with the server-scoped token. A
-			# shared account need not have access to a server's landing page.
-			var base: String = connection["uri"]
-			var library_path := "/library/sections"
-			var reply := await _request(base + library_path, HTTPClient.METHOD_GET, access)
-			if run != generation or selection != selection_generation:
+			var rank: int = connection["rank"]
+			if count_by_rank[rank] >= 4:
+				continue
+			count_by_rank[rank] += 1
+			probes.append({"uri": connection["uri"], "rank": rank, "reply": [], "finished_at": 0, "launched": false})
+	message.emit("Testing secure connections to " + server["name"] + "…")
+	var last_finished := -1
+	while not probes.is_empty():
+		var now := Time.get_ticks_msec()
+		var finished := 0
+		var best: Dictionary = {}
+		var pending_rank := 3
+		for probe in probes:
+			# Hedge with Relay only if the direct checks have not succeeded yet.
+			if not probe["launched"] and (probe["rank"] != 2 or (best.is_empty() and (now - started >= 800 or finished == count_by_rank[0] + count_by_rank[1]))) and now < deadline:
+				probe["launched"] = true
+				_probe_library(probe, access, run, selection, deadline)
+			var reply: Array = probe["reply"]
+			if reply.is_empty():
+				pending_rank = mini(pending_rank, probe["rank"])
+				continue
+			finished += 1
+			if best.is_empty() and _is_library_reply(reply):
+				best = probe
+		if not best.is_empty():
+			var grace := 750 if best["rank"] == 2 else 250
+			if pending_rank >= best["rank"] or now - int(best["finished_at"]) >= grace or now >= deadline:
+				cancel_server_selection()
+				_activate_server(server, best)
 				return
-			if reply[2] in REDIRECT_CODES or (reply.size() > 3 and reply[3] == HTTPRequest.RESULT_REDIRECT_LIMIT_REACHED):
-				# Some reverse proxies normalize the trailing slash. Retry only
-				# this known path on the advertised HTTPS origin, never Location.
-				library_path += "/"
-				reply = await _request(base + library_path, HTTPClient.METHOD_GET, access)
-				if run != generation or selection != selection_generation:
-					return
-			if reply[0] and reply[1] is Dictionary and reply[1].get("MediaContainer") is Dictionary:
-				server_url = base
-				server_token = access
-				library_sections_path = library_path
-				var account_scope := account_id if not account_id.is_empty() else token.sha256_text()
-				var server_scope := str(server["id"]) if not str(server["id"]).is_empty() else server_url
-				cache.configure(account_scope + ":" + server_scope)
-				var vault = _vault()
-				storage_warning = ""
-				if vault == null or str(server["id"]).is_empty() or not vault.saveSession(token, str(server["id"])):
-					storage_warning = "Could not save this session securely; a previously saved session may be restored next time."
-				preferred_server = ""
-				pending_library_probe = reply
-				connected.emit(server["name"])
-				return
-			var route: String = route_names[connection["rank"]]
-			var failure := _route_failure(reply)
-			var errors: Array = route_errors.get(route, [])
-			if not failure in errors:
-				errors.append(failure)
-			route_errors[route] = errors
+		if finished == probes.size() or now >= deadline:
+			break
+		if finished != last_finished:
+			last_finished = finished
+			message.emit("Testing secure connections to %s…\n%d of %d routes checked. Up to %d seconds." % [server["name"], finished, probes.size(), ceili(connection_budget_seconds)])
+		await get_tree().process_frame
+		if not _selection_current(run, selection):
+			return
+	cancel_server_selection()
 	preferred_server = ""
 	var reason := ""
 	if access.is_empty():
 		reason = "Plex didn't give Retro Rental a server access token."
-	elif server["connections"].is_empty():
+	elif probes.is_empty():
 		reason = "Plex didn't advertise an HTTPS route for this server."
 	else:
+		var route_errors := {}
+		var route_names := ["Local", "Remote", "Relay"]
+		for probe in probes:
+			var route: String = route_names[probe["rank"]]
+			var reply: Array = probe["reply"]
+			var failure := "timed out" if reply.is_empty() else _route_failure(reply)
+			var errors: Array = route_errors.get(route, [])
+			if not failure in errors:
+				errors.append(failure)
+			route_errors[route] = errors
 		var summary := PackedStringArray()
 		for route in route_names:
 			if route_errors.has(route):

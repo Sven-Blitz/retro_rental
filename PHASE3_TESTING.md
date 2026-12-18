@@ -100,3 +100,6 @@ playback, Plex connection, store controls, and download settings are unchanged.
 - Use **Refresh server list** before retrying if server routes changed since
   launch. If it still fails, capture the Local / Remote / Relay error lines.
   They should show error types, not addresses or tokens.
+- If Plex advertises an unreachable local IP, a working remote route should
+  still open. If none works, the app should return an error in around 12 seconds.
+  Back cancels the attempt without replacing your previously connected server.

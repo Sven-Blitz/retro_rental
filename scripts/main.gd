@@ -1478,7 +1478,8 @@ func _logout() -> void:
 func _plex_message(text: String) -> void:
 	plex_text.text = text
 	if text.begins_with("Testing secure connections"):
-		_clear_plex_list()
+		if plex_list.get_child_count() > 0:
+			_clear_plex_list()
 		return
 	if load_phase == "reconnect":
 		if text.begins_with("Restoring") or text.begins_with("Finding") or text.begins_with("Testing"):
