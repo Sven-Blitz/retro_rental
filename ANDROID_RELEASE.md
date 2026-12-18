@@ -97,6 +97,25 @@ builds and the certificate comparison. Review changes to workflows before
 running signed builds; only trusted contributors should have write access.
 Never commit the keystore, password, Base64 or signed export credentials.
 
+## Direct public APK downloads
+
+Each successful, verified non-debug release build on `phase-2-plex` is
+automatically published to [GitHub Releases](https://github.com/Sven-Blitz/retro_rental/releases).
+Bookmark the permanent download URL:
+
+https://github.com/Sven-Blitz/retro_rental/releases/latest/download/retro-rental.apk
+
+No ZIP extraction is needed when using the release link. Every version has a
+separate tag (`v0.4.N`), APK and SHA256SUMS.txt; existing releases are kept
+unchanged. Debug APKs, failed verification, PR builds and builds that explicitly
+allow a signing-key change are not automatically published. The publishing job
+has repository contents write permission, but no signing secrets. Normal
+builds retain their existing read-only permissions.
+
+The public APK is suitable for sideload testing; CI verification is not a
+substitute for device testing or a Play Store review. Actions artifacts
+remain available temporarily for diagnostics.
+
 ## Build from your phone
 
 1. Open https://github.com/Sven-Blitz/retro_rental/actions/workflows/android.yml
@@ -110,9 +129,11 @@ Never commit the keystore, password, Base64 or signed export credentials.
    `gh workflow run android.yml --ref phase-2-plex -f build_type=release -f allow_signing_key_change=true`.
    For builds after an intentional key change, leave the override on for
    release runs until the legacy-certificate baseline is deliberately updated.
-4. Wait for verification, then download the verified `retro-rental-release-N`
-   artifact. Extract `retro-rental.apk` on the phone. Use Bugjaeger to install
-   it on the Shield over your trusted home network. Choose Update, not uninstall.
+4. Wait for verification and the Publish verified release APK job. Download
+   `retro-rental.apk` directly from the latest release link above (or choose
+   a specific version in Releases). Use Bugjaeger to install it on the Shield
+   over your trusted home network. Choose Update, not uninstall. If publication
+   is intentionally skipped, the verified Actions artifact remains available.
 5. A debug build can be selected in the manual workflow when offered, or
    requested with `gh workflow run android.yml --ref phase-2-plex -f build_type=debug`.
    It uses the original beta key. Debug APKs with a different key from the
