@@ -222,8 +222,6 @@ func _refresh() -> void:
 				caption += " (slightly sharper)"
 		elif key == "cache_budget_mb":
 			caption = "Unlimited" if value == 0 else "%d MB" % value
-		elif key == "msaa":
-			caption = "Off" if value == 0 else "%dx" % value
 		elif key in ["audio_language", "subtitle_language"]:
 			caption = {"en": "English", "es": "Spanish", "fr": "French", "de": "German", "ja": "Japanese"}.get(value, caption)
 		choices[key].text = caption + "  ›"

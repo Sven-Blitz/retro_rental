@@ -514,9 +514,23 @@ func _test_device_settings() -> void:
 	assert(settings_panel.draft["graphics"] == "quality", "Graphics selection did not cycle")
 	settings_panel._reset()
 	assert(settings_panel.draft == DeviceSettings.DEFAULTS, "Reset did not restore defaults")
-	var values := {"graphics": "performance", "fps": 30, "walk": 0.65, "look": 1.35}
+	# Simulate upgrading over a file written by a beta that exposed 2x/4x MSAA.
+	var legacy := ConfigFile.new()
+	legacy.set_value("device", "msaa", 4)
+	legacy.set_value("device", "cover_resolution", 140)
+	legacy.set_value("device", "primary_color", "forest")
+	assert(legacy.save(settings_path) == OK, "Could not create legacy settings fixture")
+	var upgraded := DeviceSettings.load_preferences(settings_path)
+	assert(not upgraded.has("msaa") and upgraded["cover_resolution"] == 140 and upgraded["primary_color"] == "forest", "Legacy MSAA should be ignored without losing other settings")
+	assert(not settings_panel.choices.has("msaa"), "Settings still expose the unsafe MSAA switch")
+	assert(get_viewport().msaa_3d == Viewport.MSAA_DISABLED, "MSAA must remain disabled during startup")
+	var values := {"graphics": "performance", "fps": 30, "walk": 0.65, "look": 1.35, "msaa": 2}
 	_save_settings(values)
 	assert(DeviceSettings.load_preferences(settings_path) == DeviceSettings.validate(values), "Preferences did not persist")
+	legacy.clear()
+	assert(legacy.load(settings_path) == OK and not legacy.has_section_key("device", "msaa"), "Saving preferences must not restore legacy MSAA")
+	assert(get_viewport().msaa_3d == Viewport.MSAA_DISABLED, "Saving settings must not enable MSAA")
+	print("RETRO_RENTAL_MSAA_SAFE_UPGRADE_OK")
 	assert(not settings_panel.visible and nav.enabled and full_store.overlay.visible, "Saving did not resume walking")
 	assert(not shadow.visible and is_equal_approx(get_viewport().scaling_3d_scale, 0.75) and Engine.max_fps == 30, "Performance preset did not apply")
 	assert(full_store.geometry.get_child(0) == original_geometry and full_store.camera.position == original_position, "Settings rebuilt the store or moved the camera")
@@ -1027,7 +1041,6 @@ func _apply_device_preferences() -> void:
 	get_viewport().scaling_3d_scale = float(DeviceSettings.RENDER_SCALE[graphics])
 	Engine.max_fps = int(device_preferences["fps"])
 	full_store.set_contact_shadows_enabled(device_preferences["shadows"] == "on" or (device_preferences["shadows"] == "preset" and graphics != "performance"))
-	get_viewport().msaa_3d = {0: Viewport.MSAA_DISABLED, 2: Viewport.MSAA_2X, 4: Viewport.MSAA_4X}[device_preferences["msaa"]]
 	full_store.camera.far = float(device_preferences["distance"])
 	full_store.cover_resolution = int(device_preferences["cover_resolution"])
 	full_store.rack_fill = int(device_preferences["rack_fill"])

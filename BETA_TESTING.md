@@ -24,8 +24,10 @@ storage. Settings are also available from the store's settings control.
 - Formats: H.264, HEVC, 4K/HDR, stereo, multichannel, receiver/passthrough.
   Hardware and server compatibility are not guaranteed.
 - Settings: change and cancel, persist after restart, reset defaults. Compare
-  graphics, FPS, shelf texture size, lighting, distance, shadows, MSAA, look
+  graphics, FPS, shelf texture size, lighting, distance, shadows, look
   and movement. Rebuild via Manage Plex for rack density/order/departments.
+- MSAA is disabled in the Android beta. Installing over an older build must
+  ignore previously saved MSAA settings without resetting other preferences.
 - Networking: default up to 50 artwork downloads, 45 store preparation workers,
   8 background workers, adaptive reductions/retry backoff; test with another
   Plex stream active, cold and warm cache.

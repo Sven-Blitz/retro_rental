@@ -4,14 +4,14 @@ const RetroTheme = preload("res://scripts/retro_theme.gd")
 const PATH := "user://retro_rental_settings.cfg"
 const DEFAULTS := {"graphics": "balanced", "fps": 0, "walk": 1.0, "look": 1.0,
 	"invert_y": false, "cover_resolution": 128, "distance": 220, "shadows": "preset",
-	"msaa": 0, "lighting": "standard", "cache_budget_mb": 0, "download_workers": 50, "display_workers": 45, "background_workers": 8,
+	"lighting": "standard", "cache_budget_mb": 0, "download_workers": 50, "display_workers": 45, "background_workers": 8,
 	"retries": 3, "timeout": 10, "artwork": "standard", "rack_fill": 40, "sort": "title",
 	"departments": "collections and genres", "store_music": "off", "quality": "auto", "autoplay": true,
 	"audio_language": "automatic", "subtitle_language": "off", "subtitle_size": "normal",
 	"subtitle_color": "white", "subtitle_position": "lower", "primary_color": "blue", "alternate_color": "gold"}
 const GROUPS := {
 	"Appearance": ["primary_color", "alternate_color"],
-	"Graphics & performance": ["graphics", "fps", "cover_resolution", "distance", "shadows", "msaa", "lighting"],
+	"Graphics & performance": ["graphics", "fps", "cover_resolution", "distance", "shadows", "lighting"],
 	"Navigation": ["walk", "look", "invert_y"],
 	"Network & artwork": ["download_workers", "display_workers", "background_workers", "retries", "timeout", "artwork", "cache_budget_mb"],
 	"Store layout (next store load)": ["rack_fill", "sort", "departments"],
@@ -22,7 +22,7 @@ const OPTIONS := {
 	"graphics": ["performance", "balanced", "quality"], "fps": [0, 30, 60, 120],
 	"walk": [0.65, 1.0, 1.35], "look": [0.65, 1.0, 1.35], "invert_y": [false, true],
 	"cover_resolution": [96, 128, 140, 192], "distance": [60, 120, 220],
-	"shadows": ["preset", "on", "off"], "msaa": [0, 2, 4], "lighting": ["dim", "standard", "bright"],
+	"shadows": ["preset", "on", "off"], "lighting": ["dim", "standard", "bright"],
 	"cache_budget_mb": [0, 512, 1024, 2048, 4096],
 	"download_workers": [20, 30, 50, 70, 100], "display_workers": [16, 32, 45, 60],
 	"background_workers": [4, 8, 12], "retries": [1, 3, 5], "timeout": [10, 20, 30],
@@ -36,7 +36,7 @@ const OPTIONS := {
 	"subtitle_position": ["lower", "raised"]}
 const LABELS := {"primary_color": "Primary color", "alternate_color": "Alternate color", "graphics": "Graphics preset", "fps": "Frame rate limit", "walk": "Walking speed", "look": "Look sensitivity",
 	"invert_y": "Invert vertical look", "cover_resolution": "Shelf texture resolution (next load)", "distance": "View distance",
-	"shadows": "Rack contact shadows", "msaa": "Multisample anti-aliasing", "lighting": "Store lighting",
+	"shadows": "Rack contact shadows", "lighting": "Store lighting",
 	"cache_budget_mb": "Artwork cache limit (trim on exit)", "download_workers": "Artwork download maximum",
 	"display_workers": "Store preparation workers", "background_workers": "Background workers", "retries": "Artwork retries",
 	"timeout": "Network timeout", "artwork": "Quality of new artwork downloads", "rack_fill": "Titles per rack face",
@@ -59,6 +59,8 @@ static func validate(values: Dictionary) -> Dictionary:
 			result[key] = float(value)
 	return result
 
+# Read only supported keys. Legacy MSAA values are deliberately ignored,
+# including on the first launch after an in-place upgrade.
 static func load_preferences(path: String = PATH) -> Dictionary:
 	var config := ConfigFile.new()
 	if config.load(path) != OK:
