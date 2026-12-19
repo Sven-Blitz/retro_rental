@@ -502,7 +502,7 @@ func _ready() -> void:
 		assert(not plex_panel.visible, "Plex interface did not close")
 		await _test_compact_wire_racks()
 		_test_compact_rack_cutoff()
-	_test_compact_rack_spacing()
+		_test_compact_rack_spacing()
 		await _test_store_entry_and_layout()
 		print("RETRO_RENTAL_SMOKE_OK")
 		get_tree().quit(0)
