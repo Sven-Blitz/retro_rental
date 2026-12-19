@@ -1,6 +1,6 @@
 # Signed Android release builds
 
-The active application branch is `phase-2-plex`, not the older Phase 1 on main.
+Signed releases are built and published from `main`. Pull requests build without publishing.
 The Android package ID stays `com.svenblitz.retrorental` and Android TV, ARM64,
 32-bit ARM, x86_64 and the native Media3/vault plugin remain enabled.
 
@@ -99,7 +99,7 @@ Never commit the keystore, password, Base64 or signed export credentials.
 
 ## Direct public APK downloads
 
-Each successful, verified non-debug release build on `phase-2-plex` is
+Each successful, verified non-debug release build on `main` is
 automatically published to [GitHub Releases](https://github.com/Sven-Blitz/retro_rental/releases).
 Bookmark the permanent download URL:
 
@@ -120,13 +120,13 @@ remain available temporarily for diagnostics.
 
 1. Open https://github.com/Sven-Blitz/retro_rental/actions/workflows/android.yml
    in a browser signed in to the repository. The workflow may still display
-   the old name from main; choose Run workflow and select `phase-2-plex`.
+   the workflow name may vary in older runs; choose Run workflow and select `main`.
 2. Choose `release` if a build_type selector appears. A manual run on that
    branch defaults to release, as do normal pushes to the active branch.
 3. Keep allow_signing_key_change off for an in-place update. Only enable it
    if intentionally migrating to a different key. If the UI does not show it,
    dispatch from GitHub CLI on a trusted PC:
-   `gh workflow run android.yml --ref phase-2-plex -f build_type=release -f allow_signing_key_change=true`.
+   `gh workflow run android.yml --ref main -f build_type=release -f allow_signing_key_change=true`.
    For builds after an intentional key change, leave the override on for
    release runs until the legacy-certificate baseline is deliberately updated.
 4. Wait for verification and the Publish verified release APK job. Download
@@ -135,7 +135,7 @@ remain available temporarily for diagnostics.
    over your trusted home network. Choose Update, not uninstall. If publication
    is intentionally skipped, the verified Actions artifact remains available.
 5. A debug build can be selected in the manual workflow when offered, or
-   requested with `gh workflow run android.yml --ref phase-2-plex -f build_type=debug`.
+   requested with `gh workflow run android.yml --ref main -f build_type=debug`.
    It uses the original beta key. Debug APKs with a different key from the
    installed release cannot be installed over it. PRs run import/startup and
    native playback helper tests without accessing signing credentials.
