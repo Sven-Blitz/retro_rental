@@ -104,7 +104,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          for suite in alternate_server_smoke source_picker_smoke plex_multi_server plex_pin_retry; do
+          for suite in alternate_server_smoke source_picker_smoke plex_multi_server plex_pin_retry plex_inventory_workers; do
             timeout 60 godot --headless --path . --script "res://tests/$suite.gd" 2>&1 | tee "build/$suite.log"
             if grep -E 'SCRIPT ERROR:|Parse Error:|ERROR:' "build/$suite.log"; then exit 1; fi
           done
@@ -112,6 +112,7 @@ jobs:
           grep -q RETRO_RENTAL_SOURCE_PICKER_OK build/source_picker_smoke.log
           grep -q RETRO_RENTAL_MULTI_PLEX_OK build/plex_multi_server.log
           grep -q RETRO_RENTAL_PLEX_PIN_RETRY_OK build/plex_pin_retry.log
+          grep -q RETRO_RENTAL_PLEX_INVENTORY_WORKERS_OK build/plex_inventory_workers.log
       - name: Export and verify isolated preview APK
         shell: bash
         run: |

@@ -33,7 +33,7 @@ For updates, install the new APK **over** the existing Retro Rental installation
 
 **Phases 1–3: foundation shipped.** Plex sign-in and playback, the 3D store and 2D directory, remote navigation, shared-server browsing, title search and shelf guidance, and appearance controls are in the app. The app is available for direct download.
 
-**Phase 4: store refresh and TV performance.** The new store, Plex multi-server browsing, and in-store Settings are here. Faster startup and further TV performance improvements are next. Roku development is paused.
+**Phase 4: store refresh and TV performance.** The new store, Plex multi-server browsing, and in-store Settings are here. Library loading adjusts to Plex response times. Faster repeat launches and further TV performance improvements are next. Roku development is paused.
 
 1. Measure Plex reconnect, catalog loading, artwork and shelf preparation, and time to first usable input on the Shield. The goal is a cached start under 10 seconds, not a measured result.
 2. Open from the saved catalog and artwork after validating the Plex session. Sync library changes in the background without forcing a full artwork refresh or leaving nearby shelves blank.
