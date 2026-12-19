@@ -8,7 +8,7 @@ It’s an independently built Android and Android TV app inspired by Halcyon’s
 
 ## What you can do today
 
-- **Walk the store or browse a 2D directory.** Explore a checkerboard lobby, teal and burgundy signs, and shelves of DVD cases. Smaller genres and collections have their own wire racks. Use a TV remote, touch controls, or a gamepad.
+- **Walk the store or browse a 2D directory.** Explore a checkerboard lobby, teal and burgundy signs, and shelves of DVD cases. Genres and collections with fewer than 10 titles use square wire racks with 18 slots across four sides and three rows. Unused slots stay empty. Use a TV remote, touch controls, or a gamepad.
 - **Find a title and follow directions to its shelf.** Search from Find a Movie or the Checkout desk. Directions are available from those search results, not from individual title pages.
 - **Watch and pick up where you left off.** Open movie and TV-series details, browse seasons and episodes, use Continue Watching or your rental queue, and resume playback. The Android player supports compatible audio and subtitle tracks, including subtitle search through Plex when available. Title pages can play trailers when Plex provides them.
 - **Browse multiple Plex servers together.** Select one or more servers your Plex account can access to fill a single store. Plex is the only supported media source.
