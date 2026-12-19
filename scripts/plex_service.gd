@@ -56,6 +56,9 @@ var pending_library_probe: Array = []
 var library_sections_path := "/library/sections"
 var storage_warning := ""
 const PAGE_SIZE := 40
+const PIN_ENDPOINT := "https://plex.tv/api/v2/pins"
+const PIN_POLL_SECONDS := 2.0
+const PIN_BACKOFF_MAX_SECONDS := 16.0
 const RESOURCE_PATH := "/api/v2/resources?includeHttps=1&includeRelay=1&includeIPv6=1"
 const REDIRECT_CODES := [301, 302, 303, 307, 308]
 
@@ -234,7 +237,18 @@ func _request(url: String, method: HTTPClient.Method, auth: String = "", timeout
 	req.queue_free()
 	var status: int = result[1]
 	if result[0] != HTTPRequest.RESULT_SUCCESS or status < 200 or status >= 300:
-		return [false, null, status, int(result[0])]
+		var retry_after := 0
+		if status == 429 or status == 503:
+			for header: String in result[2]:
+				var pair := header.split(":", true, 1)
+				if pair.size() == 2 and pair[0].strip_edges().to_lower() == "retry-after":
+					var seconds := pair[1].strip_edges()
+					# Accept numeric Retry-After; fall back to bounded backoff
+					# if the server supplies a date or an unrecognized value.
+					if seconds.is_valid_int():
+						retry_after = clampi(seconds.to_int(), 0, 900)
+					break
+		return [false, null, status, int(result[0]), retry_after]
 	var body := (result[3] as PackedByteArray).get_string_from_utf8()
 	var parsed := JSON.new()
 	return [true, parsed.data if not body.strip_edges().is_empty() and parsed.parse(body) == OK else null, status, HTTPRequest.RESULT_SUCCESS]
@@ -303,43 +317,106 @@ func forget_session() -> bool:
 	cancel()
 	return true
 
+func _pin_id(value: Variant) -> String:
+	# Godot parses JSON numbers as floats (e.g. 101.0). Plex expects
+	# an integer in the URL; never append ".0" or scientific notation.
+	if value is float:
+		if not is_finite(value) or value < 1.0 or value >= 9007199254740992.0 or value != floorf(value):
+			return ""
+		return str(int(value))
+	if value is int:
+		return str(value) if value > 0 else ""
+	if value is String and value.is_valid_int() and value.to_int() > 0 and str(value.to_int()) == value:
+		return value
+	return ""
+
+func _wait_for_pin_poll(seconds: float) -> void:
+	await get_tree().create_timer(seconds).timeout
+
+func _pin_poll_retryable(reply: Array) -> bool:
+	var status: int = reply[2]
+	if status in [408, 429, 500, 502, 503, 504]:
+		return true
+	if status != 0 or reply.size() < 4:
+		return false
+	return reply[3] in [
+		HTTPRequest.RESULT_CANT_CONNECT, HTTPRequest.RESULT_CANT_RESOLVE,
+		HTTPRequest.RESULT_CONNECTION_ERROR, HTTPRequest.RESULT_NO_RESPONSE,
+		HTTPRequest.RESULT_TIMEOUT, HTTPRequest.RESULT_REQUEST_FAILED,
+	]
+
 func start() -> void:
 	cancel()
 	var run := generation
 	message.emit("Requesting a Plex PIN…")
 	if "--smoke-test" in OS.get_cmdline_user_args():
 		return
-	var reply := await _request("https://plex.tv/api/v2/pins", HTTPClient.METHOD_POST)
+	var reply := await _request(PIN_ENDPOINT, HTTPClient.METHOD_POST)
 	if run != generation:
 		return
-	if not reply[0] or not reply[1] is Dictionary or not reply[1].has("id") or not reply[1].has("code"):
-		message.emit("Could not obtain a PIN. Check your network and retry.")
+	var pin := {}
+	if reply[0] and reply[1] is Dictionary:
+		pin = reply[1]
+	var id := _pin_id(pin.get("id"))
+	var code := str(pin.get("code", ""))
+	if id.is_empty() or code.is_empty():
+		message.emit("Could not obtain a Plex PIN (%s). Select Retry for a new code." % _route_failure(reply))
 		return
-	var pin: Dictionary = reply[1]
-	pin_ready.emit(str(pin["code"]))
-	var seconds: int = clampi(int(pin.get("expiresIn", 300)), 1, 900)
-	var end := Time.get_ticks_msec() + seconds * 1000
-	while Time.get_ticks_msec() < end:
-		await get_tree().create_timer(2.0).timeout
+	var ttl: int = clampi(int(pin.get("expiresIn", 300)), 1, 900)
+	var expires := Time.get_ticks_msec() + ttl * 1000
+	var poll_delay := PIN_POLL_SECONDS
+	var backoff := PIN_POLL_SECONDS
+	var last_temporary_error := ""
+	pin_ready.emit(code)
+	while run == generation and Time.get_ticks_msec() < expires:
+		var remaining := float(expires - Time.get_ticks_msec()) / 1000.0
+		await _wait_for_pin_poll(minf(poll_delay, remaining))
 		if run != generation:
 			return
-		reply = await _request("https://plex.tv/api/v2/pins/" + str(pin["id"]), HTTPClient.METHOD_GET)
+		remaining = float(expires - Time.get_ticks_msec()) / 1000.0
+		if remaining <= 0.0:
+			break
+		reply = await _request(PIN_ENDPOINT + "/" + id, HTTPClient.METHOD_GET, "", minf(http_timeout, remaining))
 		if run != generation:
 			return
-		if not reply[0] or not reply[1] is Dictionary:
-			message.emit("Authorization check failed. Check your network and retry.")
+		if not reply[0]:
+			if reply[2] in [404, 410]:
+				break
+			if _pin_poll_retryable(reply):
+				last_temporary_error = _route_failure(reply)
+				backoff = minf(backoff * 2.0, PIN_BACKOFF_MAX_SECONDS)
+				var retry_after := float(reply[4]) if reply.size() > 4 else 0.0
+				var minimum := 15.0 if reply[2] == 429 else 0.0
+				poll_delay = maxf(maxf(backoff, retry_after), minimum)
+				continue
+			message.emit("Plex could not verify the link code (%s). Select Retry for a new code." % _route_failure(reply))
 			return
+		if not reply[1] is Dictionary:
+			message.emit("Plex returned an unexpected link response. Select Retry for a new code.")
+			return
+		last_temporary_error = ""
+		backoff = PIN_POLL_SECONDS
+		poll_delay = PIN_POLL_SECONDS
 		var value = reply[1].get("authToken")
 		if value is String and not value.is_empty():
 			token = value
 			var user_reply := await _request("https://plex.tv/api/v2/user", HTTPClient.METHOD_GET, token)
 			if run != generation:
 				return
+			if not user_reply[0] and user_reply[2] == 401:
+				token = ""
+				message.emit("Plex rejected the new session. Select Retry to link again.")
+				return
 			if user_reply[0] and user_reply[1] is Dictionary:
 				account_id = str(user_reply[1].get("id", ""))
 			await discover(run)
 			return
-	message.emit("PIN expired. Select Connect Plex to retry.")
+	if run != generation:
+		return
+	if last_temporary_error.is_empty():
+		message.emit("Plex link code expired. Select Retry for a new code.")
+	else:
+		message.emit("Plex could not confirm the link before the code expired (%s). Select Retry for a new code." % last_temporary_error)
 
 func discover(run: int, pick_servers: bool = false) -> void:
 	message.emit("Finding Plex servers…")

@@ -1697,6 +1697,8 @@ func _plex_message(text: String) -> void:
 		load_phase = ""
 		download_overlay.hide()
 	_clear_plex_list()
+	if text.begins_with("Requesting a Plex PIN") or text.begins_with("Restoring your Plex session") or text.begins_with("Finding Plex servers"):
+		return
 	var retry := Button.new()
 	retry.text = "Connect Plex / Retry"
 	retry.custom_minimum_size.y = 56
