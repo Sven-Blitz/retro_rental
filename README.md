@@ -8,7 +8,7 @@ No WebView, Halcyon, or separate application server is needed.
 
 For signed non-debuggable APKs, secure key setup, GitHub Actions Secrets,
 and an upgrade that preserves existing beta data, see [Android release builds](ANDROID_RELEASE.md).
-The active development branch is `phase-2-plex`.
+The stable release branch is `main`. Start new feature branches from `main`.
 
 **[Download the latest signed APK directly](https://github.com/Sven-Blitz/retro_rental/releases/latest/download/retro-rental.apk)** — no ZIP extraction. [Previous versions](https://github.com/Sven-Blitz/retro_rental/releases). Only verified release builds are published; debug builds remain Actions artifacts.
 
@@ -174,7 +174,8 @@ Alternatively upload all files through GitHub, preserving `.github/workflows/and
 
 1. Open the repository **Actions** tab; enable Actions if GitHub requests it.
 2. Select the Android APK workflow and the run for your commit. On the active
-   `phase-2-plex` branch, pushes and manual runs default to release; debug is optional.
+   `main` branch, pushes and manual runs default to release; debug is optional.
+   Pull requests run debug checks and do not publish.
 3. Wait for all steps to pass. For release builds, use the direct APK link above.
 4. Debug builds and diagnostics are available as Actions artifacts. Also retain the logs,
    SHA256SUMS.txt and apk-info.txt for diagnosis.
