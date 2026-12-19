@@ -22,12 +22,13 @@ var look_multiplier := 1.0
 var invert_y := false
 var contact_shadows_enabled := true
 const SLOTS_PER_BAY := 40
-const COMPACT_LIMIT := 9
-const COMPACT_COLUMNS := 3
-const COMPACT_TIERS := 4
+const COMPACT_LIMIT := 14
+const COMPACT_FACE_COLUMNS := [2, 1, 2, 1]
+const COMPACT_TIERS := 3
 const COMPACT_STEP := 1.16
-const COMPACT_DEPTH := 0.46
-const COMPACT_HALF_FOOTPRINT := Vector2(1.95, 1.03)
+const COMPACT_DEPTH := 1.12
+const COMPACT_HALF_FOOTPRINT := Vector2(1.35, 1.35)
+const COMPACT_VIEW_DISTANCE := 2.27
 const COMPACT_POD_X := [-24.0, 24.0, -8.0, 8.0]
 const COMPACT_POD_SIZE := 3
 const COMPACT_POD_SPACING := 4.55
@@ -260,17 +261,34 @@ func _add_bay(title: String, items: Array, first: bool, compact: bool) -> void:
 	bays.append({"title": title, "items": items, "first": first, "wall": false, "compact": compact})
 
 func _bay_columns(bay: int) -> int:
-	return COMPACT_COLUMNS if bays[bay]["compact"] else 10
+	return COMPACT_FACE_COLUMNS[bays[bay]["compact_face"]] if bays[bay]["compact"] else 10
 
-func _compact_tiers(bay: int) -> int:
-	return mini(COMPACT_TIERS, ceili(float(bays[bay]["items"].size()) / COMPACT_COLUMNS))
+func _compact_row_y(row: int) -> float:
+	return 3.40 - float(row) * COMPACT_STEP
 
-func _compact_row_y(bay: int, row: int) -> float:
-	# Keep shorter displays at eye level rather than filling from the floor.
-	return 3.12 + (float(_compact_tiers(bay) - 1) * 0.5 - row) * COMPACT_STEP
+func _compact_slot_x(column: int, columns: int) -> float:
+	return (float(column) - float(columns - 1) * 0.5) * COMPACT_STEP
 
-func _compact_row_width(bay: int, row: int) -> int:
-	return mini(COMPACT_COLUMNS, bays[bay]["items"].size() - row * COMPACT_COLUMNS)
+func _add_compact_faces(title: String, items: Array, rack: int) -> int:
+	var faces: Array[Array] = [[], [], [], []]
+	var item_index := 0
+	# Fill the top level around the rack first, then the levels below.
+	for _row in range(COMPACT_TIERS):
+		for face in range(COMPACT_FACE_COLUMNS.size()):
+			for _column in range(COMPACT_FACE_COLUMNS[face]):
+				if item_index >= items.size():
+					break
+				faces[face].append(items[item_index])
+				item_index += 1
+	var count := 0
+	for face in range(faces.size()):
+		if faces[face].is_empty():
+			continue
+		_add_bay(title, faces[face], true, true)
+		bays[-1]["compact_rack"] = rack
+		bays[-1]["compact_face"] = face
+		count += 1
+	return count
 
 # Place wire racks in groups of two or three, spread left/right along the
 # browsing aisles. Fill aisle rows before putting another group in the same row.
@@ -310,21 +328,22 @@ func show_catalog(sections: Array, reuse_cover_textures: bool = false) -> void:
 	rack_centers.clear()
 	compact_centers.clear()
 	var compact_count := 0
+	var compact_faces := 0
 	for section in sections:
 		if not section is Dictionary or not section.get("items") is Array:
 			continue
 		var items: Array = section["items"]
 		var compact: bool = not items.is_empty() and items.size() <= COMPACT_LIMIT and section.get("kind") in ["genre", "collection"]
 		if compact:
+			compact_faces += _add_compact_faces(str(section.get("title", "TITLES")), items, compact_count)
 			compact_count += 1
-			_add_bay(str(section.get("title", "TITLES")), items, true, true)
 		else:
 			for offset in range(0, items.size(), rack_fill):
 				_add_bay(str(section.get("title", "TITLES")), items.slice(offset, offset + rack_fill), offset == 0, false)
 	if bays.is_empty():
 		return
 	rack_rows = maxi(2, ceili(float(compact_count) / (COMPACT_POD_X.size() * COMPACT_POD_SIZE)))
-	while RACK_COLUMNS + rack_rows * 2 + rack_rows * RACK_COLUMNS * 2 < bays.size() - compact_count:
+	while RACK_COLUMNS + rack_rows * 2 + rack_rows * RACK_COLUMNS * 2 < bays.size() - compact_faces:
 		rack_rows += 1
 	var back_z := RACK_START_Z - float(rack_rows - 1) * RACK_Z - 10.0
 	# Allocate each department to a compact cluster of nearby shelf faces.
@@ -339,14 +358,12 @@ func show_catalog(sections: Array, reuse_cover_textures: bool = false) -> void:
 			var center := Vector3(float(column - 2) * RACK_X, 0, z)
 			locations.append({"origin": center, "yaw": 0.0, "wall": false})
 			locations.append({"origin": center, "yaw": PI, "wall": false})
-	var compact_locations := _compact_layout(compact_count, rack_rows)
+	compact_centers = _compact_layout(compact_count, rack_rows)
 	var start := 0
 	while start < bays.size():
 		if bays[start]["compact"]:
-			var center := compact_locations[compact_centers.size()]
-			compact_centers.append(center)
-			bays[start]["origin"] = center
-			bays[start]["yaw"] = 0.0
+			bays[start]["origin"] = compact_centers[bays[start]["compact_rack"]]
+			bays[start]["yaw"] = float(bays[start]["compact_face"]) * PI * 0.5
 			start += 1
 			continue
 		var finish: int = start + 1
@@ -532,7 +549,7 @@ func hide_room() -> void:
 
 func _bay_spot(bay: int) -> Vector3:
 	var origin: Vector3 = bays[bay]["origin"]
-	return origin + Basis(Vector3.UP, float(bays[bay]["yaw"])) * Vector3(0, 0, 3.0)
+	return origin + Basis(Vector3.UP, float(bays[bay]["yaw"])) * Vector3(0, 0, COMPACT_VIEW_DISTANCE if bays[bay]["compact"] else 3.0)
 
 func _nearest_bay() -> int:
 	var best := INF
@@ -548,9 +565,9 @@ func _nearest_bay() -> int:
 func _case_position(bay: int, slot: int) -> Vector3:
 	var origin: Vector3 = bays[bay]["origin"]
 	if bays[bay]["compact"]:
-		var tier := slot / COMPACT_COLUMNS
-		var x := (float(slot % COMPACT_COLUMNS) - float(_compact_row_width(bay, tier) - 1) * 0.5) * COMPACT_STEP
-		return origin + Vector3(x, _compact_row_y(bay, tier), COMPACT_DEPTH)
+		var columns := _bay_columns(bay)
+		var offset := Vector3(_compact_slot_x(slot % columns, columns), _compact_row_y(slot / columns), COMPACT_DEPTH)
+		return origin + Basis(Vector3.UP, float(bays[bay]["yaw"])) * offset
 	var row := slot / 10
 	var x := (float(slot % 10) - 4.5) * 1.05
 	var y := 4.55 - float(row) * 1.2
@@ -652,19 +669,25 @@ func _aimed() -> Vector2i:
 		var hit: Vector3 = camera.position + direction * distance
 		var local_hit: Vector3 = basis.inverse() * (hit - origin)
 		if compact:
-			if absf(local_hit.x) > 1.65 or local_hit.y < _compact_row_y(bay, _compact_tiers(bay) - 1) - 0.57 or local_hit.y > _compact_row_y(bay, 0) + 0.57:
+			if absf(local_hit.x) > COMPACT_HALF_FOOTPRINT.x or local_hit.y < _compact_row_y(COMPACT_TIERS - 1) - 0.57 or local_hit.y > _compact_row_y(0) + 0.57:
 				continue
 		elif absf(local_hit.x) > 5.5 or local_hit.y < 0.25 or local_hit.y > 7.0:
 			continue
 		var best_score := INF
+		var candidate_slot := -1
 		var items: Array = bays[bay]["items"]
 		for slot in range(items.size()):
 			var pos := _case_position(bay, slot)
+			if compact:
+				var delta := basis.inverse() * (hit - pos)
+				if absf(delta.x) > 0.46 or absf(delta.y) > 0.55:
+					continue
 			var score := hit.distance_squared_to(pos)
 			if score < best_score:
 				best_score = score
-				closest_slot = slot
-		if closest_slot >= 0:
+				candidate_slot = slot
+		if candidate_slot >= 0:
+			closest_slot = candidate_slot
 			closest_bay = bay
 			best_distance = distance
 	return Vector2i(closest_bay, closest_slot)
@@ -703,7 +726,7 @@ func _vertical(direction: int) -> void:
 			var columns := _bay_columns(selected_bay)
 			var target := selected_slot + direction * columns
 			var count: int = bays[selected_bay]["items"].size()
-			# A compact rack's centered final row can be shorter.
+			# A compact face can end with an unoccupied slot.
 			if bays[selected_bay]["compact"] and direction > 0 and target >= count and (target / columns) * columns < count:
 				target = count - 1
 			if target >= 0 and target < count:
@@ -851,7 +874,7 @@ func _touch_target(point: Vector2) -> Dictionary:
 			if distance > 0.0 and distance < nearest:
 				var hit := origin + ray * distance
 				for slot in range(items.size()):
-					var center := _case_position(bay, slot) - Vector3(bays[bay]["origin"])
+					var center := inverse * (_case_position(bay, slot) - Vector3(bays[bay]["origin"]))
 					if absf(hit.x - center.x) <= 0.46 and absf(hit.y - center.y) <= 0.55:
 						nearest = distance
 						target = {"item": items[slot], "bay": bay, "slot": slot, "distance": distance}
@@ -1187,37 +1210,52 @@ func _add_shelf_details() -> void:
 
 # Compact, open-wire displays inspired by countertop video-store towers.
 # All wire struts share a single batch, with no textures or real-time lights.
+func _compact_wire_frame() -> Array[Transform3D]:
+	var bars: Array[Transform3D] = []
+	var header_y := _compact_row_y(0) + 0.88
+	var thickness := 0.042
+	_wire_bar(bars, Vector3(0, 0.10, 0), Vector3(0, header_y, 0), 0.12)
+	for x in [-1.13, 1.13]:
+		for z in [-1.13, 1.13]:
+			var foot := Vector3(x, 0.05, z)
+			_wire_bar(bars, Vector3(0, 0.16, 0), foot, 0.064)
+			_wire_bar(bars, foot, Vector3(x, header_y - 0.23, z), 0.06)
+	for face in range(COMPACT_FACE_COLUMNS.size()):
+		var columns: int = COMPACT_FACE_COLUMNS[face]
+		var basis := Basis(Vector3.UP, float(face) * PI * 0.5)
+		for row in range(COMPACT_TIERS):
+			var bottom := _compact_row_y(row) - 0.54
+			# Both rails span the frame; the pocket divisions only change by face.
+			_wire_bar(bars, basis * Vector3(-1.13, bottom, 0.92), basis * Vector3(1.13, bottom, 0.92), thickness)
+			_wire_bar(bars, basis * Vector3(-1.13, bottom + 0.59, 0.96), basis * Vector3(1.13, bottom + 0.59, 0.96), thickness)
+			for column in range(columns):
+				var x := _compact_slot_x(column, columns)
+				for side in [-1.0, 1.0]:
+					var edge := x + float(side) * 0.48
+					var front := basis * Vector3(edge, bottom + 0.15, 1.27)
+					_wire_bar(bars, basis * Vector3(edge, bottom, 0.92), front, thickness)
+				_wire_bar(bars, basis * Vector3(x - 0.48, bottom + 0.15, 1.27), basis * Vector3(x + 0.48, bottom + 0.15, 1.27), thickness)
+	return bars
+
 func _build_compact_racks() -> void:
 	if compact_centers.is_empty():
 		return
-	var bars: Array[Transform3D] = []
+	var bars := _compact_wire_frame()
 	for bay in range(bays.size()):
-		if not bays[bay]["compact"]:
+		if not bays[bay]["compact"] or bays[bay]["compact_face"] != 0:
 			continue
 		var p: Vector3 = bays[bay]["origin"]
-		var header_y := _compact_row_y(bay, 0) + 0.94
+		var header_y := _compact_row_y(0) + 0.88
 		var caption := str(bays[bay]["title"])
-		var thickness := 0.042
-		_wire_bar(bars, p + Vector3(0, 0.10, 0), p + Vector3(0, header_y, 0), 0.12)
-		for foot in [Vector3(-1.40, 0.05, -0.67), Vector3(1.40, 0.05, -0.67), Vector3(-1.40, 0.05, 0.67), Vector3(1.40, 0.05, 0.67)]:
-			_wire_bar(bars, p + Vector3(0, 0.16, 0), p + foot, 0.064)
-		var size_y := 0.49
-		var font_size := clampi(floori(355.0 / maxf(1.0, float(caption.length()))), 9, 31)
-		_double_sided_sign(caption, p + Vector3(0, header_y, 0), 3.37, size_y, font_size)
-		for row in range(_compact_tiers(bay)):
-			var half := (_compact_row_width(bay, row) - 1) * COMPACT_STEP * 0.5 + 0.48
-			var bottom := _compact_row_y(bay, row) - 0.54
-			_wire_bar(bars, p + Vector3(-half, bottom, 0.18), p + Vector3(half, bottom, 0.18), thickness)
-			_wire_bar(bars, p + Vector3(-half, bottom + 0.62, 0.31), p + Vector3(half, bottom + 0.62, 0.31), thickness)
-			for slot in range(row * COMPACT_COLUMNS, row * COMPACT_COLUMNS + _compact_row_width(bay, row)):
-				var center := _case_position(bay, slot)
-				var x := center.x
-				for sign_value in [-1.0, 1.0]:
-					var edge := x + float(sign_value) * 0.47
-					var front := Vector3(edge, bottom, center.z + 0.12)
-					_wire_bar(bars, Vector3(edge, bottom, p.z + 0.18), front, thickness)
-					_wire_bar(bars, front, front + Vector3(0, 0.28, 0), thickness)
-				_wire_bar(bars, Vector3(x - 0.47, bottom + 0.085, center.z + 0.12), Vector3(x + 0.47, bottom + 0.085, center.z + 0.12), thickness)
+		_box(Vector3(2.43, 0.46, 2.43), p + Vector3(0, header_y, 0), ERA_PLUM)
+		_box(Vector3(2.49, 0.06, 2.49), p + Vector3(0, header_y + 0.23, 0), ERA_MINT)
+		_box(Vector3(2.49, 0.06, 2.49), p + Vector3(0, header_y - 0.23, 0), ERA_ROSE)
+		var font_size := clampi(floori(285.0 / maxf(1.0, float(caption.length()))), 8, 27)
+		for face in range(COMPACT_FACE_COLUMNS.size()):
+			var yaw := float(face) * PI * 0.5
+			var basis := Basis(Vector3.UP, yaw)
+			var label := _store_sign(caption, p + basis * Vector3(0, header_y, 1.23), yaw, font_size, 4)
+			label.name = "WireSign_%d_%d" % [int(bays[bay]["compact_rack"]), face]
 	var mesh := BoxMesh.new()
 	var mat := StandardMaterial3D.new()
 	mat.albedo_color = Color("292d34")
@@ -1226,9 +1264,10 @@ func _build_compact_racks() -> void:
 	var multi := MultiMesh.new()
 	multi.transform_format = MultiMesh.TRANSFORM_3D
 	multi.mesh = mesh
-	multi.instance_count = bars.size()
-	for i in range(bars.size()):
-		multi.set_instance_transform(i, bars[i])
+	multi.instance_count = bars.size() * compact_centers.size()
+	for rack in range(compact_centers.size()):
+		for i in range(bars.size()):
+			multi.set_instance_transform(rack * bars.size() + i, bars[i].translated(compact_centers[rack]))
 	var instance := MultiMeshInstance3D.new()
 	instance.name = "CompactWireRacks"
 	instance.multimesh = multi
@@ -1779,7 +1818,7 @@ func find_shelf(key: String) -> Dictionary:
 			if str(rating_key) == key or ((rating_key is float or rating_key is int) and rating_key == int(rating_key) and str(int(rating_key)) == key):
 				var center := _case_position(bay, slot)
 				var basis := Basis(Vector3.UP, float(bays[bay]["yaw"]))
-				var position_value := center + basis * Vector3(0, 0, 2.0)
+				var position_value := _bay_spot(bay) if bays[bay]["compact"] else center + basis * Vector3(0, 0, 2.0)
 				position_value.y = 0.0
 				return {"bay": bay, "slot": slot, "position": position_value, "title": str(items[slot].get("title", "Title"))}
 	return {}
