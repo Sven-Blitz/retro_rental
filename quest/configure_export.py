@@ -30,7 +30,7 @@ def configure_manifest(path: Path) -> None:
     if app is None:
         raise SystemExit("Android template did not declare an application")
     activity = next(
-        (entry for entry in app.findall("activity")
+        (entry for entry in [*app.findall("activity-alias"), *app.findall("activity")]
          if any(action.get(ns + "name") == "android.intent.action.MAIN"
                 for action in entry.findall("intent-filter/action"))),
         None,
