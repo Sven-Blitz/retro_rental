@@ -915,8 +915,9 @@ func _update_info() -> void:
 # Pick the visible case intersected by the touch ray. Each row has its
 # own depth on an A-frame rack. Empty slots/gaps do not select another title.
 func _touch_target(point: Vector2) -> Dictionary:
-	var world_origin := camera.project_ray_origin(point)
-	var direction := camera.project_ray_normal(point)
+	return ray_target(camera.project_ray_origin(point), camera.project_ray_normal(point))
+
+func ray_target(world_origin: Vector3, direction: Vector3) -> Dictionary:
 	var nearest := 7.0
 	var target: Dictionary = {}
 	for bay: int in nearby_bays if segmented_covers else range(bays.size()):
@@ -976,9 +977,12 @@ func _touch_target(point: Vector2) -> Dictionary:
 	return target
 
 func _tap_case(point: Vector2) -> void:
+	select_ray(camera.project_ray_origin(point), camera.project_ray_normal(point))
+
+func select_ray(origin: Vector3, direction: Vector3) -> void:
 	if not active or not interaction_enabled:
 		return
-	var target := _touch_target(point)
+	var target := ray_target(origin, direction)
 	if target.is_empty():
 		return
 	if target.has("station"):

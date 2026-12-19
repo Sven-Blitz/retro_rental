@@ -1,0 +1,11 @@
+# Retro Rental Quest preview
+
+The Quest APK is an experimental second export of Retro Rental from the same repository. It uses the same Plex connection, store scenes, settings, search, and rental queue code. There is no second copy of the store to maintain. Quest has its own package ID and app data: sign into Plex separately; this is not cross-device settings or queue sync. The regular Android APK and release workflow do not change.
+
+In the Quest preview, use the right trigger to click the regular app on a virtual panel. After entering the full store and closing the welcome panel, press **B** to switch into VR. In VR, the left stick walks slowly, the right stick snap-turns, and the right trigger points at cases and store stations. Selecting a case returns to the existing detail screen on the panel; closing it and pressing **B** enters VR again. Press **B** in the store to go back to the panel. Start seated or standing in place and use the controllers rather than walking around the room.
+
+This is a headset test build, not a Meta Horizon Store release. It uses the preview workflow artifact from `quest-openxr-preview` and is intended for sideloading. A new preview may require reinstalling the Quest preview app; it does not overwrite the standard APK. Nothing here verifies performance, controller comfort, or native movie playback on a physical headset. The existing playback bridge is included; an immersive theater and in-headset playback still need device testing. No movie-download support is enabled for Quest.
+
+## Build separation
+
+The Quest workflow uses the 64-bit Quest export preset and temporarily changes the entry scene only in its isolated checkout. It runs the standard app smoke tests plus Quest panel/rack ray tests before export. The standalone Android preset still uses the normal main scene and excludes the Quest overlay code.
