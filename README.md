@@ -4,7 +4,7 @@ Retro Rental turns your Plex library into a video rental store you can walk thro
 
 It’s an independently built Android and Android TV app inspired by Halcyon’s walkable video store. Retro Rental connects directly to Plex using your account. It doesn’t use Halcyon code or art, and it doesn’t require a Halcyon server, a browser, or a separate Retro Rental server.
 
-**[Download the latest signed APK](https://github.com/Sven-Blitz/retro_rental/releases/latest/download/retro-rental.apk)** · [Latest release notes](https://github.com/Sven-Blitz/retro_rental/releases/latest) · [All releases](https://github.com/Sven-Blitz/retro_rental/releases)
+**[Download the latest APK](https://github.com/Sven-Blitz/retro_rental/releases/latest/download/retro-rental.apk)** · [Latest release notes](https://github.com/Sven-Blitz/retro_rental/releases/latest) · [All releases](https://github.com/Sven-Blitz/retro_rental/releases)
 
 ## What you can do today
 
@@ -17,11 +17,11 @@ It’s an independently built Android and Android TV app inspired by Halcyon’s
 
 Download the APK directly; there’s no ZIP to extract. It includes ARM64, 32-bit ARM, and x86-64 builds for compatible Android phones and Android TV devices, including NVIDIA Shield and compatible Android-based Fire TV devices. Fire TV devices that don’t run Android apps cannot install this APK. You’ll need a Plex account with access to a Plex Media Server.
 
-For updates, install the signed APK **over** the existing Retro Rental installation. Don’t uninstall or clear data first if you want to keep your Plex sign-in, artwork cache, and settings. On Shield, press **Back** while walking to return to the title menu, then select **Settings** with the remote.
+For updates, install the new APK **over** the existing Retro Rental installation. Don’t uninstall or clear data first if you want to keep your Plex sign-in, artwork cache, and settings. On Shield, press **Back** while walking to return to the title menu, then select **Settings** with the remote.
 
 ## Roadmap
 
-**Phases 1–3: foundation shipped.** Plex sign-in and playback, the 3D store and 2D directory, remote navigation, shared-server browsing, title search and shelf guidance, and appearance controls are in the app. Signed APKs are distributed through GitHub Releases.
+**Phases 1–3: foundation shipped.** Plex sign-in and playback, the 3D store and 2D directory, remote navigation, shared-server browsing, title search and shelf guidance, and appearance controls are in the app. The app is available for direct download.
 
 **Phase 4: faster startup and better performance on TVs.** The items below are planned, not claims about the current build.
 
@@ -31,12 +31,6 @@ For updates, install the signed APK **over** the existing Retro Rental installat
 4. Evaluate a lightweight **2.5D store** for lower-powered hardware. This would be a separate option from the existing 2D directory.
 5. Test cached and cold starts, large libraries, shared-server switches, and longer playback sessions on Shield, Fire TV, and Android phones before calling Phase 4 complete.
 
-## Development and releases
+## Feedback
 
-Retro Rental uses Godot and Android Media3. The stable branch is `main`; Phase 4 development starts from `phase-4`. Pull requests run checks without publishing an APK. GitHub Actions publishes verified, signed release APKs from `main`.
-
-- [Android release and signing guide](ANDROID_RELEASE.md)
-- [Beta testing](BETA_TESTING.md) · [Phase 3 test checklist](PHASE3_TESTING.md) · [Validation record](VALIDATION.md)
-- [Asset credits](ASSETS.md)
-
-**Before every merge into `main`:** Compare this overview with the result of the pull request. Update the purpose, shipped features, install/compatibility information, and roadmap in the same PR wherever the change affects them. Move delivered work from the roadmap into the shipped summary, keep unverified targets labeled as such, and use the permanent release link rather than hard-coding a build number. If none of the public information changes, record that review in the PR checklist instead of rewriting unchanged text.
+[Report a problem or suggest a feature](https://github.com/Sven-Blitz/retro_rental/issues). For a problem, include your device model, the Retro Rental version, and what you were doing when it happened.
