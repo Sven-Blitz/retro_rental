@@ -9,6 +9,8 @@ signal connected(name: String)
 signal server_connection_failed(text: String)
 signal libraries_ready(items: Array)
 signal store_inventory_ready(items: Array, collections: Array, tv_artwork: Array)
+signal background_inventory_ready(items: Array, collections: Array, tv_artwork: Array)
+signal background_inventory_failed
 signal store_inventory_preview(items: Array)
 signal store_inventory_error(text: String)
 signal store_inventory_progress(text: String)
@@ -710,9 +712,9 @@ func load_libraries() -> void:
 				result.append({"key": str(item["key"]), "title": str(item.get("title", "Library")), "type": str(item["type"])})
 	libraries_ready.emit(result)
 
-func _store_cached_metadata(path: String, source: String = "") -> Array:
+func _store_cached_metadata(path: String, source: String = "", fresh: bool = false) -> Array:
 	var cache_key := "v2:" + source + (":" if not source.is_empty() else "") + path
-	var cached := cache.get_entry(cache_key, "metadata", 300)
+	var cached := PackedByteArray() if fresh else cache.get_entry(cache_key, "metadata", 300)
 	if not cached.is_empty():
 		var saved = JSON.parse_string(cached.get_string_from_utf8())
 		if saved is Dictionary and saved.get("MediaContainer") is Dictionary:
@@ -729,125 +731,261 @@ func _store_cached_metadata(path: String, source: String = "") -> Array:
 		var sanitized := _qualified_metadata(_sanitize_container(reply[1]["MediaContainer"]), source)
 		if not cache.put_entry(cache_key, "metadata", JSON.stringify({"MediaContainer": sanitized}).to_utf8_buffer()):
 			return [false, null, 0]
-		return [true, {"MediaContainer": sanitized}]
+		return [true, {"MediaContainer": sanitized}, reply[2] if reply.size() > 2 else 0]
 	return reply
 
-func load_store_inventory(libraries: Array) -> void:
+const INVENTORY_START := 8
+const INVENTORY_MIN := 2
+const INVENTORY_MAX := 70
+const BACKGROUND_INVENTORY_MAX := 32
+const SNAPSHOT_MAX_BYTES := 64 * 1024 * 1024
+const INVENTORY_ATTEMPTS := 3
+# Includes pages still draining from a cancelled load.
+var _inventory_inflight := 0
+var background_inventory_paused := false
+
+func _inventory_current(state: Dictionary) -> bool:
+	return state["run"] == generation and state["id"] == inventory_generation
+
+func _inventory_job(key: String, path: String, data: Dictionary = {}) -> Dictionary:
+	return {"source": source_id(key), "path": path, "data": data, "items": [], "offset": 0, "attempts": 0}
+
+func _inventory_feedback(state: Dictionary, elapsed: int, retryable: bool, now: int) -> void:
+	if not retryable and elapsed <= 1500:
+		state["slow"] = 0
+		if now < int(state["hold"]):
+			return
+		state["good"] += 1
+		if int(state["good"]) >= 12:
+			state["limit"] = mini(int(state.get("ceiling", INVENTORY_MAX)), int(state["limit"]) + 5)
+			state["good"] = 0
+		return
+	state["good"] = 0
+	state["slow"] += 1
+	if retryable or int(state["slow"]) >= 3:
+		# A burst of timeouts counts as one reduction, not one per request.
+		if now >= int(state["reduce_after"]):
+			state["limit"] = maxi(INVENTORY_MIN, int(float(state["limit"]) * 0.7))
+			state["reduce_after"] = now + 750
+		state["hold"] = now + 2000
+		state["slow"] = 0
+
+func _inventory_page(state: Dictionary, stage: Dictionary, job: Dictionary) -> void:
+	_inventory_inflight += 1
+	stage["active"] += 1
+	var started := Time.get_ticks_msec()
+	var path := str(job["path"]) + "?X-Plex-Container-Start=%d&X-Plex-Container-Size=%d" % [job["offset"], PAGE_SIZE]
+	var reply := await _store_cached_metadata(path, str(job["source"]), bool(state["background"]))
+	_inventory_inflight -= 1
+	stage["active"] -= 1
+	if not _inventory_current(state) or stage["failed"]:
+		return
+	var now := Time.get_ticks_msec()
+	var status := int(reply[2]) if reply.size() > 2 else 0
+	if not reply[0]:
+		var result := int(reply[3]) if reply.size() > 3 else HTTPRequest.RESULT_SUCCESS
+		var retryable := bool(_poster_http_failure(result, status)["retryable"])
+		if retryable:
+			_inventory_feedback(state, now - started, true, now)
+			job["attempts"] += 1
+			var retry_after := int(reply[4]) if reply.size() > 4 else 0
+			if int(job["attempts"]) < INVENTORY_ATTEMPTS and retry_after <= 10:
+				# Wait before issuing any more pages against a busy server.
+				state["resume_at"] = maxi(int(state["resume_at"]), now + maxi(retry_after * 1000, 500 * int(job["attempts"])))
+				stage["queue"].append(job)
+				return
+		stage["failed"] = true
+		return
+	if not reply[1] is Dictionary or not reply[1].get("MediaContainer") is Dictionary:
+		stage["failed"] = true
+		return
+	var container: Dictionary = reply[1]["MediaContainer"]
+	var batch = container.get("Metadata", [])
+	if not batch is Array:
+		stage["failed"] = true
+		return
+	# Cached pages have no HTTP status and do not justify higher concurrency.
+	if status >= 200 and status < 300:
+		_inventory_feedback(state, now - started, false, now)
+	job["attempts"] = 0
+	job["items"].append_array(batch)
+	if stage["preview"] and not state["preview_sent"] and not batch.is_empty():
+		state["preview_sent"] = true
+		var preview: Array = []
+		for item in batch:
+			if item is Dictionary:
+				var copy: Dictionary = item.duplicate()
+				copy["_library_type"] = str(job["data"].get("type", ""))
+				preview.append(copy)
+		store_inventory_preview.emit(preview)
+	job["offset"] += batch.size()
+	var total := int(container.get("totalSize", -1))
+	if not batch.is_empty() and (int(job["offset"]) < total or (total < 0 and batch.size() >= PAGE_SIZE)):
+		stage["queue"].append(job)
+	else:
+		stage["done"] += 1
+
+func _load_inventory_stage(state: Dictionary, jobs: Array, label: String, preview: bool = false) -> bool:
+	if jobs.is_empty():
+		return _inventory_current(state)
+	var stage := {"queue": jobs.duplicate(), "active": 0, "done": 0, "failed": false, "preview": preview}
+	var index := 0
+	var previous := ""
+	while _inventory_current(state) and not stage["failed"]:
+		var paused := Time.get_ticks_msec() < int(state["resume_at"])
+		var progress := "%s… %d/%d • %d/%d workers" % [label, stage["done"], jobs.size(), stage["active"], state["limit"]]
+		if paused:
+			progress += " • Waiting to retry"
+		if not state["background"] and progress != previous:
+			previous = progress
+			store_inventory_progress.emit(progress)
+		# Limit even cache hits per frame. Never wait on a single slow page to
+		# schedule unrelated pages, but keep each endpoint's offsets sequential.
+		for slot in range(8):
+			if state["background"] and background_inventory_paused:
+				break
+			if not _inventory_current(state) or stage["failed"] or index >= stage["queue"].size() or _inventory_inflight >= int(state["limit"]) or Time.get_ticks_msec() < int(state["resume_at"]):
+				break
+			var job: Dictionary = stage["queue"][index]
+			index += 1
+			_inventory_page(state, stage, job)
+		if index == stage["queue"].size() and int(stage["active"]) == 0:
+			break
+		# Drop processed queue references without shifting on every page.
+		if index >= 256:
+			stage["queue"] = stage["queue"].slice(index)
+			index = 0
+		await get_tree().process_frame
+	if not _inventory_current(state):
+		return false
+	if stage["failed"]:
+		if state["background"]:
+			background_inventory_failed.emit()
+		else:
+			store_inventory_error.emit("Could not finish %s. Check the Plex server connection and retry." % label.to_lower())
+		return false
+	return true
+
+func load_store_inventory(libraries: Array, background: bool = false) -> void:
 	inventory_generation += 1
-	var request_id := inventory_generation
-	var run := generation
-	var inventory: Array = []
-	var collections: Array = []
-	var preview_sent := false
+	var state := {"run": generation, "id": inventory_generation, "limit": INVENTORY_START,
+		"good": 0, "slow": 0, "hold": 0, "reduce_after": 0, "resume_at": 0, "preview_sent": false,
+		"background": background, "ceiling": BACKGROUND_INVENTORY_MAX if background else INVENTORY_MAX}
+	var library_jobs: Array = []
+	var collection_lists: Array = []
 	for library in libraries:
 		if not library is Dictionary or not valid_media_key(str(library.get("key", ""))):
 			continue
-		var qualified := str(library["key"])
-		var source := source_id(qualified)
-		var key := native_key(qualified)
-		var offset := 0
-		while true:
-			store_inventory_progress.emit("Loading " + str(library.get("title", "library")) + "… " + str(offset) + " titles")
-			var path := "/library/sections/" + key + "/all?X-Plex-Container-Start=" + str(offset) + "&X-Plex-Container-Size=" + str(PAGE_SIZE)
-			var reply := await _store_cached_metadata(path, source)
-			if run != generation or request_id != inventory_generation:
-				return
-			if not reply[0] or not reply[1] is Dictionary or not reply[1].get("MediaContainer") is Dictionary:
-				store_inventory_error.emit("Could not load the complete library. Check the server connection and retry.")
-				return
-			var container: Dictionary = reply[1]["MediaContainer"]
-			var batch = container.get("Metadata", [])
-			if not batch is Array:
-				store_inventory_error.emit("Plex returned invalid library metadata.")
-				return
-			for item in batch:
-				if item is Dictionary:
-					item["_library_type"] = str(library.get("type", ""))
-					inventory.append(item)
-			if not preview_sent and not inventory.is_empty():
-				preview_sent = true
-				store_inventory_preview.emit(inventory.duplicate())
-			offset += batch.size()
-			var total := int(container.get("totalSize", -1))
-			if batch.is_empty() or (total >= 0 and offset >= total) or (total < 0 and batch.size() < PAGE_SIZE):
-				break
-		if str(library.get("type", "")) != "movie":
-			continue
-		var collection_offset := 0
-		while true:
-			var list_path := "/library/sections/" + key + "/collections?X-Plex-Container-Start=" + str(collection_offset) + "&X-Plex-Container-Size=" + str(PAGE_SIZE)
-			var list_reply := await _store_cached_metadata(list_path, source)
-			if run != generation or request_id != inventory_generation:
-				return
-			if not list_reply[0] or not list_reply[1] is Dictionary or not list_reply[1].get("MediaContainer") is Dictionary:
-				store_inventory_error.emit("Could not load Plex collections. Check the connection and retry.")
-				return
-			var listed: Dictionary = list_reply[1]["MediaContainer"]
-			var batch = listed.get("Metadata", [])
-			if not batch is Array or batch.is_empty():
-				break
-			for collection in batch:
-				if not collection is Dictionary or not valid_media_key(str(collection.get("ratingKey", ""))):
-					continue
-				var group_items: Array = []
-				var item_offset := 0
-				while true:
-					var group_path := "/library/collections/" + native_key(str(collection["ratingKey"])) + "/items?X-Plex-Container-Start=" + str(item_offset) + "&X-Plex-Container-Size=" + str(PAGE_SIZE)
-					var group_reply := await _store_cached_metadata(group_path, source)
-					if run != generation or request_id != inventory_generation:
-						return
-					if not group_reply[0] or not group_reply[1] is Dictionary or not group_reply[1].get("MediaContainer") is Dictionary:
-						store_inventory_error.emit("Could not load every collection. Check the connection and retry.")
-						return
-					var group_container: Dictionary = group_reply[1]["MediaContainer"]
-					var group_batch = group_container.get("Metadata", [])
-					if not group_batch is Array or group_batch.is_empty():
-						break
-					group_items.append_array(group_batch)
-					item_offset += group_batch.size()
-					var group_total := int(group_container.get("totalSize", -1))
-					if (group_total >= 0 and item_offset >= group_total) or (group_total < 0 and group_batch.size() < PAGE_SIZE):
-						break
-				if not group_items.is_empty():
-					collections.append({"title": str(collection.get("title", "Collection")), "items": group_items, "thumb": collection.get("thumb", ""), "art": collection.get("art", "")})
-			collection_offset += batch.size()
-			var collection_total := int(listed.get("totalSize", -1))
-			if (collection_total >= 0 and collection_offset >= collection_total) or (collection_total < 0 and batch.size() < PAGE_SIZE):
-				break
-	# Include every season and episode so the loading screen warms their covers too.
+		var key := str(library["key"])
+		var prefix := "/library/sections/" + native_key(key)
+		library_jobs.append(_inventory_job(key, prefix + "/all", library))
+		if str(library.get("type", "")) == "movie":
+			collection_lists.append(_inventory_job(key, prefix + "/collections", library))
+	if not await _load_inventory_stage(state, library_jobs, "Loading library titles", not background):
+		return
+	var inventory: Array = []
+	var show_jobs: Array = []
+	for job in library_jobs:
+		var library_type := str(job["data"].get("type", ""))
+		for item in job["items"]:
+			if not item is Dictionary:
+				continue
+			item["_library_type"] = library_type
+			inventory.append(item)
+			var key := str(item.get("ratingKey", ""))
+			if library_type == "show" and valid_media_key(key):
+				show_jobs.append(_inventory_job(key, "/library/metadata/" + native_key(key) + "/children"))
+	if not await _load_inventory_stage(state, collection_lists + show_jobs, "Loading collection lists and TV seasons"):
+		return
+	var collection_jobs: Array = []
+	var season_jobs: Array = []
+	for list_job in collection_lists:
+		for collection in list_job["items"]:
+			if not collection is Dictionary or not valid_media_key(str(collection.get("ratingKey", ""))):
+				continue
+			var key := str(collection["ratingKey"])
+			collection_jobs.append(_inventory_job(key, "/library/collections/" + native_key(key) + "/items", collection))
+	for show_job in show_jobs:
+		for season in show_job["items"]:
+			if not season is Dictionary or str(season.get("type", "")) != "season" or not valid_media_key(str(season.get("ratingKey", ""))):
+				continue
+			var key := str(season["ratingKey"])
+			var job := _inventory_job(key, "/library/metadata/" + native_key(key) + "/children")
+			season_jobs.append(job)
+			show_job.get_or_add("seasons", []).append(job)
+	if not await _load_inventory_stage(state, collection_jobs + season_jobs, "Loading collection titles and TV episodes"):
+		return
+	var collections: Array = []
+	for job in collection_jobs:
+		if not job["items"].is_empty():
+			var collection: Dictionary = job["data"]
+			collections.append({"title": str(collection.get("title", "Collection")), "items": job["items"], "thumb": collection.get("thumb", ""), "art": collection.get("art", "")})
 	var tv_artwork: Array = []
-	for show in inventory:
-		if not show is Dictionary or str(show.get("_library_type", "")) != "show" or not valid_media_key(str(show.get("ratingKey", ""))):
-			continue
-		var source := source_id(str(show["ratingKey"]))
-		var parents: Array = [{"key": str(show["ratingKey"]), "level": 0}]
-		while not parents.is_empty():
-			var parent: Dictionary = parents.pop_front()
-			var child_offset := 0
-			while true:
-				store_inventory_progress.emit("Loading TV details: " + str(show.get("title", "show")) + "…")
-				var child_path := "/library/metadata/" + native_key(str(parent["key"])) + "/children?X-Plex-Container-Start=" + str(child_offset) + "&X-Plex-Container-Size=" + str(PAGE_SIZE)
-				var child_reply := await _store_cached_metadata(child_path, source)
-				if run != generation or request_id != inventory_generation:
-					return
-				if not child_reply[0] or not child_reply[1] is Dictionary or not child_reply[1].get("MediaContainer") is Dictionary:
-					store_inventory_error.emit("Could not load every TV season and episode. Check the connection and retry.")
-					return
-				var child_container: Dictionary = child_reply[1]["MediaContainer"]
-				var children = child_container.get("Metadata", [])
-				if not children is Array:
-					store_inventory_error.emit("Plex returned invalid TV metadata.")
-					return
-				for child in children:
-					if child is Dictionary:
-						tv_artwork.append(child)
-						if int(parent["level"]) == 0 and str(child.get("type", "")) == "season" and valid_media_key(str(child.get("ratingKey", ""))):
-							parents.append({"key": str(child["ratingKey"]), "level": 1})
-				child_offset += children.size()
-				var child_total := int(child_container.get("totalSize", -1))
-				if children.is_empty() or (child_total >= 0 and child_offset >= child_total) or (child_total < 0 and children.size() < PAGE_SIZE):
-					break
-	store_inventory_ready.emit(inventory, collections, tv_artwork)
+	for show_job in show_jobs:
+		tv_artwork.append_array(show_job["items"].filter(func(item): return item is Dictionary))
+		for season_job in show_job.get("seasons", []):
+			tv_artwork.append_array(season_job["items"].filter(func(item): return item is Dictionary))
+	if background:
+		background_inventory_ready.emit(inventory, collections, tv_artwork)
+	else:
+		store_inventory_ready.emit(inventory, collections, tv_artwork)
+
+func _snapshot_path(libraries: Array) -> String:
+	if cache.scope.is_empty() or libraries.is_empty():
+		return ""
+	for library in libraries:
+		if not valid_media_key(str(library.get("key", ""))):
+			return ""
+	# One saved selection per account/server scope. The library fingerprint
+	# inside the file prevents displaying a different selection's titles.
+	return cache.directory + "/" + cache.scope + "_inventory.cache"
+
+func _snapshot_signature(libraries: Array) -> String:
+	var keys: Array[String] = []
+	for library in libraries:
+		keys.append(str(library["key"]))
+	keys.sort()
+	return JSON.stringify(keys).sha256_text()
+
+func load_inventory_snapshot(libraries: Array) -> Array:
+	var path := _snapshot_path(libraries)
+	if path.is_empty() or not FileAccess.file_exists(path):
+		return []
+	var file := FileAccess.open(path, FileAccess.READ)
+	if not file or file.get_length() > SNAPSHOT_MAX_BYTES:
+		return []
+	var raw := file.get_buffer(file.get_length()).decompress_dynamic(SNAPSHOT_MAX_BYTES, FileAccess.COMPRESSION_GZIP)
+	if raw.is_empty():
+		return []
+	var snapshot = bytes_to_var(raw)
+	if not snapshot is Array or snapshot.size() != 4 or snapshot[0] != _snapshot_signature(libraries):
+		return []
+	for index in range(1, 4):
+		if not snapshot[index] is Array:
+			return []
+	return snapshot.slice(1)
+
+func save_inventory_snapshot(libraries: Array, items: Array, collections: Array, tv: Array) -> void:
+	var path := _snapshot_path(libraries)
+	if path.is_empty():
+		return
+	if items.is_empty():
+		if FileAccess.file_exists(path):
+			DirAccess.remove_absolute(path)
+		return
+	var raw := var_to_bytes([_snapshot_signature(libraries), items, collections, tv])
+	if raw.size() > SNAPSHOT_MAX_BYTES:
+		return
+	var compressed := raw.compress(FileAccess.COMPRESSION_GZIP)
+	var temporary := path + ".tmp"
+	var file := FileAccess.open(temporary, FileAccess.WRITE)
+	if not file:
+		return
+	file.store_buffer(compressed)
+	var result := file.get_error()
+	file.close()
+	if result != OK or DirAccess.rename_absolute(temporary, path) != OK:
+		DirAccess.remove_absolute(temporary)
 
 func load_store_children(key: String, title: String) -> void:
 	browse_generation += 1

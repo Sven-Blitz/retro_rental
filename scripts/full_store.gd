@@ -36,7 +36,11 @@ const COMPACT_AISLE_OFFSET := 5.75
 var cover_resolution := 128
 var rack_fill := 40
 var lighting_multiplier := 1.0
-const WINDOW_BAYS := 4
+const FIRE_TV_MAX_BAYS := 8
+const FIRE_TV_WINDOW_RADIUS := 32.0
+const FIRE_TV_WINDOW_STEP := 2.0
+var segmented_covers := false
+var last_cover_position := Vector2(INF, INF)
 const WALK_STEP := 0.7
 const WALK_SPEED := 6.0
 const TURN_STEP := 15.0
@@ -458,7 +462,7 @@ func show_catalog(sections: Array, reuse_cover_textures: bool = false) -> void:
 	_add_retail_finishes()
 	_add_architectural_surfaces(back_z, depth)
 	_add_entrance_finish()
-	_build_featured_posters()
+	_build_featured_posters(back_z)
 	_build_lobby_displays()
 	_add_wayfinding()
 	if rack_count > 0:
@@ -510,13 +514,16 @@ func show_catalog(sections: Array, reuse_cover_textures: bool = false) -> void:
 	var cover_count := 0
 	for bay in bays:
 		cover_count += bay["items"].size()
-	_ensure_cover_slots(cover_count)
+	if not segmented_covers:
+		_ensure_cover_slots(cover_count)
 	if not reuse_cover_textures:
 		shared_cover_textures.clear()
 	nearby_bays.clear()
 	pool_start = -1
 	for n in range(pool_keys.size()):
 		pool_keys[n] = -1
+		cases[n].hide()
+		covers[n].hide()
 		(covers[n].material_override as StandardMaterial3D).albedo_texture = null
 	active = true
 	visible = true
@@ -574,10 +581,43 @@ func _case_position(bay: int, slot: int) -> Vector3:
 	var z := 0.82 + float(row) * 0.09
 	return origin + Basis(Vector3.UP, float(bays[bay]["yaw"])) * Vector3(x, y, z)
 
-func _refresh_window() -> void:
+func _cover_window() -> Array:
+	if not segmented_covers:
+		return range(bays.size())
+	var at := Vector2(camera.position.x, camera.position.z)
+	var nearest: Array[Vector2] = []
+	var max_distance := FIRE_TV_WINDOW_RADIUS * FIRE_TV_WINDOW_RADIUS
+	for bay in range(bays.size()):
+		var spot := _bay_spot(bay)
+		var distance := at.distance_squared_to(Vector2(spot.x, spot.z))
+		if browsing and bay == selected_bay:
+			distance = -1.0
+		# Keep a bounded nearest list rather than sorting the whole store.
+		if nearest.size() == FIRE_TV_MAX_BAYS and distance >= nearest[-1].x:
+			continue
+		var index := 0
+		while index < nearest.size() and distance >= nearest[index].x:
+			index += 1
+		nearest.insert(index, Vector2(distance, bay))
+		if nearest.size() > FIRE_TV_MAX_BAYS:
+			nearest.pop_back()
+	var wanted: Array = []
+	for entry in nearest:
+		if entry.x <= max_distance or wanted.size() < 2:
+			wanted.append(int(entry.y))
+	wanted.sort()
+	return wanted
+
+func _refresh_window(force: bool = true) -> void:
 	if bays.is_empty():
+		nearby_bays.clear()
 		return
-	var wanted: Array = range(bays.size())
+	if segmented_covers:
+		var at := Vector2(camera.position.x, camera.position.z)
+		if not force and last_cover_position.distance_squared_to(at) < FIRE_TV_WINDOW_STEP * FIRE_TV_WINDOW_STEP:
+			return
+		last_cover_position = at
+	var wanted := _cover_window()
 	if wanted == nearby_bays:
 		return
 	var retained: Dictionary = {}
@@ -586,6 +626,19 @@ func _refresh_window() -> void:
 		if pool_keys[n] >= 0 and old_material.albedo_texture != null:
 			retained[pool_keys[n]] = old_material.albedo_texture
 	nearby_bays = wanted
+	if segmented_covers:
+		var count := 0
+		var keep := {}
+		for bay: int in wanted:
+			count += bays[bay]["items"].size()
+			for item in bays[bay]["items"]:
+				var path := str(item.get("thumb", ""))
+				if not path.is_empty():
+					keep[path] = true
+		_ensure_cover_slots(count)
+		for path in shared_cover_textures.keys():
+			if not keep.has(path):
+				shared_cover_textures.erase(path)
 	var n := 0
 	for bay: int in wanted:
 		var yaw: float = bays[bay]["yaw"]
@@ -655,7 +708,7 @@ func _aimed() -> Vector2i:
 	var closest_bay := -1
 	var closest_slot := -1
 	var best_distance := INF
-	for bay in range(bays.size()):
+	for bay: int in nearby_bays if segmented_covers else range(bays.size()):
 		var origin: Vector3 = bays[bay]["origin"]
 		var basis := Basis(Vector3.UP, float(bays[bay]["yaw"]))
 		var local_direction: Vector3 = basis.inverse() * direction
@@ -752,6 +805,8 @@ func restore_layout_view(previous_position: Vector3, previous_rotation: Vector3)
 		camera.position = previous_position
 		camera.rotation = previous_rotation
 		camera.force_update_transform()
+		if segmented_covers:
+			_refresh_window()
 	_update_info()
 
 func _blocked(destination: Vector3) -> bool:
@@ -793,6 +848,8 @@ func _move_camera(move: Vector2, look_degrees: Vector2, delta: float) -> void:
 	destination.z = clampf(destination.z + displacement.z, RACK_START_Z - float(rack_rows - 1) * RACK_Z - 8.2, FRONT_Z - 1.5)
 	if not _blocked(destination):
 		camera.position.z = destination.z
+	if segmented_covers:
+		_refresh_window(false)
 	_update_guide()
 	_update_info()
 
@@ -862,7 +919,7 @@ func _touch_target(point: Vector2) -> Dictionary:
 	var direction := camera.project_ray_normal(point)
 	var nearest := 7.0
 	var target: Dictionary = {}
-	for bay in range(bays.size()):
+	for bay: int in nearby_bays if segmented_covers else range(bays.size()):
 		var inverse := Basis(Vector3.UP, float(bays[bay]["yaw"])).inverse()
 		var origin: Vector3 = inverse * (world_origin - Vector3(bays[bay]["origin"]))
 		var ray := inverse * direction
@@ -1318,36 +1375,153 @@ func _add_retail_finishes() -> void:
 	_store_sign("WELCOME TO RETRO RENTAL", Vector3(0, 5.35, FRONT_Z - 0.18), PI, 36)
 
 var featured_materials: Dictionary = {}
+var featured_posters: Array[Dictionary] = []
 
-func _build_featured_posters() -> void:
-	featured_materials.clear()
+func _feature_candidates() -> Array[Dictionary]:
 	var candidates: Array[Dictionary] = []
+	var found := {}
 	for bay in range(bays.size()):
 		var items: Array = bays[bay]["items"]
 		for slot in range(items.size()):
 			var item: Dictionary = items[slot]
-			if str(item.get("type", "")) == "movie" and not str(item.get("thumb", "")).is_empty():
+			var key := str(item.get("ratingKey", ""))
+			if str(item.get("type", "")) == "movie" and not str(item.get("thumb", "")).is_empty() and not found.has(key):
+				found[key] = true
 				candidates.append({"key": bay * SLOTS_PER_BAY + slot, "item": item})
+	return candidates
+
+func _build_featured_posters(back_z: float) -> void:
+	featured_materials.clear()
+	featured_posters.clear()
+	var candidates := _feature_candidates()
 	candidates.sort_custom(func(a, b): return int(a["item"].get("addedAt", 0)) > int(b["item"].get("addedAt", 0)))
-	for i in range(mini(4, candidates.size())):
-		var x: float = [-16.0, -8.0, 8.0, 16.0][i]
-		var location := Vector3(x, 2.8, FRONT_Z - 0.28)
-		_box(Vector3(2.6, 3.7, 0.16), location, Color("efbd56"))
-		_box(Vector3(2.42, 3.52, 0.18), location + Vector3(0, 0, -0.07), Color("142541"))
+	var locations: Array[Vector3] = []
+	var yaws: Array[float] = []
+	for x in [-16.0, -8.0, 8.0, 16.0]:
+		locations.append(Vector3(x, 2.8, FRONT_Z - 0.28))
+		yaws.append(PI)
+	# Four raised posters, wall-mounted outside walkable space and clear
+	# of the doorway and department signs below.
+	for side in [-1.0, 1.0]:
+		locations.append(Vector3(side * (ROOM_HALF_WIDTH - 0.28), 6.95, lerpf(FRONT_Z, back_z, 0.28)))
+		yaws.append(-side * PI * 0.5)
+		locations.append(Vector3(side * 17.0, 6.95, back_z + 0.28))
+		yaws.append(0.0)
+	for i in range(locations.size()):
+		if candidates.is_empty():
+			break
+		var location := locations[i]
+		var yaw := yaws[i]
+		var front := i < 4
+		var outward := Basis(Vector3.UP, yaw).z
+		var size := Vector2(2.2, 3.3) if front else Vector2(1.24, 1.62)
+		var frame := _box(Vector3(size.x + 0.4, size.y + 0.4, 0.12), location, Color("efbd56"))
+		frame.rotation.y = yaw
 		var mesh := QuadMesh.new()
-		mesh.size = Vector2(2.2, 3.3)
+		mesh.size = size
 		var material := StandardMaterial3D.new()
 		material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		RetroTheme.paint(material, "albedo_color", Color("244a80"))
+		material.albedo_color = Color("244a80")
 		var poster := MeshInstance3D.new()
 		poster.mesh = mesh
 		poster.material_override = material
-		poster.position = location + Vector3(0, 0, -0.18)
-		poster.rotation.y = PI
+		poster.position = location + outward * 0.075
+		poster.rotation.y = yaw
 		geometry.add_child(poster)
-		_register_featured_material(int(candidates[i]["key"]), material)
-		_box(Vector3(2.75, 0.12, 0.28), location + Vector3(0, 1.92, -0.12), Color("efbd56"), true)
-		_store_sign("FEATURED", location + Vector3(0, 2.04, -0.2), PI, 28)
+		var candidate: Dictionary = candidates[i % candidates.size()]
+		featured_posters.append({"item": candidate["item"], "material": material})
+		_register_featured_material(int(candidate["key"]), material)
+		if front:
+			_store_sign("FEATURED", location + Vector3.UP * 2.04 + outward * 0.19, yaw, 28)
+
+func _choose_feature(items: Array, offset: int, used: Dictionary, count: int) -> Array:
+	var found: Array = []
+	if items.is_empty():
+		return found
+	for i in range(items.size()):
+		var item: Dictionary = items[(offset + i) % items.size()]
+		var key := str(item["ratingKey"])
+		if used.has(key):
+			continue
+		used[key] = true
+		found.append(item)
+		if found.size() == count:
+			break
+	return found
+
+func queue_feature_rotation(items: Array, rotation: int) -> Array[String]:
+	var candidates: Array = []
+	var seen := {}
+	for item in items:
+		if not item is Dictionary or str(item.get("type", "")) != "movie" or str(item.get("thumb", "")).is_empty():
+			continue
+		var key := str(item.get("ratingKey", ""))
+		if key.is_empty() or seen.has(key):
+			continue
+		seen[key] = true
+		candidates.append(item)
+	if candidates.is_empty():
+		return []
+	var added := candidates.duplicate()
+	added.sort_custom(func(a, b): return int(a.get("addedAt", 0)) > int(b.get("addedAt", 0)))
+	var year_ago := Time.get_date_string_from_unix_time(int(Time.get_unix_time_from_system()) - 365 * 86400)
+	var today := Time.get_date_string_from_system()
+	var releases := candidates.filter(func(item):
+		var date := str(item.get("originallyAvailableAt", ""))
+		return date >= year_ago and date <= today)
+	releases.sort_custom(func(a, b): return str(a.get("originallyAvailableAt", "")) > str(b.get("originallyAvailableAt", "")))
+	var staff := candidates.duplicate()
+	staff.sort_custom(func(a, b): return _recommendation_score(a) > _recommendation_score(b))
+	staff = staff.slice(0, 60)
+	added = added.slice(0, 40)
+	releases = releases.slice(0, 40)
+	var recent_slots := lobby_displays.filter(func(slot): return slot["department"] == "NEW RELEASES")
+	var staff_slots := lobby_displays.filter(func(slot): return slot["department"] == "STAFF PICKS")
+	# Alternate fresh additions and actual recent releases on the featured stand.
+	var category: Array = releases if rotation % 2 == 0 and releases.size() >= recent_slots.size() else added
+	var used := {}
+	var recent_items := _choose_feature(category, posmod(rotation * 7, maxi(1, category.size() - recent_slots.size() + 1)), used, recent_slots.size()) if not recent_slots.is_empty() else []
+	var staff_items := _choose_feature(staff, posmod(rotation * 9, maxi(1, staff.size())), used, staff_slots.size()) if not staff_slots.is_empty() else []
+	if staff_items.size() < staff_slots.size():
+		var staff_used := {}
+		for item in staff_items:
+			staff_used[str(item["ratingKey"])] = true
+		staff_items.append_array(_choose_feature(staff, 0, staff_used, staff_slots.size() - staff_items.size()))
+	var posters := _choose_feature(added + releases + staff, posmod(rotation * 5, maxi(1, added.size())), used, featured_posters.size())
+	if posters.size() < featured_posters.size():
+		posters.append_array(_choose_feature(added, 0, {}, featured_posters.size() - posters.size()))
+	var queued: Array[String] = []
+	featured_materials.clear()
+	_queue_feature_slots(recent_slots, recent_items, queued)
+	_queue_feature_slots(staff_slots, staff_items, queued)
+	_queue_feature_slots(featured_posters, posters, queued)
+	return queued
+
+func _queue_feature_slots(slots: Array, titles: Array, queued: Array[String]) -> void:
+	for i in range(slots.size()):
+		var slot: Dictionary = slots[i]
+		slot.erase("pending")
+		var item: Dictionary = titles[i] if i < titles.size() else slot["item"]
+		var path := str(item.get("thumb", ""))
+		if path.is_empty():
+			continue
+		if path == str(slot["item"].get("thumb", "")) and slot["material"].albedo_texture != null:
+			continue
+		slot["pending"] = item
+		if not queued.has(path):
+			queued.append(path)
+
+func set_feature_cover(path: String, image: Image) -> void:
+	var texture: ImageTexture
+	for slot in featured_posters + lobby_displays:
+		if not slot.has("pending") or str(slot["pending"].get("thumb", "")) != path:
+			continue
+		if texture == null:
+			texture = ImageTexture.create_from_image(image)
+		slot["material"].albedo_texture = texture
+		slot["material"].albedo_color = Color.WHITE
+		slot["item"] = slot["pending"]
+		slot.erase("pending")
 
 func _add_architectural_surfaces(back_z: float, depth: float) -> void:
 	# Repeated ceiling tile seams and wall pilasters use shared meshes.
@@ -1496,7 +1670,7 @@ func _build_display_cases(x: float, entries: Array, department: String) -> void:
 			poster.rotation.y = yaw
 			geometry.add_child(poster)
 			_register_featured_material(int(entry["key"]), material)
-			lobby_displays.append({"item": entry["item"], "key": entry["key"], "department": department, "position": poster.position, "side": facing})
+			lobby_displays.append({"item": entry["item"], "key": entry["key"], "department": department, "position": poster.position, "side": facing, "material": material})
 
 func _aimed_lobby_display() -> Dictionary:
 	if lobby_displays.is_empty():

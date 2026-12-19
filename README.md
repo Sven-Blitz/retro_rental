@@ -33,11 +33,11 @@ For updates, install the new APK **over** the existing Retro Rental installation
 
 **Phases 1–3: foundation shipped.** Plex sign-in and playback, the 3D store and 2D directory, remote navigation, shared-server browsing, title search and shelf guidance, and appearance controls are in the app. The app is available for direct download.
 
-**Phase 4: store refresh and TV performance.** The new store, Plex multi-server browsing, and in-store Settings are here. Faster startup and further TV performance improvements are next. Roku development is paused.
+**Phase 4: store refresh and TV performance.** The new store, Plex multi-server browsing, and in-store Settings are here. Library loading adapts to Plex response times, and repeat visits open from the saved catalog after signing in. The store rotates recent releases, new library additions, and Staff Picks on the featured displays and posters. Roku development is paused.
 
 1. Measure Plex reconnect, catalog loading, artwork and shelf preparation, and time to first usable input on the Shield. The goal is a cached start under 10 seconds, not a measured result.
-2. Open from the saved catalog and artwork after validating the Plex session. Sync library changes in the background without forcing a full artwork refresh or leaving nearby shelves blank.
-3. Reduce peak artwork memory and tune automatic performance presets for Shield and lower-powered Fire TV devices. Keep manual controls and the sharper box-front option.
+2. Validate saved-catalog startup and background sync on real devices. Cover art loads as needed; a refreshed shelf layout appears the next time you enter the store.
+3. On supported Fire TV Sticks, the store loads nearby box fronts first and brings in other aisles as you walk. Cover resolution is unchanged. Next, measure memory and tune device performance presets.
 4. Evaluate a lightweight **2.5D store** for lower-powered hardware. This would be a separate option from the existing 2D directory.
 5. Test cached and cold starts, large libraries, shared-server switches, and longer playback sessions on Shield, Fire TV, and Android phones before calling Phase 4 complete.
 

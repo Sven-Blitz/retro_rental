@@ -74,6 +74,21 @@ var tv_list_key := ""
 var full_workers: Array = []
 var full_worker_jobs: Array = []
 var full_background: Array[String] = []
+
+# Keep sync and display rotation independent: a slow server should not
+# prevent rotating artwork already available in the catalog.
+const CATALOG_SYNC_MS := 15 * 60 * 1000
+const FEATURE_ROTATE_MS := 8 * 60 * 1000
+var catalog_libraries: Array = []
+var catalog_sync_at := 0
+var catalog_sync_busy := false
+var warm_catalog_start := false
+var fire_tv_segmented_covers := DeviceSettings.uses_segmented_covers(OS.get_name(), OS.get_model_name())
+const FIRE_TV_COVER_WORKERS := 4
+var staged_catalog: Array = []
+var feature_rotate_at := 0
+var feature_rotation := 0
+
 var load_phase := ""
 var preload_total := 0
 var preload_done := 0
@@ -504,6 +519,7 @@ func _ready() -> void:
 		_test_compact_rack_cutoff()
 		_test_compact_rack_spacing()
 		await _test_store_entry_and_layout()
+		await _test_fire_tv_cover_segments()
 		print("RETRO_RENTAL_SMOKE_OK")
 		get_tree().quit(0)
 
@@ -715,6 +731,72 @@ func _test_store_entry_and_layout() -> void:
 	assert(not store_overview.visible, "Returning from details must not reopen the overview")
 	_close_plex()
 	print("RETRO_RENTAL_STORE_ENTRY_AND_LAYOUT_OK")
+
+func _test_fire_tv_cover_segments() -> void:
+	for model in ["AFTMM", "aftss", " AFTSSS ", "AFTKA", "AFTKM", "AFTKRT"]:
+		assert(DeviceSettings.uses_segmented_covers("Android", model), "Fire TV Stick model was missed: " + model)
+	for model in ["SHIELD Android TV", "AFTKA002", "AFTGAZL", "KFTRWI", "Pixel 9", ""]:
+		assert(not DeviceSettings.uses_segmented_covers("Android", model), "Non-stick model was changed: " + model)
+	assert(not DeviceSettings.uses_segmented_covers("Windows", "AFTKA"))
+
+	var room = preload("res://scripts/full_store.gd").new()
+	add_child(room)
+	room.segmented_covers = true
+	var items: Array = []
+	for n in range(720):
+		items.append({"ratingKey": str(n + 1), "title": "Segmented movie", "type": "movie", "thumb": "/library/metadata/%d/thumb" % (n + 1)})
+	var requested: Array[int] = []
+	room.cover_requested.connect(func(key, _item): requested.append(key))
+	room.show_catalog([{"title": "ACTION", "items": items}])
+	var original_bays: Array = room.nearby_bays.duplicate()
+	assert(original_bays.size() <= room.FIRE_TV_MAX_BAYS and original_bays.size() < room.bays.size())
+	assert(room.covers.size() == requested.size() and requested.size() < items.size(), "Entrance requested covers for the whole store")
+	var near_key: int = requested[0]
+	var near_path: String = room.bays[near_key / room.SLOTS_PER_BAY]["items"][near_key % room.SLOTS_PER_BAY]["thumb"]
+	var image := Image.create(32, 48, false, Image.FORMAT_RGB8)
+	room.set_cover(near_key, image)
+	assert(room.shared_cover_textures.has(near_path))
+	var far := -1
+	var far_distance := 0.0
+	for bay in range(room.bays.size()):
+		var distance: float = room._bay_spot(bay).distance_squared_to(room.camera.position)
+		if not original_bays.has(bay) and distance > far_distance:
+			far = bay
+			far_distance = distance
+	assert(far >= 0)
+	requested.clear()
+	var far_spot: Vector3 = room._bay_spot(far)
+	room.camera.position = far_spot
+	room._refresh_window(false)
+	assert(room.nearby_bays.has(far) and room.nearby_bays != original_bays)
+	assert(requested.has(far * room.SLOTS_PER_BAY))
+	assert(not room.shared_cover_textures.has(near_path), "Old segment retained an out-of-range GPU texture")
+	room.set_cover(near_key, image)
+	assert(not room.shared_cover_textures.has(near_path), "Late download must not reload an abandoned segment")
+	assert(room.covers.size() <= room.FIRE_TV_MAX_BAYS * room.rack_fill)
+	requested.clear()
+	room._refresh_window(false)
+	assert(requested.is_empty(), "Stationary camera must not enqueue the same covers again")
+	room.queue_free()
+
+	# Drive the actual catalog-to-store path. Never populate the bulk-artwork
+	# queue on this profile, even for a first launch without a saved catalog.
+	fire_tv_segmented_covers = true
+	full_store.segmented_covers = true
+	var current_resolution: int = full_store.cover_resolution
+	plex_screen = "store_loading"
+	plex_panel.visible = true
+	var movie := {"ratingKey": "1", "title": "Segment test", "type": "movie", "Genre": [{"tag": "Action"}]}
+	_store_inventory_ready([movie], [], [{"ratingKey": "2", "type": "episode", "thumb": "/not-for-startup"}])
+	assert(load_phase == "building" and full_background.is_empty())
+	await get_tree().process_frame
+	await get_tree().process_frame
+	assert(store_overview.visible and load_phase.is_empty() and full_store.cover_resolution == current_resolution)
+	assert(_poster_worker_limit() == 4)
+	_close_plex()
+	fire_tv_segmented_covers = false
+	full_store.segmented_covers = false
+	print("RETRO_RENTAL_FIRE_TV_SEGMENTS_OK")
 
 func _test_device_settings() -> void:
 	var nav: Control = full_store.navigation
@@ -942,6 +1024,22 @@ func _test_lobby_displays() -> void:
 	for display in full_store.lobby_displays:
 		assert(not per_department[display["department"]].has(display["key"]), "Title repeated on the same stand")
 		per_department[display["department"]][display["key"]] = true
+	var saved_layout: Array = full_store.bays.duplicate(true)
+	var new_titles: Array = []
+	for n in range(80, 92):
+		new_titles.append({"title": "Newly synced %d" % n, "ratingKey": str(n), "type": "movie",
+			"thumb": "/library/metadata/%d/thumb" % n, "addedAt": n + 100,
+			"originallyAvailableAt": Time.get_date_string_from_system()})
+	var paths: Array = full_store.queue_feature_rotation(items + new_titles, 0)
+	assert(full_store.featured_posters.size() == 8, "Four additional posters should be mounted away from the entrance")
+	var display: Dictionary = full_store.lobby_displays.filter(func(slot): return slot["department"] == "NEW RELEASES")[0]
+	assert(paths.has(str(display["pending"]["thumb"])), "Recently released title not queued")
+	assert(int(display["item"]["ratingKey"]) < 80, "Promotion changed before the replacement cover was ready")
+	for path in paths:
+		full_store.set_feature_cover(path, image)
+	assert(int(display["item"]["ratingKey"]) >= 80 and display["material"].albedo_texture != null, "Artwork and the selectable title must change together")
+	assert(full_store.bays == saved_layout, "Feature rotation must not move any regular shelves")
+	print("RETRO_RENTAL_ROTATING_FEATURES_OK")
 	# Libraries with no movie artwork do not retain stale stands or collision.
 	full_store.show_catalog([{"title": "TV SHOWS", "items": [{"title": "Show", "type": "show"}]}])
 	assert(full_store.lobby_displays.is_empty() and full_store.featured_materials.is_empty(), "Catalog rebuild retained stale promotional artwork")
@@ -1308,6 +1406,7 @@ func _apply_device_preferences() -> void:
 	full_store.set_banner_text(str(device_preferences["store_banner"]))
 	full_store.set_contact_shadows_enabled(device_preferences["shadows"] == "on" or (device_preferences["shadows"] == "preset" and graphics != "performance"))
 	full_store.camera.far = float(device_preferences["distance"])
+	full_store.segmented_covers = fire_tv_segmented_covers
 	full_store.cover_resolution = int(device_preferences["cover_resolution"])
 	full_store.rack_fill = int(device_preferences["rack_fill"])
 	var lighting: float = {"dim": 0.75, "standard": 1.0, "bright": 1.25}[device_preferences["lighting"]]
@@ -1538,6 +1637,7 @@ func _process(delta: float) -> void:
 			if int(request["due_ms"]) <= Time.get_ticks_msec():
 				_schedule_full_pump()
 				break
+	_tick_catalog_sync()
 	if pending_store_update:
 		_apply_store_inventory()
 	elapsed += delta
@@ -1568,6 +1668,8 @@ func _update_diagnostics() -> void:
 		var bridge = Engine.get_singleton("RetroRentalVault") if Engine.has_singleton("RetroRentalVault") else null
 		diagnostics.text += "\nPlayback bridge: " + _playback_bridge_mode(bridge, "restart").capitalize()
 		diagnostics.text += " | Resume lookup: " + ("Ready" if _native_has_method(bridge, &"previewResume") else "Unavailable")
+	if fire_tv_segmented_covers:
+		diagnostics.text += "\nFire TV Stick: nearby covers"
 	if not last_artwork_summary.is_empty():
 		diagnostics.text += "\n" + last_artwork_summary
 
@@ -1582,6 +1684,8 @@ func _build_plex_interface() -> void:
 	plex.connected.connect(_plex_connected)
 	plex.libraries_ready.connect(_libraries_for_store)
 	plex.store_inventory_ready.connect(_store_inventory_ready)
+	plex.background_inventory_ready.connect(_background_catalog_ready)
+	plex.background_inventory_failed.connect(_background_catalog_failed)
 	plex.store_inventory_preview.connect(_store_inventory_preview)
 	plex.store_inventory_error.connect(_store_inventory_error)
 	plex.store_inventory_progress.connect(_store_inventory_progress)
@@ -1686,6 +1790,7 @@ func _open_plex(pick_servers: bool = false) -> void:
 		main_canvas.visible = false
 		_set_original_scene_visible(false)
 		full_request_id = -1
+		_adopt_staged_catalog()
 		full_store.show_catalog(full_sections)
 		_open_store_overview()
 		if not ("--smoke-test" in OS.get_cmdline_user_args()):
@@ -1698,6 +1803,7 @@ func _open_plex(pick_servers: bool = false) -> void:
 	plex.resume_or_signin(pick_servers)
 
 func _close_plex() -> void:
+	_reset_catalog_sync()
 	store_overview.hide()
 	_reset_phase3_navigation()
 	beta_continue_origin = false
@@ -1755,6 +1861,7 @@ func _clear_and_signin() -> void:
 	plex.start()
 
 func _logout() -> void:
+	_reset_catalog_sync()
 	_reset_phase3_navigation()
 	load_phase = ""
 	if loading_bar:
@@ -1922,6 +2029,7 @@ func _browse_button(text: String, action: Callable, parent: Container = null) ->
 	return button
 
 func _load_libraries() -> void:
+	_reset_catalog_sync()
 	if not ("--smoke-test" in OS.get_cmdline_user_args()):
 		load_phase = "catalog"
 		_begin_download_stats()
@@ -1954,7 +2062,73 @@ func _libraries_for_store(items: Array) -> void:
 	loading_bar.visible = false
 	plex_text.text = "Loading your Plex libraries and collections…"
 	_browse_button("Cancel", _close_plex).grab_focus()
+	catalog_libraries = items.duplicate()
+	var snapshot: Array = plex.load_inventory_snapshot(catalog_libraries)
+	if snapshot.size() == 3 and not snapshot[0].is_empty():
+		warm_catalog_start = true
+		_store_inventory_ready(snapshot[0], snapshot[1], snapshot[2])
+		return
 	plex.load_store_inventory(items)
+
+func _reset_catalog_sync() -> void:
+	if catalog_sync_busy:
+		plex.inventory_generation += 1
+	catalog_libraries.clear()
+	staged_catalog.clear()
+	catalog_sync_at = 0
+	feature_rotate_at = 0
+	catalog_sync_busy = false
+	warm_catalog_start = false
+
+func _tick_catalog_sync() -> void:
+	var in_store: bool = full_store_session and full_store.active and full_store.interaction_enabled and not plex_panel.visible and load_phase.is_empty() and not main_canvas.visible
+	plex.background_inventory_paused = not in_store or (fire_tv_segmented_covers and (not full_queue.is_empty() or _full_active_count() > 0))
+	if catalog_libraries.is_empty() or not in_store:
+		return
+	var now := Time.get_ticks_msec()
+	if feature_rotate_at > 0 and now >= feature_rotate_at:
+		feature_rotate_at = now + FEATURE_ROTATE_MS
+		_refresh_feature_artwork()
+	if not catalog_sync_busy and catalog_sync_at > 0 and now >= catalog_sync_at and _full_active_count() == 0 and full_queue.is_empty() and full_background.is_empty():
+		catalog_sync_busy = true
+		catalog_sync_at = now + CATALOG_SYNC_MS
+		plex.load_store_inventory(catalog_libraries, true)
+
+func _background_catalog_failed() -> void:
+	catalog_sync_busy = false
+	# Keep the usable store and retry quietly rather than interrupt browsing.
+	catalog_sync_at = Time.get_ticks_msec() + 60000
+
+func _background_catalog_ready(items: Array, collections: Array, tv: Array) -> void:
+	if not catalog_sync_busy or catalog_libraries.is_empty():
+		return
+	catalog_sync_busy = false
+	# Do not replace the scene with an empty catalog while someone browses.
+	# Invalidate its old snapshot so a later reconnect can see the empty result.
+	plex.save_inventory_snapshot(catalog_libraries, items, collections, tv)
+	if items.is_empty():
+		return
+	staged_catalog = [items, collections, tv]
+	feature_rotate_at = Time.get_ticks_msec() + 50
+
+func _adopt_staged_catalog() -> void:
+	if staged_catalog.is_empty():
+		return
+	store_catalog_items = staged_catalog[0]
+	store_catalog_collections = staged_catalog[1]
+	_index_beta_catalog(store_catalog_items, staged_catalog[2])
+	plex.artwork_profiles = _select_artwork(store_catalog_items, store_catalog_collections, staged_catalog[2])
+	full_sections = _sections_for_current_layout()
+	staged_catalog.clear()
+
+func _refresh_feature_artwork() -> void:
+	var items: Array = store_catalog_items if staged_catalog.is_empty() else staged_catalog[0]
+	for path in full_store.queue_feature_rotation(items, feature_rotation):
+		if not full_background.has(path):
+			full_background.push_front(path)
+	feature_rotation += 1
+	if not full_background.is_empty():
+		_schedule_full_pump()
 
 func _store_inventory_progress(message: String) -> void:
 	if plex_screen == "store_loading":
@@ -1981,6 +2155,7 @@ func _sections_for_current_layout() -> Array:
 	return sections
 
 func _refresh_store_layout() -> void:
+	_adopt_staged_catalog()
 	var sections := _sections_for_current_layout()
 	if sections.is_empty():
 		return
@@ -2005,6 +2180,8 @@ func _refresh_store_layout() -> void:
 func _store_inventory_ready(items: Array, collections: Array, tv_artwork: Array = []) -> void:
 	if plex_screen != "store_loading":
 		return
+	if not warm_catalog_start:
+		plex.save_inventory_snapshot(catalog_libraries, items, collections, tv_artwork)
 	_index_beta_catalog(items, tv_artwork)
 	_sync_rental_scope()
 	store_catalog_items = items.duplicate()
@@ -2023,6 +2200,14 @@ func _store_inventory_ready(items: Array, collections: Array, tv_artwork: Array 
 	fallback_paths.clear()
 	var seen := _select_artwork(items, collections, tv_artwork)
 	plex.artwork_profiles = seen
+	var now := Time.get_ticks_msec()
+	catalog_sync_at = now + (1000 if warm_catalog_start else CATALOG_SYNC_MS)
+	feature_rotate_at = now + 100
+	if warm_catalog_start or fire_tv_segmented_covers:
+		load_phase = "building"
+		plex_text.text = "Opening your saved rental store…" if warm_catalog_start else "Opening your rental store…"
+		_prepare_store_display.call_deferred()
+		return
 	plex.cache.retain_artwork(seen)
 	for path in seen:
 		full_background.append(str(path))
@@ -2107,7 +2292,17 @@ func _prepare_store_display() -> void:
 	full_store.show_catalog(full_sections)
 	display_total = full_queue.size()
 	display_geometry_ready = true
-	_update_loading_progress()
+	if warm_catalog_start or fire_tv_segmented_covers:
+		warm_catalog_start = false
+		load_phase = ""
+		loading_bar.visible = false
+		_clear_plex_list()
+		plex_screen = "store_active"
+		download_overlay.hide()
+		plex_panel.visible = false
+		_open_store_overview()
+	else:
+		_update_loading_progress()
 	_schedule_full_pump()
 
 func _check_loading_complete() -> void:
@@ -2578,6 +2773,16 @@ func _cancel_full_workers() -> void:
 func _full_cover_requested(key: int, item: Dictionary) -> void:
 	var path := str(item.get("thumb", ""))
 	if not path.is_empty() and not fallback_paths.has(path):
+		if fire_tv_segmented_covers:
+			# A cover already in flight may also be on a newly visible rack.
+			for request in full_worker_jobs:
+				if not request.is_empty() and request["path"] == path:
+					if not request["keys"].has(key):
+						request["keys"].append(key)
+					return
+			for request in full_queue:
+				if request["key"] == key and request["path"] == path:
+					return
 		full_queue.append({"key": key, "path": path})
 		if not ("--smoke-test" in OS.get_cmdline_user_args()):
 			_schedule_full_pump()
@@ -2817,6 +3022,7 @@ func _full_worker_ready(request_id: int, image: Image, index: int) -> void:
 		return
 	full_worker_jobs[index] = {}
 	if full_store.active:
+		full_store.set_feature_cover(str(request["path"]), image)
 		for key in request["keys"]:
 			full_store.set_cover(key, image)
 	if load_phase in ["artwork", "display"] and int(request.get("attempt", 0)) > 0:
@@ -3612,6 +3818,9 @@ func _play_selected_media(key: String, mode: String = "auto") -> void:
 
 
 func _poster_worker_limit() -> int:
+	if fire_tv_segmented_covers and load_phase != "artwork":
+		var workers := "display_workers" if load_phase == "display" else "background_workers"
+		return mini(FIRE_TV_COVER_WORKERS, int(device_preferences[workers]))
 	match load_phase:
 		"artwork":
 			return artwork_concurrency
