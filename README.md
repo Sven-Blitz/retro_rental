@@ -1,6 +1,6 @@
 # Retro Rental
 
-Retro Rental turns your Plex library into a video rental store you can walk through. Browse shelves by genre or collection, pick up a case, and play something from your own library or a Plex server shared with you.
+Retro Rental turns your Plex libraries into a walkable video rental store inspired by the late ’80s and early ’90s. Browse shelves by genre or collection, pick up a case, and play something from your own library or a Plex server shared with you.
 
 It’s an independently built Android and Android TV app inspired by Halcyon’s walkable video store. Retro Rental connects directly to Plex using your account. It doesn’t use Halcyon code or art, and it doesn’t require a Halcyon server, a browser, or a separate Retro Rental server.
 
@@ -8,22 +8,32 @@ It’s an independently built Android and Android TV app inspired by Halcyon’s
 
 ## What you can do today
 
-- **Walk the store or browse a 2D directory.** Explore movie racks, New Releases, and Staff Picks. Use a TV remote, touch controls, or a gamepad.
+- **Walk the store or browse a 2D directory.** Explore a checkerboard lobby, teal and burgundy signs, and shelves of DVD cases. Smaller genres and collections have their own wire racks. Use a TV remote, touch controls, or a gamepad.
 - **Find a title and follow directions to its shelf.** Search from Find a Movie or the Checkout desk. Directions are available from those search results, not from individual title pages.
 - **Watch and pick up where you left off.** Open movie and TV-series details, browse seasons and episodes, use Continue Watching or your rental queue, and resume playback. The Android player supports compatible audio and subtitle tracks, including subtitle search through Plex when available. Title pages can play trailers when Plex provides them.
-- **Switch servers and make the store yours.** Browse Plex libraries you can access, set your own store banner text in **Settings → Appearance** (default: **Retro Rentals**), choose primary and accent colors, or enable sharper box fronts. Ashley’s Treats is a decorative popcorn and candy stand in the lobby.
+- **Browse multiple Plex servers together.** Select one or more servers your Plex account can access to fill a single store. Plex is the only supported media source.
+- **Make the store yours.** Open Settings from the computer near Checkout. Customize the **Retro Rentals** banner, choose your menu colors, sharpen box fronts, or switch between **Genres and Collections** and **Just Genres** without restarting. The entrance overview explains the controls and highlights places like Checkout and Find a Movie.
 
 ## Install and update
 
-Download the APK directly; there’s no ZIP to extract. It includes ARM64, 32-bit ARM, and x86-64 builds for compatible Android phones and Android TV devices, including NVIDIA Shield and compatible Android-based Fire TV devices. Fire TV devices that don’t run Android apps cannot install this APK. You’ll need a Plex account with access to a Plex Media Server.
+Download the APK directly; there’s no ZIP to extract.
 
-For updates, install the new APK **over** the existing Retro Rental installation. Don’t uninstall or clear data first if you want to keep your Plex sign-in, artwork cache, and settings. On Shield, press **Back** while walking to return to the title menu, then select **Settings** with the remote.
+| Device | What you need |
+| --- | --- |
+| **Android phones and tablets** | Android **7.0 (Nougat, API 24)** or newer. |
+| **NVIDIA SHIELD TV / SHIELD TV Pro and other Android TV devices** | Android TV based on Android **7.0** or newer. |
+| **Amazon Fire TV Stick** | A compatible model running Android-based **Fire OS 6 or newer**. Fire OS 5 and **Vega OS** models cannot install this APK. [Check your Fire TV model](https://developer.amazon.com/docs/fire-tv/fire-os-overview). |
+| **Roku Stick / Roku TV** | This Android APK does not install on Roku. |
+
+The APK includes ARM64, 32-bit ARM, and x86-64 support. The OS version is the installation minimum, not a guarantee of smooth 3D browsing or support for every video format. You’ll need a Plex account with access to a Plex Media Server.
+
+For updates, install the new APK **over** the existing Retro Rental installation. Don’t uninstall or clear data first if you want to keep your Plex sign-in, artwork cache, and settings. On TV, use your remote to select the **Settings** computer in the front-right corner of the store, or open **Settings** from the title menu.
 
 ## Roadmap
 
 **Phases 1–3: foundation shipped.** Plex sign-in and playback, the 3D store and 2D directory, remote navigation, shared-server browsing, title search and shelf guidance, and appearance controls are in the app. The app is available for direct download.
 
-**Phase 4: faster startup and better performance on TVs.** The items below are planned, not claims about the current build.
+**Phase 4: store refresh and TV performance.** The new store, Plex multi-server browsing, and in-store Settings are here. Faster startup and further TV performance improvements are next. Roku development is paused.
 
 1. Measure Plex reconnect, catalog loading, artwork and shelf preparation, and time to first usable input on the Shield. The goal is a cached start under 10 seconds, not a measured result.
 2. Open from the saved catalog and artwork after validating the Plex session. Sync library changes in the background without forcing a full artwork refresh or leaving nearby shelves blank.
