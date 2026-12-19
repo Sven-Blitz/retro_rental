@@ -9,13 +9,14 @@ const Adapter = preload("res://scripts/media/alternate_server.gd")
 const ThemeStyle = preload("res://scripts/retro_theme.gd")
 const MAX_CONNECTED_SOURCES := 8
 
-var _screen := "sources"
+var _screen := "providers"
 var _generation := 0
 var _profiles: Dictionary = {}
 var _session_candidate: Node
 var _device_id := ""
 var _selected: Dictionary = {}
 var _profile_type := ""
+var _active_provider := ""
 var _keyboard_target: LineEdit
 var _keyboard: GridContainer
 var _keyboard_upper := false
@@ -71,23 +72,28 @@ func _ready() -> void:
 func open(device_id: String) -> void:
 	_device_id = device_id
 	show()
-	_show_sources()
+	_show_providers()
 
 
 func go_back() -> void:
 	match _screen:
-		"sources":
+		"providers":
 			hide()
 			closed.emit()
-		"form", "signing_in", "loading_sources":
+		"sources":
+			_show_providers()
+		"form", "signing_in":
 			_cancel_signin()
-			_show_sources()
-		"library":
+			if _provider_ids().is_empty():
+				_show_providers()
+			else:
+				_show_sources()
+		"library", "loading_sources":
 			_show_sources()
 		"children":
 			_return_to_library()
 		_:
-			_show_sources()
+			_show_providers()
 
 
 func _exit_tree() -> void:
@@ -135,34 +141,69 @@ func _note(message: String) -> void:
 	_body.add_child(label)
 
 
+func _show_providers() -> void:
+	_generation += 1
+	_active_provider = ""
+	_body_reset("providers", "What type of server would you like to connect to?")
+	_button("Plex", _open_plex).grab_focus()
+	_button("Jellyfin", _choose_provider.bind("jellyfin"))
+	_button("Emby", _choose_provider.bind("emby"))
+	_note("Choose one provider. After connecting, select one or more of its servers.")
+
+
+func _provider_ids() -> Array:
+	if _active_provider not in ["jellyfin", "emby"]:
+		return []
+	return _profiles.keys().filter(func(id): return _profiles[id]["provider"] == _active_provider)
+
+
+func _choose_provider(provider: String) -> void:
+	if provider not in ["jellyfin", "emby"]:
+		return
+	_active_provider = provider
+	if _provider_ids().is_empty():
+		_show_form(provider)
+	else:
+		_show_sources()
+
+
 func _show_sources(status: String = "") -> void:
 	_generation += 1
-	_body_reset("sources", "Media sources")
-	_button("Plex  ·  link or use saved account", _open_plex).grab_focus()
-	_note("For Jellyfin and Emby, use the HTTPS address you normally use to reach your server.")
-	var row := HBoxContainer.new()
-	_body.add_child(row)
-	_button("Add Jellyfin", _show_form.bind("jellyfin"), row).disabled = _profiles.size() >= MAX_CONNECTED_SOURCES
-	_button("Add Emby", _show_form.bind("emby"), row).disabled = _profiles.size() >= MAX_CONNECTED_SOURCES
-	for id in _profiles:
+	if _active_provider not in ["jellyfin", "emby"]:
+		_show_providers()
+		return
+	var provider := _active_provider.capitalize()
+	var ids := _provider_ids()
+	_body_reset("sources", "Choose one or more " + provider + " servers")
+	var add := _button("Add " + provider + " server", _show_form.bind(_active_provider))
+	add.disabled = ids.size() >= MAX_CONNECTED_SOURCES
+	var first: Control
+	for id in ids:
 		var rec: Dictionary = _profiles[id]
 		var group := HBoxContainer.new()
 		_body.add_child(group)
 		var option := CheckButton.new()
-		option.text = "%s  ·  %s" % [str(rec["provider"]).capitalize(), rec["label"]]
+		option.text = str(rec["label"])
 		option.custom_minimum_size.y = 57
 		option.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		option.set_pressed_no_signal(bool(_selected.get(id, false)))
 		option.toggled.connect(func(active: bool): _selected[id] = active)
 		group.add_child(option)
+		if first == null:
+			first = option
 		_button("Remove", _remove.bind(id), group)
-	if not _profiles.is_empty():
-		_button("Browse selected Jellyfin / Emby servers", _browse_sources)
+	if not ids.is_empty():
+		_button("Use selected " + provider + " servers", _browse_sources)
 	if not status.is_empty():
 		_note(status)
+	if first != null:
+		first.grab_focus()
+	else:
+		add.grab_focus()
 
 
 func _open_plex() -> void:
+	_active_provider = ""
 	hide()
 	plex_selected.emit()
 
@@ -179,6 +220,8 @@ func _remove(id: String) -> void:
 
 
 func _show_form(provider: String, status: String = "", remembered_base: String = "", remembered_name: String = "") -> void:
+	if provider != _active_provider or provider not in ["jellyfin", "emby"]:
+		return
 	_profile_type = provider
 	_body_reset("form", "Connect to " + provider.capitalize())
 	_note("Use a server reachable over HTTPS with a trusted certificate. Server connections in this preview last until you close Retro Rental.")
@@ -326,7 +369,7 @@ func _browse_sources() -> void:
 	_pager.clear()
 	_browse_back.clear()
 	_page_step = 0
-	for id in _profiles:
+	for id in _provider_ids():
 		if not bool(_selected.get(id, false)):
 			continue
 		var rec: Dictionary = _profiles[id]
@@ -360,7 +403,7 @@ func _load_page() -> void:
 		for item in reply["items"]:
 			rows.append({"item": item, "source": state["id"]})
 	rows.sort_custom(func(a: Dictionary, b: Dictionary): return str(a["item"]["title"]).nocasecmp_to(str(b["item"]["title"])) < 0)
-	var title := "Selected media servers"
+	var title := "Selected " + _active_provider.capitalize() + " servers"
 	if problems > 0:
 		title += "  ·  Some libraries couldn’t load"
 	_page_step += 1

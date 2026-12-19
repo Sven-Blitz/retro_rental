@@ -499,7 +499,7 @@ func _ready() -> void:
 		print("RETRO_RENTAL_SMOKE_OK")
 		get_tree().quit(0)
 	else:
-		plex.restore_session.call_deferred()
+		_open_source_picker.call_deferred()
 
 func _test_device_settings() -> void:
 	var nav: Control = full_store.navigation
@@ -1463,7 +1463,7 @@ func _clear_plex_list() -> void:
 func _build_media_source_picker() -> void:
 	media_source_picker = preload("res://scripts/media/source_picker.gd").new()
 	add_child(media_source_picker)
-	media_source_picker.plex_selected.connect(_open_plex)
+	media_source_picker.plex_selected.connect(_open_plex.bind(true))
 	media_source_picker.closed.connect(_leave_source_picker)
 
 func _connect_from_menu() -> void:
@@ -1481,10 +1481,10 @@ func _leave_source_picker() -> void:
 	main_canvas.show()
 	connect_button.grab_focus()
 
-func _open_plex() -> void:
+func _open_plex(pick_servers: bool = false) -> void:
 	_reset_phase3_navigation()
 	beta_continue_origin = false
-	if full_store_session and not full_sections.is_empty() and not plex.server_url.is_empty():
+	if not pick_servers and full_store_session and not full_sections.is_empty() and not plex.server_url.is_empty():
 		plex_panel.visible = false
 		main_canvas.visible = false
 		_set_original_scene_visible(false)
@@ -1495,7 +1495,7 @@ func _open_plex() -> void:
 	plex_screen = "connect"
 	plex_panel.visible = true
 	_clear_plex_list()
-	plex.resume_or_signin()
+	plex.resume_or_signin(pick_servers)
 
 func _close_plex() -> void:
 	_reset_phase3_navigation()
@@ -1543,7 +1543,7 @@ func _restore_problem(text: String) -> void:
 	download_overlay.hide()
 	plex_text.text = text
 	_clear_plex_list()
-	_browse_button("Retry saved session", plex.restore_session).grab_focus()
+	_browse_button("Retry saved session", plex.restore_session.bind(true)).grab_focus()
 	_browse_button("Clear saved session and sign in", _clear_and_signin)
 
 func _clear_and_signin() -> void:

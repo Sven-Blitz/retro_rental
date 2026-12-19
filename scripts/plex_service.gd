@@ -244,21 +244,21 @@ func _vault():
 		return Engine.get_singleton("RetroRentalVault")
 	return null
 
-func resume_or_signin() -> void:
+func resume_or_signin(pick_servers: bool = false) -> void:
 	var vault = _vault()
 	if vault == null:
 		start()
 		return
 	var saved = JSON.parse_string(str(vault.loadSession()))
 	if saved is Dictionary and saved.get("state") == "ok":
-		restore_session()
+		restore_session(pick_servers)
 	elif saved is Dictionary and saved.get("state") == "missing":
 		start()
 	else:
 		restore_started.emit()
 		restore_problem.emit("Stored session cannot be unlocked. Clear it and sign in again.")
 
-func restore_session() -> void:
+func restore_session(pick_servers: bool = false) -> void:
 	var vault = _vault()
 	if vault == null:
 		return
@@ -293,7 +293,7 @@ func restore_session() -> void:
 		return
 	if reply[1] is Dictionary:
 		account_id = str(reply[1].get("id", ""))
-	await discover(run)
+	await discover(run, pick_servers)
 
 func forget_session() -> bool:
 	var vault = _vault()
@@ -341,7 +341,7 @@ func start() -> void:
 			return
 	message.emit("PIN expired. Select Connect Plex to retry.")
 
-func discover(run: int) -> void:
+func discover(run: int, pick_servers: bool = false) -> void:
 	message.emit("Finding Plex servers…")
 	var updated = await _fetch_resources(run)
 	if run != generation:
@@ -353,6 +353,9 @@ func discover(run: int) -> void:
 	if servers.is_empty():
 		message.emit("No Plex servers found. Connect Plex to retry.")
 	else:
+		if pick_servers:
+			servers_ready.emit(servers)
+			return
 		if not preferred_server.is_empty():
 			var saved := _saved_source_ids()
 			if saved.is_empty() and servers.size() > 1:
