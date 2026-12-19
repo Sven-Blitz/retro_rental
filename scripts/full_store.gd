@@ -19,7 +19,10 @@ const COMPACT_TIERS := 4
 const COMPACT_STEP := 1.16
 const COMPACT_DEPTH := 0.46
 const COMPACT_HALF_FOOTPRINT := Vector2(1.95, 1.03)
-const COMPACT_RACK_X := [-24.0, -8.0, 8.0, 24.0]
+const COMPACT_POD_X := [-24.0, 24.0, -8.0, 8.0]
+const COMPACT_POD_SIZE := 3
+const COMPACT_POD_SPACING := 4.55
+const COMPACT_AISLE_OFFSET := 5.75
 var cover_resolution := 128
 var rack_fill := 40
 var lighting_multiplier := 1.0
@@ -257,6 +260,30 @@ func _compact_row_y(bay: int, row: int) -> float:
 func _compact_row_width(bay: int, row: int) -> int:
 	return mini(COMPACT_COLUMNS, bays[bay]["items"].size() - row * COMPACT_COLUMNS)
 
+# Place wire racks in groups of two or three, spread left/right along the
+# browsing aisles. Fill aisle rows before putting another group in the same row.
+func _compact_layout(count: int, rows: int) -> Array[Vector3]:
+	var result: Array[Vector3] = []
+	if count == 0:
+		return result
+	var pod_count := ceili(float(count) / COMPACT_POD_SIZE)
+	var rows_used := mini(rows, pod_count)
+	for pod in range(pod_count):
+		var ordinal := pod % rows_used
+		var row := roundi(float(ordinal * (rows - 1)) / maxi(1, rows_used - 1))
+		var lane := pod / rows_used
+		var pod_x: float = COMPACT_POD_X[lane]
+		if ordinal % 2 == 1:
+			pod_x = -pod_x
+		var pod_z := RACK_START_Z - row * RACK_Z + COMPACT_AISLE_OFFSET
+		# Split the remainder across the first groups so four racks means
+		# two pairs, not a group of three plus an isolated stand.
+		var size := count / pod_count + (1 if pod < count % pod_count else 0)
+		for index in range(size):
+			var x := pod_x + (float(index) - float(size - 1) * 0.5) * COMPACT_POD_SPACING
+			result.append(Vector3(x, 0.0, pod_z))
+	return result
+
 func show_catalog(sections: Array) -> void:
 	clear_route()
 	route_grid = null
@@ -284,7 +311,7 @@ func show_catalog(sections: Array) -> void:
 				_add_bay(str(section.get("title", "TITLES")), items.slice(offset, offset + rack_fill), offset == 0, false)
 	if bays.is_empty():
 		return
-	rack_rows = maxi(2, ceili(float(compact_count) / COMPACT_RACK_X.size()))
+	rack_rows = maxi(2, ceili(float(compact_count) / (COMPACT_POD_X.size() * COMPACT_POD_SIZE)))
 	while RACK_COLUMNS + rack_rows * 2 + rack_rows * RACK_COLUMNS * 2 < bays.size() - compact_count:
 		rack_rows += 1
 	var back_z := RACK_START_Z - float(rack_rows - 1) * RACK_Z - 10.0
@@ -300,15 +327,11 @@ func show_catalog(sections: Array) -> void:
 			var center := Vector3(float(column - 2) * RACK_X, 0, z)
 			locations.append({"origin": center, "yaw": 0.0, "wall": false})
 			locations.append({"origin": center, "yaw": PI, "wall": false})
+	var compact_locations := _compact_layout(compact_count, rack_rows)
 	var start := 0
 	while start < bays.size():
 		if bays[start]["compact"]:
-			# Between shelf columns, offset toward the aisle; no full shelf,
-			# wall backing, or opposite shelf face is assigned to this rack.
-			var index := compact_centers.size()
-			var x: float = COMPACT_RACK_X[index % COMPACT_RACK_X.size()]
-			var z := RACK_START_Z + 3.9 - float(index / COMPACT_RACK_X.size()) * RACK_Z
-			var center := Vector3(x, 0, z)
+			var center := compact_locations[compact_centers.size()]
 			compact_centers.append(center)
 			bays[start]["origin"] = center
 			bays[start]["yaw"] = 0.0

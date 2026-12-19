@@ -497,6 +497,7 @@ func _ready() -> void:
 		_close_plex()
 		assert(not plex_panel.visible, "Plex interface did not close")
 		await _test_compact_wire_racks()
+		_test_compact_rack_spacing()
 		print("RETRO_RENTAL_SMOKE_OK")
 		get_tree().quit(0)
 	else:
@@ -561,6 +562,44 @@ func _test_compact_wire_racks() -> void:
 	assert(full_store.bays.size() == 1 and full_store.bays[0]["compact"] and full_store.rack_count == 0)
 	assert(full_store.guide_to(full_store.find_department("SET")))
 	print("RETRO_RENTAL_COMPACT_WIRE_RACKS_OK")
+
+func _test_compact_rack_spacing() -> void:
+	# Test sparse displays, even/odd pod sizes, and every aisle at capacity.
+	for count in [0, 1, 2, 3, 4, 7, 23, 24, 25, 120]:
+		var rows := maxi(2, ceili(float(count) / 12))
+		var positions: Array[Vector3] = full_store._compact_layout(count, rows)
+		assert(positions.size() == count)
+		for i in range(positions.size()):
+			var nearest := INF
+			var a := positions[i]
+			assert(absf(a.x) > full_store.COMPACT_HALF_FOOTPRINT.x and a.z < 7.0, "Blocked the central lane or lobby")
+			for j in range(positions.size()):
+				if i != j:
+					nearest = minf(nearest, a.distance_to(positions[j]))
+			assert(nearest >= 4.5 and (count <= 1 or nearest < 4.6), "Compact racks overlap or are too far from their neighbors")
+	var displays: Array = []
+	for i in range(25):
+		displays.append({"title": "Wire set %d" % i, "kind": "collection", "items": [{"title": "Wire movie %d" % i, "ratingKey": "wire-%d" % i}]})
+	var regular: Array = []
+	for i in range(1300):
+		regular.append({"title": "Regular movie %d" % i, "ratingKey": "regular-%d" % i})
+	displays.append({"title": "Full shelves", "kind": "genre", "items": regular})
+	full_store.show_catalog(displays)
+	assert(full_store.rack_rows >= 3 and full_store.compact_centers.size() == 25)
+	var occupied_rows := {}
+	var occupied_sides := {}
+	for i in range(full_store.compact_centers.size()):
+		var center: Vector3 = full_store.compact_centers[i]
+		occupied_rows[center.z] = true
+		occupied_sides[signf(center.x)] = true
+		var destination: Dictionary = full_store.find_shelf("wire-%d" % i)
+		assert(full_store._blocked(center) and not full_store._blocked(full_store._bay_spot(i)))
+		assert(not full_store._blocked(destination["position"]) and full_store.guide_to(destination), "A wire rack is unreachable")
+	for center: Vector3 in full_store.rack_centers:
+		for wire: Vector3 in full_store.compact_centers:
+			assert(absf(center.z - wire.z) > 1.65 + full_store.COMPACT_HALF_FOOTPRINT.y, "Wire racks overlap full shelves")
+	assert(occupied_rows.size() >= 3 and occupied_sides.size() == 2, "Wire racks are not distributed through the store")
+	print("RETRO_RENTAL_COMPACT_SPACING_OK")
 
 func _test_device_settings() -> void:
 	var nav: Control = full_store.navigation
