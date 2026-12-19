@@ -1,4 +1,5 @@
 extends Node3D
+const BannerSettings = preload("res://scripts/device_settings.gd")
 const RetroTheme = preload("res://scripts/retro_theme.gd")
 const StoreSurfaces = preload("res://scripts/store_surfaces.gd")
 ## A walkable rental store with double-sided racks and resident cover art.
@@ -61,7 +62,7 @@ var info_panel: PanelContainer
 var diagnostics_label: Label
 var geometry: Node3D
 var rental_banner: Label3D
-var rental_server_name := ""
+var rental_banner_text := BannerSettings.DEFAULT_BANNER
 var lobby_displays: Array[Dictionary] = []
 var lobby_highlight: Node3D
 var interactive_stations: Array[Dictionary] = []
@@ -1317,24 +1318,14 @@ func _tapered_endcap() -> ArrayMesh:
 	builder.generate_normals()
 	return builder.commit()
 
-func set_server_name(server_name: String) -> void:
-	var safe := ""
-	for letter in server_name.strip_edges():
-		var code: int = letter.unicode_at(0)
-		if code in [9, 10, 13, 8232, 8233]:
-			safe += " "
-		elif code >= 32 and not code in [127, 8234, 8235, 8236, 8237, 8238, 8294, 8295, 8296, 8297]:
-			safe += letter
-		if safe.length() > 60:
-			safe = safe.left(59).strip_edges() + "…"
-			break
-	rental_server_name = safe.strip_edges()
+func set_banner_text(text: String) -> void:
+	rental_banner_text = BannerSettings.sanitize_banner(text)
 	_update_rental_banner()
 
 func _update_rental_banner() -> void:
 	if not is_instance_valid(rental_banner):
 		return
-	rental_banner.text = "Retro Rental" if rental_server_name.is_empty() else rental_server_name + " Rentals"
+	rental_banner.text = rental_banner_text
 	var sign_font: Font = rental_banner.font if rental_banner.font != null else ThemeDB.fallback_font
 	var width := sign_font.get_string_size(rental_banner.text, HORIZONTAL_ALIGNMENT_LEFT, -1, rental_banner.font_size).x
 	width = (width + 2.0 * rental_banner.outline_size) * rental_banner.pixel_size

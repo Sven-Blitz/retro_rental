@@ -2,15 +2,17 @@ extends RefCounted
 ## Per-device, non-account preferences. No Plex credentials or cache data.
 const RetroTheme = preload("res://scripts/retro_theme.gd")
 const PATH := "user://retro_rental_settings.cfg"
+const DEFAULT_BANNER := "Retro Rentals"
+const BANNER_LIMIT := 40
 const DEFAULTS := {"graphics": "balanced", "fps": 0, "walk": 1.0, "look": 1.0,
 	"invert_y": false, "cover_resolution": 128, "distance": 220, "shadows": "preset",
 	"lighting": "standard", "cache_budget_mb": 0, "download_workers": 50, "display_workers": 45, "background_workers": 8,
 	"retries": 3, "timeout": 10, "artwork": "standard", "rack_fill": 40, "sort": "title",
 	"departments": "collections and genres", "store_music": "off", "quality": "auto", "autoplay": true,
 	"audio_language": "automatic", "subtitle_language": "off", "subtitle_size": "normal",
-	"subtitle_color": "white", "subtitle_position": "lower", "primary_color": "blue", "alternate_color": "gold"}
+	"subtitle_color": "white", "subtitle_position": "lower", "primary_color": "blue", "alternate_color": "gold", "store_banner": DEFAULT_BANNER}
 const GROUPS := {
-	"Appearance": ["primary_color", "alternate_color"],
+	"Appearance": ["primary_color", "alternate_color", "store_banner"],
 	"Graphics & performance": ["graphics", "fps", "cover_resolution", "distance", "shadows", "lighting"],
 	"Navigation": ["walk", "look", "invert_y"],
 	"Network & artwork": ["download_workers", "display_workers", "background_workers", "retries", "timeout", "artwork", "cache_budget_mb"],
@@ -34,7 +36,7 @@ const OPTIONS := {
 	"subtitle_language": ["off", "automatic", "en", "es", "fr", "de", "ja"],
 	"subtitle_size": ["small", "normal", "large"], "subtitle_color": ["white", "yellow"],
 	"subtitle_position": ["lower", "raised"]}
-const LABELS := {"primary_color": "Primary color", "alternate_color": "Alternate color", "graphics": "Graphics preset", "fps": "Frame rate limit", "walk": "Walking speed", "look": "Look sensitivity",
+const LABELS := {"store_banner": "Store banner text", "primary_color": "Primary color", "alternate_color": "Alternate color", "graphics": "Graphics preset", "fps": "Frame rate limit", "walk": "Walking speed", "look": "Look sensitivity",
 	"invert_y": "Invert vertical look", "cover_resolution": "Shelf texture resolution (next load)", "distance": "View distance",
 	"shadows": "Rack contact shadows", "lighting": "Store lighting",
 	"cache_budget_mb": "Artwork cache limit (trim on exit)", "download_workers": "Artwork download maximum",
@@ -49,10 +51,30 @@ const SPEEDS := [0.65, 1.0, 1.35]
 const LOOK_SPEEDS := [0.65, 1.0, 1.35]
 const RENDER_SCALE := {"performance": 0.75, "balanced": 1.0, "quality": 1.25}
 
+## One line, short enough for a lobby sign; strip formatting/bidi controls.
+static func sanitize_banner(value: Variant) -> String:
+	if not value is String:
+		return DEFAULT_BANNER
+	var safe := ""
+	for i in range(value.length()):
+		var code: int = value.unicode_at(i)
+		if code in [9, 10, 11, 12, 13, 32, 133, 160, 5760, 8232, 8233, 8239, 8287, 12288] or (code >= 8192 and code <= 8202):
+			if not safe.is_empty() and not safe.ends_with(" "):
+				safe += " "
+		elif code >= 32 and not (code >= 127 and code <= 159) and not (code >= 8203 and code <= 8207) and not (code >= 8234 and code <= 8238) and not (code >= 8288 and code <= 8303) and code not in [173, 1564, 65279]:
+			safe += value.substr(i, 1)
+		if safe.length() >= BANNER_LIMIT:
+			break
+	safe = safe.strip_edges()
+	return DEFAULT_BANNER if safe.is_empty() else safe
+
 static func validate(values: Dictionary) -> Dictionary:
 	var result := DEFAULTS.duplicate()
 	for key in DEFAULTS:
 		var value = values.get(key, DEFAULTS[key])
+		if key == "store_banner":
+			result[key] = sanitize_banner(value)
+			continue
 		if typeof(value) == typeof(DEFAULTS[key]) and value in OPTIONS[key]:
 			result[key] = value
 		elif DEFAULTS[key] is float and value is int and float(value) in OPTIONS[key]:

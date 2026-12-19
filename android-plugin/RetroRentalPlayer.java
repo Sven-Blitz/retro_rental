@@ -141,11 +141,11 @@ final class RetroRentalPlayer extends Dialog {
         this.activity = activity;
         this.request = request;
         this.navigate = navigate;
-        this.plexToken = token;
+        this.plexToken = request.isAlternateProvider() ? "" : token;
         this.quality = request.canTranscode() ? request.quality : "direct";
-        this.subtitleSearch = new PlexSubtitleSearch(request, token);
+        this.subtitleSearch = new PlexSubtitleSearch(request, plexToken);
         this.activeSubtitles = new ArrayList<>(request.subtitles);
-        this.progress = new PlexPlaybackProgress(request, token);
+        this.progress = new PlexPlaybackProgress(request, plexToken);
         this.bookmark = new LocalPlaybackBookmark(activity, request.scope, request.ratingKey, request.viewCount);
         int saved = bookmark.resolve(request.resumeMs, request.durationMs, request.viewedAt);
         // A user explicitly selecting Resume may have seen a valid preview just
@@ -155,10 +155,21 @@ final class RetroRentalPlayer extends Dialog {
         this.lastDuration = request.durationMs;
         String title = request.title;
         this.release = release;
-        headers.put("X-Plex-Token", token);
-        if (!request.clientId.isEmpty()) headers.put("X-Plex-Client-Identifier", request.clientId);
-        headers.put("X-Plex-Product", "Retro Rental");
-        headers.put("X-Plex-Platform", "Android");
+        if (request.isAlternateProvider()) {
+            String authorization = PlaybackMath.providerAuthorization(request.provider, request.clientId, token);
+            if (authorization.isEmpty()) throw new IllegalArgumentException("Invalid provider authentication");
+            if ("jellyfin".equals(request.provider)) {
+                headers.put("Authorization", authorization);
+            } else {
+                headers.put("X-Emby-Authorization", authorization);
+                headers.put("X-Emby-Token", token);
+            }
+        } else {
+            headers.put("X-Plex-Token", token);
+            if (!request.clientId.isEmpty()) headers.put("X-Plex-Client-Identifier", request.clientId);
+            headers.put("X-Plex-Product", "Retro Rental");
+            headers.put("X-Plex-Platform", "Android");
+        }
         setCancelable(true);
         setCanceledOnTouchOutside(false);
 
@@ -386,6 +397,27 @@ final class RetroRentalPlayer extends Dialog {
         return new OkHttpDataSource.Factory(client).setUserAgent("Retro Rental");
     }
 
+    private DataSource.Factory providerDataSource() {
+        HttpUrl serverUrl = HttpUrl.get(request.server);
+        OkHttpClient client = new OkHttpClient.Builder()
+                .followRedirects(false)
+                .followSslRedirects(false)
+                .addNetworkInterceptor(chain -> {
+                    Request current = chain.request();
+                    HttpUrl url = current.url();
+                    if (!url.isHttps() || !PlaybackMath.sameOrigin(serverUrl.scheme(), serverUrl.host(), serverUrl.port(),
+                            url.scheme(), url.host(), url.port())) {
+                        throw new java.io.IOException("Playback source outside the configured server");
+                    }
+                    Request.Builder outbound = current.newBuilder();
+                    for (Map.Entry<String, String> header : headers.entrySet()) {
+                        outbound.header(header.getKey(), header.getValue());
+                    }
+                    return chain.proceed(outbound.build());
+                }).build();
+        return new OkHttpDataSource.Factory(client).setUserAgent("Retro Rental");
+    }
+
     private void startAt(int offset) {
         if (released || player != null) return;
         lastPosition = offset;
@@ -396,7 +428,8 @@ final class RetroRentalPlayer extends Dialog {
         showMessage("Preparing playback…", true);
         exit.requestFocus();
         try {
-            DataSource.Factory http = request.isTrailer ? trailerDataSource() : new DefaultHttpDataSource.Factory()
+            DataSource.Factory http = request.isAlternateProvider() ? providerDataSource() :
+                    request.isTrailer ? trailerDataSource() : new DefaultHttpDataSource.Factory()
                     .setDefaultRequestProperties(headers)
                     .setAllowCrossProtocolRedirects(false)
                     .setUserAgent("Retro Rental");
@@ -432,7 +465,7 @@ final class RetroRentalPlayer extends Dialog {
                         if (startedPlayback) {
                             int duration = durationMs();
                             completedPlayback = true;
-                            bookmark.save(0, duration, true);
+                            if (!request.isAlternateProvider()) bookmark.save(0, duration, true);
                             progress.report("stopped", duration, duration);
                         }
                         if (request.autoplay && startedPlayback && !request.nextKey.isEmpty())
@@ -516,7 +549,7 @@ final class RetroRentalPlayer extends Dialog {
         if (failed) resume = true;
         closeChooser();
         lastPosition = position;
-        if (startedPlayback) bookmark.save(position, durationMs(), true);
+        if (startedPlayback && !request.isAlternateProvider()) bookmark.save(position, durationMs(), true);
         player.stop();
         stopTranscode();
         quality = value;
@@ -862,7 +895,7 @@ final class RetroRentalPlayer extends Dialog {
         lastPosition = current;
         long now = android.os.SystemClock.uptimeMillis();
         boolean durable = force && ("paused".equals(state) || "stopped".equals(state));
-        if (force || now - lastBookmarkWrite >= 2000) {
+        if (!request.isAlternateProvider() && (force || now - lastBookmarkWrite >= 2000)) {
             bookmark.save(current, duration, durable);
             lastBookmarkWrite = now;
         }
@@ -965,7 +998,8 @@ final class RetroRentalPlayer extends Dialog {
         refreshControls();
         choiceMode = "";
         choicePanel.setVisibility(View.GONE);
-        showMessage(request.isTrailer ? "This trailer couldn’t be played from Plex." :
+        showMessage(request.isAlternateProvider() ? "Direct playback unavailable. Check the server connection or try another title." :
+                request.isTrailer ? "This trailer couldn’t be played from Plex." :
                 "Playback unavailable. Try a different quality in More, or exit playback.", false);
         revealControls(true);
         (more.isEnabled() ? more : exit).requestFocus();

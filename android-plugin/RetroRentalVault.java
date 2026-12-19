@@ -72,6 +72,17 @@ public final class RetroRentalVault extends GodotPlugin {
         }
     }
 
+    /** HTTPS-only direct playback for Jellyfin or Emby. No Plex APIs are used. */
+    @UsedByGodot public boolean playProviderMedia(String provider, String server, String token,
+                                                   String clientId, String payload) {
+        if (!PlaybackMath.validProviderId(token)) return false;
+        try {
+            return openPlayback(PlaybackRequest.providerDirect(provider, server, clientId, payload), token);
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
     @UsedByGodot public int previewResume(String scope, String ratingKey, String metadata) {
         try {
             Activity activity = getActivity();

@@ -16,6 +16,12 @@ var panel: PanelContainer
 var preview_surface: StyleBoxFlat
 var preview_accent: StyleBoxFlat
 var preview_label: Label
+var banner_editor: PanelContainer
+var banner_input: LineEdit
+var banner_keys: Array[Button] = []
+var banner_uppercase := true
+const BANNER_KEYS := "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-'&."
+const BANNER_COLUMNS := 10
 
 func _ready() -> void:
 	layer = 4
@@ -42,7 +48,7 @@ func _ready() -> void:
 	header.add_child(heading)
 	content.add_child(header)
 	var hint := Label.new()
-	hint.text = "Select to cycle. On either color choice, press Right to jump to Save & return."
+	hint.text = "Select to cycle a choice or edit the banner. Press Right on a color to jump to Save & return."
 	hint.add_theme_font_size_override("font_size", 18)
 	hint.add_theme_color_override("font_color", RetroTheme.MUTED)
 	content.add_child(hint)
@@ -62,7 +68,7 @@ func _ready() -> void:
 		RetroTheme.ink(group_label, "font_color", RetroTheme.GOLD)
 		rows.add_child(group_label)
 		for key in DeviceSettings.GROUPS[group]:
-			_add_choice(rows, key, DeviceSettings.LABELS[key], DeviceSettings.OPTIONS[key])
+			_add_choice(rows, key, DeviceSettings.LABELS[key], DeviceSettings.OPTIONS.get(key, []))
 			if key == "graphics":
 				description = Label.new()
 				description.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -106,6 +112,7 @@ func _ready() -> void:
 	for key in ["primary_color", "alternate_color"]:
 		var button: Button = choices[key]
 		button.focus_neighbor_right = button.get_path_to(apply_button)
+	_build_banner_editor(center)
 	visible = false
 
 func _add_color_preview(parent: VBoxContainer) -> void:
@@ -156,17 +163,133 @@ func _add_choice(parent: VBoxContainer, key: String, caption: String, options: A
 	label.add_theme_color_override("font_color", RetroTheme.CREAM)
 	label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	row.add_child(label)
-	var button := _button("", func(): _cycle(key, options))
+	var action: Callable = _open_banner_editor if key == "store_banner" else func(): _cycle(key, options)
+	var button := _button("", action)
+	button.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	button.custom_minimum_size.x = 250
 	row.add_child(button)
 	choices[key] = button
 
 func open(values: Dictionary) -> void:
+	banner_editor.hide()
+	panel.show()
 	draft = DeviceSettings.validate(values)
 	error_label.hide()
 	_refresh()
 	visible = true
 	choices["primary_color"].grab_focus()
+
+func _build_banner_editor(center: CenterContainer) -> void:
+	banner_editor = PanelContainer.new()
+	banner_editor.custom_minimum_size = Vector2(850, 410)
+	banner_editor.add_theme_stylebox_override("panel", RetroTheme.surface(RetroTheme.NAVY, RetroTheme.BORDER, 14, 24))
+	center.add_child(banner_editor)
+	var rows := VBoxContainer.new()
+	rows.add_theme_constant_override("separation", 12)
+	banner_editor.add_child(rows)
+	var title := Label.new()
+	title.text = "Store banner text"
+	title.add_theme_font_size_override("font_size", 30)
+	rows.add_child(title)
+	var hint := Label.new()
+	hint.text = "%d characters maximum. Use the remote keyboard or tap the text field." % DeviceSettings.BANNER_LIMIT
+	rows.add_child(hint)
+	banner_input = LineEdit.new()
+	banner_input.placeholder_text = DeviceSettings.DEFAULT_BANNER
+	banner_input.max_length = DeviceSettings.BANNER_LIMIT
+	banner_input.focus_mode = Control.FOCUS_CLICK
+	banner_input.custom_minimum_size.y = 50
+	banner_input.add_theme_font_size_override("font_size", 24)
+	banner_input.text_submitted.connect(func(_text): _finish_banner_editor())
+	rows.add_child(banner_input)
+
+	var keyboard := GridContainer.new()
+	keyboard.columns = BANNER_COLUMNS
+	rows.add_child(keyboard)
+	for index in range(BANNER_KEYS.length()):
+		var letter := BANNER_KEYS.substr(index, 1)
+		var key := _button(letter, _enter_banner_key.bind(index))
+		key.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		keyboard.add_child(key)
+		banner_keys.append(key)
+	var actions := HBoxContainer.new()
+	rows.add_child(actions)
+	var action_buttons: Array[Button] = [
+		_button("Aa", _toggle_banner_case),
+		_button("Space", _append_banner_text.bind(" ")),
+		_button("Delete", _delete_banner_character),
+		_button("Use default", _use_default_banner),
+		_button("Cancel", func(): close_banner_editor()),
+		_button("Done", _finish_banner_editor, true),
+	]
+	for control in action_buttons:
+		control.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		actions.add_child(control)
+	for i in range(banner_keys.size()):
+		var key := banner_keys[i]
+		var col := i % BANNER_COLUMNS
+		var first := i - col
+		key.focus_neighbor_left = key.get_path_to(banner_keys[maxi(first, i - 1)])
+		key.focus_neighbor_right = key.get_path_to(banner_keys[mini(first + BANNER_COLUMNS - 1, i + 1)])
+		key.focus_neighbor_top = key.get_path_to(banner_keys[maxi(col, i - BANNER_COLUMNS)])
+		var below: Button = banner_keys[i + BANNER_COLUMNS] if i + BANNER_COLUMNS < banner_keys.size() else action_buttons[mini(col * action_buttons.size() / BANNER_COLUMNS, action_buttons.size() - 1)]
+		key.focus_neighbor_bottom = key.get_path_to(below)
+	for index in range(action_buttons.size()):
+		var action := action_buttons[index]
+		var col := index * BANNER_COLUMNS / action_buttons.size()
+		action.focus_neighbor_top = action.get_path_to(banner_keys[banner_keys.size() - BANNER_COLUMNS + col])
+		action.focus_neighbor_bottom = action.get_path_to(action)
+		action.focus_neighbor_left = action.get_path_to(action_buttons[maxi(0, index - 1)])
+		action.focus_neighbor_right = action.get_path_to(action_buttons[mini(action_buttons.size() - 1, index + 1)])
+	banner_editor.hide()
+
+func _open_banner_editor() -> void:
+	banner_input.text = str(draft["store_banner"])
+	banner_input.caret_column = banner_input.text.length()
+	banner_uppercase = true
+	_refresh_banner_keys()
+	panel.hide()
+	banner_editor.show()
+	banner_keys[0].grab_focus()
+
+func close_banner_editor() -> bool:
+	if not banner_editor.visible:
+		return false
+	banner_editor.hide()
+	panel.show()
+	choices["store_banner"].grab_focus()
+	return true
+
+func _finish_banner_editor() -> void:
+	if not banner_editor.visible:
+		return
+	draft["store_banner"] = DeviceSettings.sanitize_banner(banner_input.text)
+	_refresh()
+	close_banner_editor()
+
+func _toggle_banner_case() -> void:
+	banner_uppercase = not banner_uppercase
+	_refresh_banner_keys()
+
+func _refresh_banner_keys() -> void:
+	for i in range(banner_keys.size()):
+		var letter := BANNER_KEYS.substr(i, 1)
+		banner_keys[i].text = letter if banner_uppercase else letter.to_lower()
+
+func _enter_banner_key(index: int) -> void:
+	_append_banner_text(banner_keys[index].text)
+
+func _append_banner_text(value: String) -> void:
+	if banner_input.text.length() < DeviceSettings.BANNER_LIMIT:
+		banner_input.text += value
+		banner_input.caret_column = banner_input.text.length()
+
+func _delete_banner_character() -> void:
+	banner_input.text = banner_input.text.left(maxi(0, banner_input.text.length() - 1))
+	banner_input.caret_column = banner_input.text.length()
+
+func _use_default_banner() -> void:
+	banner_input.clear()
 
 func _cycle(key: String, options: Array) -> void:
 	var index := options.find(draft[key])
@@ -214,7 +337,9 @@ func _refresh() -> void:
 			continue
 		var value = draft[key]
 		var caption := ("On" if value else "Off") if value is bool else str(value).capitalize()
-		if key == "timeout":
+		if key == "store_banner":
+			caption = str(value)
+		elif key == "timeout":
 			caption += " sec"
 		elif key == "cover_resolution":
 			caption += " px"

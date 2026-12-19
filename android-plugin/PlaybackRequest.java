@@ -8,9 +8,9 @@ import org.json.JSONObject;
 import java.util.ArrayList;
 import java.util.List;
 
-/** Immutable playback intent derived from live Plex metadata. Credentials are separate. */
+/** Immutable playback intent. Credentials are separate. */
 final class PlaybackRequest {
-    final String server, ratingKey, title, clientId, scope, resumeMode, partPath;
+    final String server, ratingKey, title, clientId, scope, resumeMode, partPath, provider;
     final Uri uri;
     final int resumeMs, durationMs, viewCount, previewMs;
     final long viewedAt;
@@ -24,10 +24,10 @@ final class PlaybackRequest {
     }
     final List<MediaItem.SubtitleConfiguration> subtitles;
 
-    private PlaybackRequest(String server, Uri uri, String title, String ratingKey,
+    private PlaybackRequest(String provider, String server, Uri uri, String title, String ratingKey,
                             String clientId, int resumeMs, int durationMs, String scope, int viewCount, long viewedAt, boolean enableSubtitles,
                             List<MediaItem.SubtitleConfiguration> subtitles, String resumeMode, int previewMs, String partPath, JSONObject options) {
-        this.server = server; this.uri = uri; this.title = title; this.ratingKey = ratingKey;
+        this.provider = provider; this.server = server; this.uri = uri; this.title = title; this.ratingKey = ratingKey;
         this.clientId = clientId; this.resumeMs = resumeMs; this.durationMs = durationMs;
         this.subtitles = subtitles; this.scope = scope; this.viewCount = viewCount;
         this.viewedAt = viewedAt; this.enableSubtitles = enableSubtitles;
@@ -59,7 +59,7 @@ final class PlaybackRequest {
     static PlaybackRequest direct(String url, String title) {
         Uri uri = Uri.parse(url);
         if (!http(uri)) return null;
-        return new PlaybackRequest("", uri, title, "", "", 0, 0, "", 0, 0, false, new ArrayList<>(), "auto", 0, "", new JSONObject());
+        return new PlaybackRequest("plex", "", uri, title, "", "", 0, 0, "", 0, 0, false, new ArrayList<>(), "auto", 0, "", new JSONObject());
     }
 
     static PlaybackRequest parse(String server, String clientId, String payload) throws Exception {
@@ -110,12 +110,31 @@ final class PlaybackRequest {
                 subtitles.add(builder.build());
             }
         }
-        return new PlaybackRequest(server, Uri.parse(server + path),
+        return new PlaybackRequest("plex", server, Uri.parse(server + path),
                 data.optString("title", "Retro Rental"), ratingKey, clientId, resume, duration,
                 data.optString("scope"), data.optInt("view_count"), data.optLong("viewed_at"),
                 enableSubtitles, subtitles, data.optString("resume_mode", "auto"),
                 PlaybackMath.boundedTime(data.optLong("preview_ms")), path, data);
     }
+
+    static PlaybackRequest providerDirect(String provider, String server, String clientId, String payload) throws Exception {
+        if (!PlaybackMath.validProviderId(clientId) || payload == null || payload.length() > 8192) return null;
+        JSONObject data = new JSONObject(payload);
+        String videoUrl = PlaybackMath.providerVideoUrl(provider, server, data.optString("item_id"),
+                data.optString("media_source_id"));
+        if (videoUrl.isEmpty()) return null;
+        int duration = PlaybackMath.boundedTime(data.optLong("duration_ms"));
+        int resume = PlaybackMath.resumePosition(PlaybackMath.boundedTime(data.optLong("resume_ms")), duration);
+        String resumeMode = allowed(data.optString("resume_mode"), "auto", "auto", "restart", "resume");
+        String title = data.optString("title", "Retro Rental");
+        // Empty Plex identifiers deliberately disable Plex progress, checkpoint
+        // writes, subtitle search, navigation, and the transcode fallback.
+        return new PlaybackRequest(provider, server, Uri.parse(videoUrl),
+                title, "", clientId, resume, duration, "", 0, 0, false,
+                new ArrayList<>(), resumeMode, 0, "", new JSONObject());
+    }
+
+    boolean isAlternateProvider() { return PlaybackMath.isAlternateProvider(provider); }
 
     private static String allowed(String value, String fallback, String... allowed) {
         for (String candidate : allowed) if (candidate.equals(value)) return value;

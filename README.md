@@ -11,7 +11,7 @@ It’s an independently built Android and Android TV app inspired by Halcyon’s
 - **Walk the store or browse a 2D directory.** Explore movie racks, New Releases, and Staff Picks. Use a TV remote, touch controls, or a gamepad.
 - **Find a title and follow directions to its shelf.** Search from Find a Movie or the Checkout desk. Directions are available from those search results, not from individual title pages.
 - **Watch and pick up where you left off.** Open movie and TV-series details, browse seasons and episodes, use Continue Watching or your rental queue, and resume playback. The Android player supports compatible audio and subtitle tracks, including subtitle search through Plex when available. Title pages can play trailers when Plex provides them.
-- **Switch servers and make the store yours.** Browse Plex libraries you can access, see the active server’s name on the store banner, choose primary and accent colors, or enable sharper box fronts. Ashley’s Treats is a decorative popcorn and candy stand in the lobby.
+- **Switch servers and make the store yours.** Browse Plex libraries you can access, set your own store banner text in **Settings → Appearance** (default: **Retro Rentals**), choose primary and accent colors, or enable sharper box fronts. Ashley’s Treats is a decorative popcorn and candy stand in the lobby.
 
 ## Install and update
 

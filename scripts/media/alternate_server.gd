@@ -228,3 +228,24 @@ static func _string(value: Variant) -> String:
 
 func _exit_tree() -> void:
 	reset()
+
+
+func account_scope() -> String:
+	if _user_id.is_empty():
+		return ""
+	return (_provider + ":" + _origin + ":" + _user_id).sha256_text()
+
+
+func play_direct(item: Dictionary) -> bool:
+	if _token.is_empty() or not OS.has_feature("android") or not Engine.has_singleton("RetroRentalVault"):
+		return false
+	var id := _string(item.get("ratingKey"))
+	var kind := _string(item.get("type"))
+	if not _safe_id(id) or kind not in ["movie", "episode"]:
+		return false
+	var bridge = Engine.get_singleton("RetroRentalVault")
+	if bridge == null or not bridge.has_method("playProviderMedia"):
+		return false
+	# The native bridge owns request headers, URI construction, and redirects.
+	var payload := JSON.stringify({"item_id": id, "title": _string(item.get("title")), "resume_mode": "restart"})
+	return bool(bridge.playProviderMedia(_provider, _origin, _token, _device_id, payload))
