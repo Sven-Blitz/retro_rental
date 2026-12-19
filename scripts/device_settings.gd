@@ -16,7 +16,7 @@ const GROUPS := {
 	"Graphics & performance": ["graphics", "fps", "cover_resolution", "distance", "shadows", "lighting"],
 	"Navigation": ["walk", "look", "invert_y"],
 	"Network & artwork": ["download_workers", "display_workers", "background_workers", "retries", "timeout", "artwork", "cache_budget_mb"],
-	"Store layout (next store load)": ["rack_fill", "sort", "departments"],
+	"Store layout": ["rack_fill", "sort", "departments"],
 	"Store atmosphere": ["store_music"],
 	"Playback": ["quality", "autoplay", "audio_language", "subtitle_language", "subtitle_size", "subtitle_color", "subtitle_position"]}
 const OPTIONS := {
@@ -41,8 +41,8 @@ const LABELS := {"store_banner": "Store banner text", "primary_color": "Primary 
 	"shadows": "Rack contact shadows", "lighting": "Store lighting",
 	"cache_budget_mb": "Artwork cache limit (trim on exit)", "download_workers": "Artwork download maximum",
 	"display_workers": "Store preparation workers", "background_workers": "Background workers", "retries": "Artwork retries",
-	"timeout": "Network timeout", "artwork": "Quality of new artwork downloads", "rack_fill": "Titles per rack face",
-	"sort": "Title ordering", "departments": "Departments", "store_music": "Store music", "quality": "Video quality (beta)", "autoplay": "Auto-play next episode",
+	"timeout": "Network timeout", "artwork": "Quality of new artwork downloads", "rack_fill": "Titles per rack face (next load)",
+	"sort": "Title ordering (next load)", "departments": "Departments", "store_music": "Store music", "quality": "Video quality (beta)", "autoplay": "Auto-play next episode",
 	"audio_language": "Preferred audio language", "subtitle_language": "Preferred subtitles", "subtitle_size": "Subtitle size",
 	"subtitle_color": "Subtitle color", "subtitle_position": "Subtitle position"}
 const GRAPHICS := ["performance", "balanced", "quality"]

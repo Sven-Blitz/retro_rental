@@ -337,6 +337,8 @@ func _refresh() -> void:
 			continue
 		var value = draft[key]
 		var caption := ("On" if value else "Off") if value is bool else str(value).capitalize()
+		if key == "departments":
+			caption = "Just Genres" if value == "genres only" else "Genres and Collections"
 		if key == "store_banner":
 			caption = str(value)
 		elif key == "timeout":

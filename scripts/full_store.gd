@@ -94,6 +94,9 @@ const CONTINUE_KIOSK_X := 12.4
 const STAFF_DISPLAY_X := -19.0
 const NEW_DISPLAY_X := -30.0
 const DISPLAY_Z := 12.0
+const SETTINGS_DESK := Vector3(37.0, 0.0, 14.2)
+const SETTINGS_DESK_YAW := -PI / 2.0
+const SETTINGS_DESK_HALF := Vector2(1.18, 1.83)
 const DISPLAY_WIDTH := 6.8
 const DISPLAY_DEPTH := 1.42
 const DISPLAY_SIDE_TITLES := 5
@@ -284,7 +287,7 @@ func _compact_layout(count: int, rows: int) -> Array[Vector3]:
 			result.append(Vector3(x, 0.0, pod_z))
 	return result
 
-func show_catalog(sections: Array) -> void:
+func show_catalog(sections: Array, reuse_cover_textures: bool = false) -> void:
 	clear_route()
 	route_grid = null
 	bays.clear()
@@ -487,7 +490,8 @@ func show_catalog(sections: Array) -> void:
 	for bay in bays:
 		cover_count += bay["items"].size()
 	_ensure_cover_slots(cover_count)
-	shared_cover_textures.clear()
+	if not reuse_cover_textures:
+		shared_cover_textures.clear()
 	nearby_bays.clear()
 	pool_start = -1
 	for n in range(pool_keys.size()):
@@ -576,10 +580,17 @@ func _refresh_window() -> void:
 			covers[n].position = pos + basis * Vector3(0, 0, 0.085)
 			covers[n].rotation.y = yaw
 			var material: StandardMaterial3D = covers[n].material_override
-			material.albedo_texture = retained.get(key)
+			var item: Dictionary = bays[bay]["items"][slot]
+			var path := str(item.get("thumb", ""))
+			material.albedo_texture = retained.get(key, shared_cover_textures.get(path)) if not path.is_empty() else null
 			material.albedo_color = Color.WHITE if material.albedo_texture else Color("b9c5dc")
 			if material.albedo_texture == null:
-				cover_requested.emit(key, bays[bay]["items"][slot])
+				cover_requested.emit(key, item)
+			else:
+				for featured_surface in featured_materials.get(key, []):
+					if featured_surface.albedo_texture == null:
+						featured_surface.albedo_texture = material.albedo_texture
+						featured_surface.albedo_color = Color.WHITE
 			n += 1
 	for i in range(n, cases.size()):
 		cases[i].hide()
@@ -708,7 +719,17 @@ func _browse_direction(direction: Vector2i) -> void:
 	elif direction.y != 0:
 		_vertical(direction.y)
 
+func restore_layout_view(previous_position: Vector3, previous_rotation: Vector3) -> void:
+	var back := RACK_START_Z - float(rack_rows - 1) * RACK_Z - 8.2
+	if previous_position.z >= back and previous_position.z <= FRONT_Z - 1.5 and not _blocked(previous_position):
+		camera.position = previous_position
+		camera.rotation = previous_rotation
+		camera.force_update_transform()
+	_update_info()
+
 func _blocked(destination: Vector3) -> bool:
+	if not interactive_stations.is_empty() and absf(destination.x - SETTINGS_DESK.x) < SETTINGS_DESK_HALF.x and absf(destination.z - SETTINGS_DESK.z) < SETTINGS_DESK_HALF.y:
+		return true
 	if absf(destination.x - TREATS_POSITION.x) < TREATS_HALF_FOOTPRINT.x and absf(destination.z - TREATS_POSITION.z) < TREATS_HALF_FOOTPRINT.y:
 		return true
 	if not interactive_stations.is_empty() and absf(destination.z - KIOSK_Z) < 0.9:
@@ -1647,6 +1668,21 @@ func _build_interactive_stations() -> void:
 	set_rental_count(rental_count)
 	_build_kiosk(SEARCH_KIOSK_X, "FIND A MOVIE", "Search & browse", "search")
 	_build_kiosk(CONTINUE_KIOSK_X, "CONTINUE WATCHING", "Resume your rentals", "continue")
+	_build_settings_desk()
+
+func _build_settings_desk() -> void:
+	var yaw := SETTINGS_DESK_YAW
+	var basis := Basis(Vector3.UP, yaw)
+	# A small corner workstation: a desk, beige CRT, and keyboard.
+	_wall_fixture(Vector3(3.15, 1.52, 1.38), SETTINGS_DESK + basis * Vector3(0, 0.78, 0), yaw, Color("244a80"))
+	_wall_fixture(Vector3(3.27, 0.14, 1.50), SETTINGS_DESK + basis * Vector3(0, 1.60, 0), yaw, Color("eee5d4"))
+	_wall_fixture(Vector3(1.64, 1.14, 0.78), SETTINGS_DESK + basis * Vector3(0, 2.29, -0.12), yaw, Color("bcb6a7"))
+	_wall_fixture(Vector3(1.40, 0.88, 0.05), SETTINGS_DESK + basis * Vector3(0, 2.30, 0.29), yaw, Color("102e25"))
+	_wall_fixture(Vector3(1.43, 0.09, 0.40), SETTINGS_DESK + basis * Vector3(0, 1.73, 0.48), yaw, Color("bcb6a7"))
+	_wall_fixture(Vector3(3.28, 0.59, 0.16), SETTINGS_DESK + basis * Vector3(0, 3.37, 0.06), yaw, Color("142541"))
+	_store_sign("SETTINGS", SETTINGS_DESK + basis * Vector3(0, 3.37, 0.18), yaw, 29, 4)
+	_store_sign("SELECT", SETTINGS_DESK + basis * Vector3(0, 2.30, 0.33), yaw, 23, 3)
+	interactive_stations.append({"station": "settings", "title": "Settings computer", "position": SETTINGS_DESK + basis * Vector3(0, 2.0, 0.78), "yaw": yaw, "half": Vector2(1.64, 1.68)})
 
 func _build_kiosk(x: float, title: String, subtitle: String, station: String) -> void:
 	var pos := Vector3(x, 0, KIOSK_Z)
@@ -1671,21 +1707,22 @@ func set_rental_count(count: int) -> void:
 			label.text = "%d TITLE%s IN QUEUE" % [rental_count, "" if rental_count == 1 else "S"]
 
 func _station_hit(origin: Vector3, direction: Vector3) -> Dictionary:
-	if absf(direction.z) < 0.1:
-		return {}
 	var nearest := 7.0
 	var result: Dictionary = {}
 	for station in interactive_stations:
-		var side: float = station["side"]
-		if direction.z * side >= -0.1:
+		# Existing front/rear stations use a side; the corner computer faces inward.
+		var yaw: float = station.get("yaw", 0.0 if float(station.get("side", 1.0)) > 0.0 else PI)
+		var inverse := Basis(Vector3.UP, yaw).inverse()
+		var local_origin := inverse * (origin - Vector3(station["position"]))
+		var local_direction := inverse * direction
+		if local_direction.z >= -0.1:
 			continue
-		var pos: Vector3 = station["position"]
-		var distance := (pos.z - origin.z) / direction.z
+		var distance := -local_origin.z / local_direction.z
 		if distance <= 0.0 or distance >= nearest:
 			continue
-		var hit := origin + direction * distance
+		var hit := local_origin + local_direction * distance
 		var half: Vector2 = station["half"]
-		if absf(hit.x - pos.x) <= half.x and absf(hit.y - pos.y) <= half.y:
+		if absf(hit.x) <= half.x and absf(hit.y) <= half.y:
 			nearest = distance
 			result = {"station": station["station"], "title": station["title"], "distance": distance}
 	return result

@@ -17,6 +17,7 @@ var phase3_keyboard := false
 var phase3_search_input: LineEdit
 var phase3_continue_request := 0
 var settings_panel: CanvasLayer
+var store_overview: CanvasLayer
 var settings_button: Button
 var menu_scrim_gradient: Gradient
 var device_preferences: Dictionary = DeviceSettings.DEFAULTS.duplicate()
@@ -37,6 +38,8 @@ var beta_continue_origin := false
 var beta_library_filter: Dictionary = {}
 const BETA_LIBRARY_PATH := "user://retro_rental_libraries.cfg"
 var full_sections: Array = []
+var store_catalog_items: Array = []
+var store_catalog_collections: Array = []
 var pending_sections: Array = []
 var pending_items: Array = []
 var pending_store_update := false
@@ -233,8 +236,6 @@ var status: Label
 var diagnostics_button: Button
 var menu: VBoxContainer
 var connect_button: Button
-var source_button: Button
-var media_source_picker: CanvasLayer
 var exit_button: Button
 var elapsed: float = 0.0
 var diagnostics_visible: bool = false
@@ -246,8 +247,10 @@ func _ready() -> void:
 	_build_scene()
 	_build_interface()
 	_build_plex_interface()
-	_build_media_source_picker()
 	_build_store()
+	store_overview = preload("res://scripts/store_overview.gd").new()
+	add_child(store_overview)
+	store_overview.dismissed.connect(_close_store_overview)
 	store_music = AudioStreamPlayer.new()
 	store_music.name = "StoreMusic"
 	var music: AudioStreamOggVorbis = preload("res://assets/after_closing.ogg").duplicate()
@@ -345,6 +348,8 @@ func _ready() -> void:
 		_prepare_store_display()
 		_full_next_poster()
 		assert(load_phase == "" and full_store.active and full_store.bays.size() > 4, "Store did not open after preload")
+		assert(store_overview.visible and not full_store.navigation.enabled, "Store overview must open after loading and capture input")
+		store_overview.enter_button.pressed.emit()
 		full_store.hide_room()
 		full_store_session = false
 		full_queue.clear()
@@ -370,12 +375,11 @@ func _ready() -> void:
 		assert(smoke_poster_seen, "Poster background decode failed")
 		plex.cache.clear_scope()
 		assert(not get_tree().quit_on_go_back, "Android Back must not quit automatically")
-		assert(menu.get_child_count() == 5 and is_instance_valid(settings_button) and is_instance_valid(connect_button) and is_instance_valid(exit_button), "Polished menu actions missing")
+		assert(menu.get_child_count() == 4 and is_instance_valid(settings_button) and is_instance_valid(connect_button) and is_instance_valid(exit_button), "Polished menu actions missing")
 		assert(get_node_or_null("Camera3D") != null, "Missing camera")
 		assert(plex_panel != null and plex != null, "Plex interface not initialized")
 		connect_button.pressed.emit()
-		assert(media_source_picker.visible, "Media source menu did not open")
-		media_source_picker._open_plex()
+		assert(connect_button.text == "Connect Plex" and not main_canvas.visible, "Initial connection must go straight to Plex")
 		assert(plex_panel.visible, "Connect Plex did not open the interface")
 		assert(plex_text.text == "Requesting a Plex PIN…", "Plex status was not displayed")
 		_show_libraries([{"key": "1", "title": "Movies", "type": "movie"}])
@@ -498,10 +502,9 @@ func _ready() -> void:
 		assert(not plex_panel.visible, "Plex interface did not close")
 		await _test_compact_wire_racks()
 		_test_compact_rack_spacing()
+		await _test_store_entry_and_layout()
 		print("RETRO_RENTAL_SMOKE_OK")
 		get_tree().quit(0)
-	else:
-		_open_source_picker.call_deferred()
 
 func _test_compact_wire_racks() -> void:
 	var fixture: Array = []
@@ -600,6 +603,64 @@ func _test_compact_rack_spacing() -> void:
 			assert(absf(center.z - wire.z) > 1.65 + full_store.COMPACT_HALF_FOOTPRINT.y, "Wire racks overlap full shelves")
 	assert(occupied_rows.size() >= 3 and occupied_sides.size() == 2, "Wire racks are not distributed through the store")
 	print("RETRO_RENTAL_COMPACT_SPACING_OK")
+
+func _test_store_entry_and_layout() -> void:
+	_close_plex()
+	device_preferences["departments"] = "collections and genres"
+	var first := {"ratingKey": "7001", "title": "Rare cut", "type": "movie", "Genre": [{"tag": "Action"}], "thumb": "/library/metadata/7001/thumb/1"}
+	var second := {"ratingKey": "7002", "title": "Another cut", "type": "movie", "Genre": [{"tag": "Action"}], "thumb": "/library/metadata/7002/thumb/1"}
+	store_catalog_items = [first, second]
+	store_catalog_collections = [{"title": "Rare set", "items": [first]}]
+	full_sections = _sections_for_current_layout()
+	full_store_session = true
+	plex.server_url = "https://fixture.example"
+	plex.token = "fixture-login"
+	plex.active_server_ids = ["one", "two"]
+	connect_button.pressed.emit()
+	assert(store_overview.visible and not full_store.navigation.enabled and not settings_panel.visible, "Entry overview did not capture store input")
+	assert(get_viewport().gui_get_focus_owner() == store_overview.enter_button, "TV Select must reach Enter store")
+	_notification(NOTIFICATION_WM_GO_BACK_REQUEST)
+	assert(not store_overview.visible and full_store.active and full_store.navigation.enabled)
+	var target: Vector3 = full_store.SETTINGS_DESK + Vector3(0, 2.25, 0)
+	var seat := target + Vector3(-4.0, 1.15, 0)
+	full_store.camera.position = seat
+	full_store.camera.look_at(target)
+	full_store.camera.force_update_transform()
+	await get_tree().process_frame
+	assert(full_store._touch_target(full_store.camera.unproject_position(target + Vector3.LEFT)).get("station", "") == "settings", "Mobile touch cannot find the corner settings computer")
+	assert(full_store._blocked(full_store.SETTINGS_DESK) and not full_store._blocked(seat), "Settings desk must not block its approach")
+	var accept := InputEventJoypadButton.new()
+	accept.button_index = JOY_BUTTON_A
+	accept.pressed = true
+	full_store.navigation._input(accept)
+	assert(settings_panel.visible and not full_store.navigation.enabled and settings_origin == "full", "TV Select at the computer did not open Settings")
+	var cover := Image.create(2, 2, false, Image.FORMAT_RGBA8)
+	cover.fill(Color.SKY_BLUE)
+	full_store.set_cover(int(full_store.pool_keys[0]), cover)
+	# Keep Plex, existing artwork, rental queue, and camera through the rebuild.
+	var shared: Texture2D = full_store.shared_cover_textures[first["thumb"]]
+	rental_keys.assign(["7001"])
+	settings_panel.choices["departments"].pressed.emit()
+	settings_panel.apply_button.pressed.emit()
+	assert(not settings_panel.visible and not store_overview.visible and full_store.navigation.enabled and full_store.camera.position.is_equal_approx(seat))
+	assert(device_preferences["departments"] == "genres only" and full_sections.size() == 1 and full_sections[0]["title"] == "ACTION")
+	assert(full_sections[0]["items"].size() == 2 and full_store.find_shelf("7001")["bay"] == 0)
+	var key: int = full_store.find_shelf("7001")["slot"]
+	var index: int = full_store.pool_keys.find(key)
+	assert(full_store.covers[index].material_override.albedo_texture == shared, "Rearranging discarded a decoded cover")
+	assert(plex.token == "fixture-login" and plex.active_server_ids == ["one", "two"] and rental_keys == ["7001"], "Rearranging cleared the Plex session or rentals")
+	_open_settings()
+	settings_panel.choices["departments"].pressed.emit()
+	settings_panel.cancel_button.pressed.emit()
+	assert(full_sections.size() == 1 and device_preferences["departments"] == "genres only", "Cancel unexpectedly rebuilt the store")
+	_open_settings()
+	settings_panel.choices["departments"].pressed.emit()
+	settings_panel.apply_button.pressed.emit()
+	assert(full_sections.size() == 2 and full_sections[0]["title"] == "RARE SET" and not store_overview.visible)
+	_return_store()
+	assert(not store_overview.visible, "Returning from details must not reopen the overview")
+	_close_plex()
+	print("RETRO_RENTAL_STORE_ENTRY_AND_LAYOUT_OK")
 
 func _test_device_settings() -> void:
 	var nav: Control = full_store.navigation
@@ -1154,9 +1215,7 @@ func _build_interface() -> void:
 	menu = VBoxContainer.new()
 	menu.add_theme_constant_override("separation", 10)
 	layout.add_child(menu)
-	connect_button = _button("Connect to a media server", _connect_from_menu, true)
-	source_button = _button("Media sources", _open_source_picker)
-	source_button.hide()
+	connect_button = _button("Connect Plex", _connect_from_menu, true)
 	settings_button = _button("Settings", _open_settings)
 	diagnostics_button = _button("Show diagnostics", _toggle_diagnostics)
 	exit_button = _button("Exit", func(): get_tree().quit())
@@ -1237,8 +1296,11 @@ func _save_settings(values: Dictionary) -> void:
 	if result != OK:
 		settings_panel.show_error("Could not save device settings. Please try again.")
 		return
+	var refresh_layout: bool = device_preferences["departments"] != safe["departments"] and full_store_session and not store_catalog_items.is_empty()
 	device_preferences = safe
 	_apply_device_preferences()
+	if refresh_layout:
+		_refresh_store_layout()
 	_close_settings()
 
 func _close_settings() -> void:
@@ -1265,8 +1327,6 @@ func _toggle_diagnostics() -> void:
 	diagnostics_button.text = "Hide diagnostics" if diagnostics_visible else "Show diagnostics"
 
 func _input(event: InputEvent) -> void:
-	if is_instance_valid(media_source_picker) and media_source_picker.visible:
-		return
 	if event is InputEventScreenTouch and event.pressed:
 		last_input = "Touch"
 	elif event is InputEventKey and event.pressed:
@@ -1278,8 +1338,8 @@ func _input(event: InputEvent) -> void:
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed("ui_cancel"):
-		if is_instance_valid(media_source_picker) and media_source_picker.visible:
-			media_source_picker.go_back()
+		if is_instance_valid(store_overview) and store_overview.visible:
+			_close_store_overview()
 		elif settings_panel != null and settings_panel.visible:
 			_close_settings()
 		elif plex_panel != null and plex_panel.visible:
@@ -1293,8 +1353,8 @@ func _notification(what: int) -> void:
 		app_in_foreground = what == NOTIFICATION_APPLICATION_RESUMED
 		_refresh_store_music()
 	elif what == NOTIFICATION_WM_GO_BACK_REQUEST:
-		if is_instance_valid(media_source_picker) and media_source_picker.visible:
-			media_source_picker.go_back()
+		if is_instance_valid(store_overview) and store_overview.visible:
+			_close_store_overview()
 		elif settings_panel != null and settings_panel.visible:
 			_close_settings()
 		elif full_store != null and full_store.active and full_store.interaction_enabled:
@@ -1560,26 +1620,9 @@ func _clear_plex_list() -> void:
 		plex_list.remove_child(child)
 		child.queue_free()
 
-func _build_media_source_picker() -> void:
-	media_source_picker = preload("res://scripts/media/source_picker.gd").new()
-	add_child(media_source_picker)
-	media_source_picker.plex_selected.connect(_open_plex.bind(true))
-	media_source_picker.closed.connect(_leave_source_picker)
-
 func _connect_from_menu() -> void:
-	if full_store_session and not full_sections.is_empty() and not plex.server_url.is_empty():
-		_open_plex()
-	else:
-		_open_source_picker()
-
-func _open_source_picker() -> void:
-	if is_instance_valid(media_source_picker):
-		main_canvas.hide()
-		media_source_picker.open(plex.client_id)
-
-func _leave_source_picker() -> void:
-	main_canvas.show()
-	connect_button.grab_focus()
+	var returning: bool = full_store_session and not full_sections.is_empty() and not plex.server_url.is_empty()
+	_open_plex(not returning)
 
 func _open_plex(pick_servers: bool = false) -> void:
 	_reset_phase3_navigation()
@@ -1590,14 +1633,18 @@ func _open_plex(pick_servers: bool = false) -> void:
 		_set_original_scene_visible(false)
 		full_request_id = -1
 		full_store.show_catalog(full_sections)
-		_schedule_full_pump()
+		_open_store_overview()
+		if not ("--smoke-test" in OS.get_cmdline_user_args()):
+			_schedule_full_pump()
 		return
+	main_canvas.hide()
 	plex_screen = "connect"
 	plex_panel.visible = true
 	_clear_plex_list()
 	plex.resume_or_signin(pick_servers)
 
 func _close_plex() -> void:
+	store_overview.hide()
 	_reset_phase3_navigation()
 	beta_continue_origin = false
 	tv_list_key = ""
@@ -1616,6 +1663,8 @@ func _close_plex() -> void:
 	if full_store != null and full_store.visible:
 		full_store.hide_room()
 	full_store_session = false
+	store_catalog_items.clear()
+	store_catalog_collections.clear()
 	full_queue.clear()
 	full_request_id = -1
 	page_preloading = false
@@ -1626,8 +1675,7 @@ func _close_plex() -> void:
 	main_canvas.visible = true
 	_set_original_scene_visible(true)
 	(get_node("Camera3D") as Camera3D).current = true
-	connect_button.text = "Connect to a media server"
-	source_button.hide()
+	connect_button.text = "Connect Plex"
 	connect_button.grab_focus()
 
 func _restore_started() -> void:
@@ -1666,6 +1714,8 @@ func _logout() -> void:
 	_cancel_full_workers()
 	full_background.clear()
 	full_store_session = false
+	store_catalog_items.clear()
+	store_catalog_collections.clear()
 	full_sections.clear()
 	full_queue.clear()
 	if is_instance_valid(full_logout_button):
@@ -1679,8 +1729,7 @@ func _logout() -> void:
 	rental_scope = ""
 	full_store.set_rental_count(0)
 	plex_panel.visible = false
-	connect_button.text = "Connect to a media server"
-	source_button.hide()
+	connect_button.text = "Connect Plex"
 	main_canvas.show()
 	status.text = "Signed out. Connect Plex to sign in again."
 	connect_button.grab_focus()
@@ -1869,16 +1918,44 @@ func _store_inventory_error(message: String) -> void:
 	_browse_button("Retry", _load_libraries).grab_focus()
 	_browse_button("Cancel", _close_plex)
 
+func _sections_for_current_layout() -> Array:
+	var sections: Array = preload("res://scripts/store_catalog.gd").new().build(store_catalog_items, store_catalog_collections if device_preferences["departments"] != "genres only" else [])
+	if device_preferences["sort"] != "title":
+		var field := "addedAt" if device_preferences["sort"] == "recent" else "rating"
+		for section in sections:
+			section["items"].sort_custom(func(a, b): return float(a.get(field, 0)) > float(b.get(field, 0)))
+	return sections
+
+func _refresh_store_layout() -> void:
+	var sections := _sections_for_current_layout()
+	if sections.is_empty():
+		return
+	full_sections = sections
+	full_stack.clear()
+	if settings_origin != "full" or not full_store.active:
+		return
+	# Numeric cover keys belong to the old layout. Stop workers before any
+	# slots are remapped, then reuse decoded textures by artwork path.
+	_cancel_full_workers()
+	full_queue.clear()
+	full_background.clear()
+	full_request_id = -1
+	var position_before: Vector3 = full_store.camera.position
+	var rotation_before: Vector3 = full_store.camera.rotation
+	full_store.show_catalog(full_sections, true)
+	full_store.restore_layout_view(position_before, rotation_before)
+	full_store.overlay.hide()
+	if not ("--smoke-test" in OS.get_cmdline_user_args()):
+		_schedule_full_pump()
+
 func _store_inventory_ready(items: Array, collections: Array, tv_artwork: Array = []) -> void:
 	if plex_screen != "store_loading":
 		return
 	_index_beta_catalog(items, tv_artwork)
 	_sync_rental_scope()
-	full_sections = preload("res://scripts/store_catalog.gd").new().build(items, collections if device_preferences["departments"] != "genres only" else [])
-	if device_preferences["sort"] != "title":
-		var field := "addedAt" if device_preferences["sort"] == "recent" else "rating"
-		for section in full_sections:
-			section["items"].sort_custom(func(a, b): return float(a.get(field, 0)) > float(b.get(field, 0)))
+	store_catalog_items = items.duplicate()
+	store_catalog_collections = collections.duplicate()
+	full_sections = _sections_for_current_layout()
 	if full_sections.is_empty():
 		load_phase = ""
 		download_overlay.hide()
@@ -2003,9 +2080,23 @@ func _check_loading_complete() -> void:
 		_clear_plex_list()
 		plex_screen = "store_active"
 		download_overlay.hide()
-		full_store.interaction_enabled = true
 		plex_panel.visible = false
-		get_viewport().gui_release_focus()
+		_open_store_overview()
+
+func _open_store_overview() -> void:
+	full_store.interaction_enabled = false
+	full_store.overlay.hide()
+	store_overview.open()
+
+func _close_store_overview() -> void:
+	if not store_overview.visible:
+		return
+	store_overview.hide()
+	get_viewport().gui_release_focus()
+	if full_store.active:
+		full_store.interaction_enabled = true
+		full_store.overlay.show()
+		full_store._update_info()
 
 func _apply_store_inventory() -> void:
 	# Retained for compatibility with older navigation state.
@@ -2805,7 +2896,6 @@ func _full_exit() -> void:
 	main_canvas.visible = true
 	(get_node("Camera3D") as Camera3D).current = true
 	connect_button.text = "Return to store"
-	source_button.show()
 	status.text = "Your store is ready."
 	connect_button.grab_focus()
 
@@ -3798,7 +3888,12 @@ func _open_phase3_menu() -> void:
 		_phase3_begin("menu", "hub")
 
 func _open_store_station(station: String) -> void:
-	if not full_store.active or not full_store_session or not station in ["search", "checkout", "continue"]:
+	if not full_store.active or not full_store.interaction_enabled or not full_store_session:
+		return
+	if station == "settings":
+		_open_settings()
+		return
+	if station not in ["search", "checkout", "continue"]:
 		return
 	_cancel_full_workers()
 	full_store.pause_room()
@@ -4060,11 +4155,12 @@ func _test_phase3_features(fixtures: Array) -> void:
 	# Both station-facing controls must use the same actual screen ray.
 	full_store_session = true
 	for station in full_store.interactive_stations:
-		assert(station["station"] in ["search", "checkout", "continue"], "Retired kiosk still present")
+		assert(station["station"] in ["search", "checkout", "continue", "settings"], "Unexpected station")
 		var position_value: Vector3 = station["position"]
-		var side: float = station["side"]
-		full_store.camera.position = Vector3(position_value.x, 3.4, position_value.z + side * 3.0)
-		full_store.camera.rotation = Vector3(0, 0.0 if side > 0 else PI, 0)
+		var yaw: float = station.get("yaw", 0.0 if float(station.get("side", 1.0)) > 0.0 else PI)
+		var approach := Vector3(position_value.x, 3.4, position_value.z) + Basis(Vector3.UP, yaw) * Vector3(0, 0, 3.0)
+		full_store.camera.position = approach
+		full_store.camera.rotation = Vector3(0, yaw, 0)
 		full_store.camera.force_update_transform()
 		assert(full_store._station_hit(full_store.camera.global_position, -full_store.camera.global_transform.basis.z).get("station", "") == station["station"], "Remote could not aim at station")
 		var picked: Dictionary = full_store._touch_target(full_store.camera.unproject_position(position_value))
