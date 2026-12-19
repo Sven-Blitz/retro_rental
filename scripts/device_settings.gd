@@ -51,6 +51,14 @@ const SPEEDS := [0.65, 1.0, 1.35]
 const LOOK_SPEEDS := [0.65, 1.0, 1.35]
 const RENDER_SCALE := {"performance": 0.75, "balanced": 1.0, "quality": 1.25}
 
+# Android-based Stick models (not Fire TV Cubes, televisions, tablets, or
+# Vega OS models). Exact matches avoid catching Amazon TV model families
+# that share a prefix. Source: Amazon Fire TV device identification.
+const FIRE_TV_STICK_MODELS := ["AFTMM", "AFTSS", "AFTSSS", "AFTKA", "AFTKM", "AFTKRT"]
+
+static func uses_segmented_covers(platform: String, model: String) -> bool:
+	return platform == "Android" and model.strip_edges().to_upper() in FIRE_TV_STICK_MODELS
+
 ## One line, short enough for a lobby sign; strip formatting/bidi controls.
 static func sanitize_banner(value: Variant) -> String:
 	if not value is String:
