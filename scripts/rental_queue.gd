@@ -13,11 +13,20 @@ static func normalize(values) -> Array[String]:
 		return result
 	for value in values:
 		var key := str(value)
-		if key.is_valid_int() and key.to_int() > 0 and key == str(key.to_int()) and not result.has(key):
+		if _valid_key(key) and not result.has(key):
 			result.append(key)
 			if result.size() >= LIMIT:
 				break
 	return result
+
+static func _valid_key(key: String) -> bool:
+	var native := key
+	if "~" in key:
+		var parts := key.split("~")
+		if parts.size() != 2 or not valid_scope(parts[0]):
+			return false
+		native = parts[1]
+	return native.is_valid_int() and native.to_int() > 0 and native == str(native.to_int())
 
 static func load_queue(scope: String, path: String = PATH) -> Array[String]:
 	if not valid_scope(scope):

@@ -51,6 +51,31 @@ public final class PlaybackMathTest {
         expect(!PlaybackMath.sameOrigin("http", "plex.example", 32400, "https", "plex.example", 32400) &&
                !PlaybackMath.sameOrigin("https", "plex.example", 32400, "https", "plex.example", 443) &&
                !PlaybackMath.sameOrigin("https", "plex.example", 32400, "https", "plex.example.net", 32400), "no credentials across scheme, port, or host changes");
+        expect(PlaybackMath.providerVideoUrl("jellyfin", "https://media.example:8920/jellyfin/",
+                "391e3802a06d4db0802e7a7f7015060d", "source-a").equals(
+                "https://media.example:8920/jellyfin/Videos/391e3802a06d4db0802e7a7f7015060d/stream?Static=true&MediaSourceId=source-a"),
+                "Jellyfin direct media with prefix and chosen source");
+        expect(PlaybackMath.providerVideoUrl("emby", "https://media.example/emby", "42", "").equals(
+                "https://media.example/emby/Videos/42/stream?Static=true"), "Emby direct media");
+        expect(PlaybackMath.providerVideoUrl("jellyfin", "https://[2001:db8::2]:8920", "episode", "").equals(
+                "https://[2001:db8::2]:8920/Videos/episode/stream?Static=true"), "IPv6 HTTPS provider");
+        for (String invalid : new String[]{"http://media.example", "https://u@media.example",
+                "https://media.example/?next=https://evil.example", "https://media.example/./emby",
+                "https://media.example/../emby", "https://media.example/%2e%2e/emby", "https://media.example//emby",
+                "https://media.example/emby#fragment", "https://media.example:0", "https://media.example:65536"}) {
+            expect(PlaybackMath.providerVideoUrl("emby", invalid, "42", "").isEmpty(), "invalid provider base");
+        }
+        expect(PlaybackMath.providerVideoUrl("emby", "https://media.example", "../41", "").isEmpty(), "reject injected item path");
+        expect(PlaybackMath.providerVideoUrl("emby", "https://media.example", "42", "x&Static=false").isEmpty(), "reject injected query");
+        expect(PlaybackMath.providerVideoUrl("plex", "https://media.example", "42", "").isEmpty(), "existing Plex route remains separate");
+        expect(PlaybackMath.providerAuthorization("jellyfin", "device_ab", "token-ab").equals(
+                "MediaBrowser Client=\"Retro Rental\", Device=\"Android\", DeviceId=\"device_ab\", Version=\"0.4\", Token=\"token-ab\""),
+                "authorization identifies Jellyfin without adding token to URL");
+        expect(PlaybackMath.providerAuthorization("emby", "device_ab", "token-ab").equals(
+                "Emby Client=\"Retro Rental\", Device=\"Android\", DeviceId=\"device_ab\", Version=\"0.4\""),
+                "Emby token stays in separate header");
+        expect(PlaybackMath.providerAuthorization("emby", "bad.device", "token").isEmpty() &&
+               PlaybackMath.providerAuthorization("jellyfin", "device", "quoted\"token").isEmpty(), "no injected header values");
         System.out.println("RETRO_RENTAL_PLAYBACK_MATH_OK");
     }
 }

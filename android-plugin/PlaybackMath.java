@@ -17,6 +17,45 @@ final class PlaybackMath {
         return scheme.equals(otherScheme) && host.equalsIgnoreCase(otherHost) && port == otherPort;
     }
 
+    private static final java.util.regex.Pattern PROVIDER_ID =
+            java.util.regex.Pattern.compile("[A-Za-z0-9_-]{1,160}");
+    private static final java.util.regex.Pattern PROVIDER_BASE =
+            java.util.regex.Pattern.compile("https://(?:\\[[0-9a-fA-F:]+\\]|[A-Za-z0-9.-]+)(?::[0-9]{1,5})?(?:/[A-Za-z0-9._~-]+)*/?");
+
+    static boolean validProviderId(String value) {
+        return value != null && PROVIDER_ID.matcher(value).matches();
+    }
+
+    static boolean isAlternateProvider(String provider) {
+        return "jellyfin".equals(provider) || "emby".equals(provider);
+    }
+
+    static String providerVideoUrl(String provider, String server, String itemId, String mediaSourceId) {
+        if (!isAlternateProvider(provider) || !validProviderId(itemId) ||
+                server == null || server.length() > 1024 || !PROVIDER_BASE.matcher(server).matches() ||
+                mediaSourceId == null || (!mediaSourceId.isEmpty() && !validProviderId(mediaSourceId)))
+            return "";
+        try {
+            java.net.URI uri = java.net.URI.create(server);
+            if (uri.getHost() == null || uri.getPort() == 0 || uri.getPort() > 65535) return "";
+            for (String part : uri.getRawPath().split("/"))
+                if (".".equals(part) || "..".equals(part)) return "";
+        } catch (IllegalArgumentException ignored) {
+            return "";
+        }
+        String base = server.endsWith("/") ? server.substring(0, server.length() - 1) : server;
+        return base + "/Videos/" + itemId + "/stream?Static=true" +
+                (mediaSourceId.isEmpty() ? "" : "&MediaSourceId=" + mediaSourceId);
+    }
+
+    static String providerAuthorization(String provider, String deviceId, String token) {
+        if (!isAlternateProvider(provider) || !validProviderId(deviceId) || !validProviderId(token)) return "";
+        boolean jellyfin = "jellyfin".equals(provider);
+        String label = jellyfin ? "MediaBrowser" : "Emby";
+        return label + " Client=\"Retro Rental\", Device=\"Android\", DeviceId=\"" + deviceId +
+                "\", Version=\"0.4\"" + (jellyfin ? ", Token=\"" + token + "\"" : "");
+    }
+
     static int seekTarget(int positionMs, int deltaMs, int durationMs) {
         if (durationMs <= 0) return 0;
         long requested = (long) positionMs + deltaMs;

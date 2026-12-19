@@ -17,6 +17,7 @@ var phase3_keyboard := false
 var phase3_search_input: LineEdit
 var phase3_continue_request := 0
 var settings_panel: CanvasLayer
+var store_overview: CanvasLayer
 var settings_button: Button
 var menu_scrim_gradient: Gradient
 var device_preferences: Dictionary = DeviceSettings.DEFAULTS.duplicate()
@@ -37,6 +38,8 @@ var beta_continue_origin := false
 var beta_library_filter: Dictionary = {}
 const BETA_LIBRARY_PATH := "user://retro_rental_libraries.cfg"
 var full_sections: Array = []
+var store_catalog_items: Array = []
+var store_catalog_collections: Array = []
 var pending_sections: Array = []
 var pending_items: Array = []
 var pending_store_update := false
@@ -245,6 +248,9 @@ func _ready() -> void:
 	_build_interface()
 	_build_plex_interface()
 	_build_store()
+	store_overview = preload("res://scripts/store_overview.gd").new()
+	add_child(store_overview)
+	store_overview.dismissed.connect(_close_store_overview)
 	store_music = AudioStreamPlayer.new()
 	store_music.name = "StoreMusic"
 	var music: AudioStreamOggVorbis = preload("res://assets/after_closing.ogg").duplicate()
@@ -274,12 +280,11 @@ func _ready() -> void:
 		var sections: Array = preload("res://scripts/store_catalog.gd").new().build(fixture_items, [{"title": "Test Collection", "items": fixture_items.slice(0, 3)}])
 		assert(sections.size() == 2, "Store catalog must contain only collection and genre sections")
 		assert(sections[0]["items"].size() == 3 and sections[1]["items"].size() == 397, "Collection titles must not be duplicated in genre shelves")
-		full_store.set_server_name("Example-Server")
 		full_store.show_catalog(sections)
 		_test_server_banner()
 		_test_treats_stand()
 		assert(full_store.active and full_store.bays.size() > 4, "Full catalog did not create the required racks")
-		assert(full_store.covers.size() == full_store.bays.size() * full_store.SLOTS_PER_BAY and full_store.rack_count <= full_store.rack_rows * full_store.RACK_COLUMNS, "Rack count or resident poster pool is wrong")
+		assert(full_store.rack_count <= full_store.rack_rows * full_store.RACK_COLUMNS, "Rack count is wrong")
 		var expected_covers := 0
 		for bay_data in full_store.bays:
 			expected_covers += bay_data["items"].size()
@@ -287,7 +292,7 @@ func _ready() -> void:
 		for key in full_store.pool_keys:
 			if key >= 0:
 				actual_covers += 1
-		assert(actual_covers == expected_covers, "Not all catalog covers are assigned")
+		assert(actual_covers == expected_covers and full_store.covers.size() == expected_covers, "Resident pool must contain one cover per displayed title")
 		_test_visual_polish()
 		_test_device_settings()
 		_test_theme_preferences()
@@ -343,6 +348,8 @@ func _ready() -> void:
 		_prepare_store_display()
 		_full_next_poster()
 		assert(load_phase == "" and full_store.active and full_store.bays.size() > 4, "Store did not open after preload")
+		assert(store_overview.visible and not full_store.navigation.enabled, "Store overview must open after loading and capture input")
+		store_overview.enter_button.pressed.emit()
 		full_store.hide_room()
 		full_store_session = false
 		full_queue.clear()
@@ -372,6 +379,7 @@ func _ready() -> void:
 		assert(get_node_or_null("Camera3D") != null, "Missing camera")
 		assert(plex_panel != null and plex != null, "Plex interface not initialized")
 		connect_button.pressed.emit()
+		assert(connect_button.text == "Connect Plex" and not main_canvas.visible, "Initial connection must go straight to Plex")
 		assert(plex_panel.visible, "Connect Plex did not open the interface")
 		assert(plex_text.text == "Requesting a Plex PIN…", "Plex status was not displayed")
 		_show_libraries([{"key": "1", "title": "Movies", "type": "movie"}])
@@ -492,10 +500,173 @@ func _ready() -> void:
 		assert(plex_screen == "page" and current_library == "1", "Parent page restoration failed")
 		_close_plex()
 		assert(not plex_panel.visible, "Plex interface did not close")
+		await _test_compact_wire_racks()
+		_test_compact_rack_spacing()
+		await _test_store_entry_and_layout()
 		print("RETRO_RENTAL_SMOKE_OK")
 		get_tree().quit(0)
-	else:
-		plex.restore_session.call_deferred()
+
+func _test_compact_wire_racks() -> void:
+	var fixture: Array = []
+	var collections: Array = []
+	for group in [["One", 1], ["Rare", 8], ["Set", 9], ["Action", 10]]:
+		var members: Array = []
+		for slot in range(group[1]):
+			var key := "%s-%d" % [group[0], slot]
+			members.append({"ratingKey": key, "title": key, "type": "movie", "Genre": [{"tag": str(group[0])}]})
+		fixture.append_array(members)
+		if group[0] in ["Set", "Action"]:
+			collections.append({"title": group[0], "items": members})
+	fixture.append({"type": "show", "title": "One show", "ratingKey": "show"})
+	var groups: Array = preload("res://scripts/store_catalog.gd").new().build(fixture, collections)
+	full_store.rack_fill = 6 # The rule must use full department size, not a sliced bay.
+	full_store.show_catalog(groups)
+	await get_tree().process_frame
+	full_store.rack_fill = 40
+	assert(full_store.compact_centers.size() == 3)
+	var compact_bay := -1
+	var checked := 0
+	for i in range(full_store.bays.size()):
+		var data: Dictionary = full_store.bays[i]
+		if data["compact"]:
+			assert(data["title"] in ["ONE", "RARE", "SET"] and not data["wall"])
+			assert(full_store._compact_tiers(i) <= 4)
+			assert(full_store._blocked(data["origin"]) and not full_store._blocked(full_store._bay_spot(i)))
+			checked += data["items"].size()
+			if data["title"] == "RARE":
+				compact_bay = i
+		else:
+			assert(data["title"] in ["ACTION", "TV SHOWS"])
+	assert(checked == 18 and compact_bay >= 0)
+	var batch := full_store.geometry.get_node_or_null("CompactWireRacks") as MultiMeshInstance3D
+	assert(is_instance_valid(batch) and batch.multimesh.instance_count > checked)
+	assert(full_store.geometry.get_node_or_null("SignFront_rare") is Label3D and full_store.geometry.get_node_or_null("SignBack_rare") is Label3D)
+	var target: Dictionary = full_store.find_shelf("Rare-7")
+	assert(target["bay"] == compact_bay and target["slot"] == 7 and full_store.guide_to(target))
+	full_store.clear_route()
+	var spot: Vector3 = full_store._bay_spot(compact_bay)
+	full_store.camera.position = spot + Vector3.UP * 3.4
+	full_store.camera.look_at(full_store._case_position(compact_bay, 0))
+	full_store.camera.force_update_transform()
+	full_store._inspect()
+	assert(full_store.browsing and full_store.selected_bay == compact_bay and full_store.selected_slot == 0)
+	full_store._horizontal(1)
+	full_store._vertical(1)
+	full_store._vertical(1)
+	assert(full_store.selected_slot == 7)
+	var cover: Vector3 = full_store._case_position(compact_bay, 7) + Vector3(0, 0, 0.085)
+	full_store.camera.force_update_transform()
+	assert(full_store._touch_target(full_store.camera.unproject_position(cover)).get("slot", -1) == 7)
+	var gap: Vector3 = (full_store._case_position(compact_bay, 6) + cover - Vector3(0, 0, 0.085)) * 0.5 + Vector3(0, 0, 0.085)
+	assert(full_store._touch_target(full_store.camera.unproject_position(gap)).is_empty())
+	full_store.go_back()
+	# A compact-only catalog should still build and remain reachable.
+	full_store.show_catalog([groups[1]])
+	assert(full_store.bays.size() == 1 and full_store.bays[0]["compact"] and full_store.rack_count == 0)
+	assert(full_store.guide_to(full_store.find_department("SET")))
+	print("RETRO_RENTAL_COMPACT_WIRE_RACKS_OK")
+
+func _test_compact_rack_spacing() -> void:
+	# Test sparse displays, even/odd pod sizes, and every aisle at capacity.
+	for count in [0, 1, 2, 3, 4, 7, 23, 24, 25, 120]:
+		var rows := maxi(2, ceili(float(count) / 12))
+		var positions: Array[Vector3] = full_store._compact_layout(count, rows)
+		assert(positions.size() == count)
+		for i in range(positions.size()):
+			var nearest := INF
+			var a := positions[i]
+			assert(absf(a.x) > full_store.COMPACT_HALF_FOOTPRINT.x and a.z < 7.0, "Blocked the central lane or lobby")
+			for j in range(positions.size()):
+				if i != j:
+					nearest = minf(nearest, a.distance_to(positions[j]))
+			assert(nearest >= 4.5 and (count <= 1 or nearest < 4.6), "Compact racks overlap or are too far from their neighbors")
+	var displays: Array = []
+	for i in range(25):
+		displays.append({"title": "Wire set %d" % i, "kind": "collection", "items": [{"title": "Wire movie %d" % i, "ratingKey": "wire-%d" % i}]})
+	var regular: Array = []
+	for i in range(1300):
+		regular.append({"title": "Regular movie %d" % i, "ratingKey": "regular-%d" % i})
+	displays.append({"title": "Full shelves", "kind": "genre", "items": regular})
+	full_store.show_catalog(displays)
+	assert(full_store.rack_rows >= 3 and full_store.compact_centers.size() == 25)
+	var occupied_rows := {}
+	var occupied_sides := {}
+	for i in range(full_store.compact_centers.size()):
+		var center: Vector3 = full_store.compact_centers[i]
+		occupied_rows[center.z] = true
+		occupied_sides[signf(center.x)] = true
+		var destination: Dictionary = full_store.find_shelf("wire-%d" % i)
+		assert(full_store._blocked(center) and not full_store._blocked(full_store._bay_spot(i)))
+		assert(not full_store._blocked(destination["position"]) and full_store.guide_to(destination), "A wire rack is unreachable")
+	for center: Vector3 in full_store.rack_centers:
+		for wire: Vector3 in full_store.compact_centers:
+			assert(absf(center.z - wire.z) > 1.65 + full_store.COMPACT_HALF_FOOTPRINT.y, "Wire racks overlap full shelves")
+	assert(occupied_rows.size() >= 3 and occupied_sides.size() == 2, "Wire racks are not distributed through the store")
+	print("RETRO_RENTAL_COMPACT_SPACING_OK")
+
+func _test_store_entry_and_layout() -> void:
+	_close_plex()
+	device_preferences["departments"] = "collections and genres"
+	var first := {"ratingKey": "7001", "title": "Rare cut", "type": "movie", "Genre": [{"tag": "Action"}], "thumb": "/library/metadata/7001/thumb/1"}
+	var second := {"ratingKey": "7002", "title": "Another cut", "type": "movie", "Genre": [{"tag": "Action"}], "thumb": "/library/metadata/7002/thumb/1"}
+	store_catalog_items = [first, second]
+	store_catalog_collections = [{"title": "Rare set", "items": [first]}]
+	full_sections = _sections_for_current_layout()
+	full_store_session = true
+	plex.server_url = "https://fixture.example"
+	plex.token = "fixture-login"
+	plex.active_server_ids = ["one", "two"]
+	connect_button.pressed.emit()
+	assert(store_overview.visible and not full_store.navigation.enabled and not settings_panel.visible, "Entry overview did not capture store input")
+	assert(get_viewport().gui_get_focus_owner() == store_overview.enter_button, "TV Select must reach Enter store")
+	_notification(NOTIFICATION_WM_GO_BACK_REQUEST)
+	assert(not store_overview.visible and full_store.active and full_store.navigation.enabled)
+	var marquee := full_store.geometry.find_child("VideoStore1991Marquee", true, false) as MeshInstance3D
+	assert(is_instance_valid(marquee) and marquee.position.y > full_store.camera.position.y, "The new marquee must sit above the aisle")
+	assert(full_store.geometry.find_children("VideoStore1991Mural*", "Sprite3D", true, false).size() == 4, "Lobby graphic missing")
+	assert((full_store.geometry.find_child("Finish_carpet", true, false).mesh.material.albedo_texture as ImageTexture).get_width() == 128)
+	assert(full_store.case_body_mesh.size.is_equal_approx(Vector3(0.91, 1.10, 0.14)), "Remodel changed the DVD case dimensions")
+	var target: Vector3 = full_store.SETTINGS_DESK + Vector3(0, 2.25, 0)
+	var seat := target + Vector3(-4.0, 1.15, 0)
+	full_store.camera.position = seat
+	full_store.camera.look_at(target)
+	full_store.camera.force_update_transform()
+	await get_tree().process_frame
+	assert(full_store._touch_target(full_store.camera.unproject_position(target + Vector3.LEFT)).get("station", "") == "settings", "Mobile touch cannot find the corner settings computer")
+	assert(full_store._blocked(full_store.SETTINGS_DESK) and not full_store._blocked(seat), "Settings desk must not block its approach")
+	var accept := InputEventJoypadButton.new()
+	accept.button_index = JOY_BUTTON_A
+	accept.pressed = true
+	full_store.navigation._input(accept)
+	assert(settings_panel.visible and not full_store.navigation.enabled and settings_origin == "full", "TV Select at the computer did not open Settings")
+	var cover := Image.create(2, 2, false, Image.FORMAT_RGBA8)
+	cover.fill(Color.SKY_BLUE)
+	full_store.set_cover(int(full_store.pool_keys[0]), cover)
+	# Keep Plex, existing artwork, rental queue, and camera through the rebuild.
+	var shared: Texture2D = full_store.shared_cover_textures[first["thumb"]]
+	rental_keys.assign(["7001"])
+	settings_panel.choices["departments"].pressed.emit()
+	settings_panel.apply_button.pressed.emit()
+	assert(not settings_panel.visible and not store_overview.visible and full_store.navigation.enabled and full_store.camera.position.is_equal_approx(seat))
+	assert(device_preferences["departments"] == "genres only" and full_sections.size() == 1 and full_sections[0]["title"] == "ACTION")
+	assert(full_store.geometry.find_children("VideoStore1991Mural*", "Sprite3D", true, false).size() == 4, "Lobby graphics duplicated or disappeared during the rebuild")
+	assert(full_sections[0]["items"].size() == 2 and full_store.find_shelf("7001")["bay"] == 0)
+	var key: int = full_store.find_shelf("7001")["slot"]
+	var index: int = full_store.pool_keys.find(key)
+	assert(full_store.covers[index].material_override.albedo_texture == shared, "Rearranging discarded a decoded cover")
+	assert(plex.token == "fixture-login" and plex.active_server_ids == ["one", "two"] and rental_keys == ["7001"], "Rearranging cleared the Plex session or rentals")
+	_open_settings()
+	settings_panel.choices["departments"].pressed.emit()
+	settings_panel.cancel_button.pressed.emit()
+	assert(full_sections.size() == 1 and device_preferences["departments"] == "genres only", "Cancel unexpectedly rebuilt the store")
+	_open_settings()
+	settings_panel.choices["departments"].pressed.emit()
+	settings_panel.apply_button.pressed.emit()
+	assert(full_sections.size() == 2 and full_sections[0]["title"] == "RARE SET" and not store_overview.visible)
+	_return_store()
+	assert(not store_overview.visible, "Returning from details must not reopen the overview")
+	_close_plex()
+	print("RETRO_RENTAL_STORE_ENTRY_AND_LAYOUT_OK")
 
 func _test_device_settings() -> void:
 	var nav: Control = full_store.navigation
@@ -558,14 +729,45 @@ func _test_device_settings() -> void:
 
 func _test_server_banner() -> void:
 	var banner: Label3D = full_store.geometry.get_node("ServerRentalsBanner")
-	assert(banner.text == "Example-Server Rentals" and not banner.double_sided, "The lobby sign must use the connected server name")
+	assert(banner.text == "Retro Rentals" and not banner.double_sided, "The default banner must not depend on Plex")
+	var reverse: Label3D
+	for detail in full_store.geometry.get_children():
+		if detail is Label3D and detail.text.contains("CHECKOUT"):
+			reverse = detail
+	assert(is_instance_valid(reverse) and reverse.text.contains("FEATURED"), "Reverse directions changed")
+	var original_reverse := reverse.text
 	var geometry_count: int = full_store.geometry.get_child_count()
-	full_store.set_server_name("  AnotherServer  ")
-	assert(banner.text == "AnotherServer Rentals" and full_store.geometry.get_child_count() == geometry_count, "Switching servers should update the banner in place")
-	full_store.set_server_name("A".repeat(80) + "\nB")
-	assert(banner.scale.x < 1.0 and banner.text.ends_with("… Rentals") and not banner.text.contains("\n"), "Long server names must fit on one line and retain Rentals")
-	full_store.set_server_name("")
-	assert(banner.text == "Retro Rental" and is_equal_approx(banner.scale.x, 1.0), "No connected server should show the default store name")
+	full_store.set_banner_text("  Shawn's Video Store  ")
+	assert(banner.text == "Shawn's Video Store" and full_store.geometry.get_child_count() == geometry_count, "Custom full text must update the banner in place")
+	full_store.set_banner_text("W".repeat(80) + "\nB")
+	assert(banner.scale.x < 1.0 and banner.text.length() == DeviceSettings.BANNER_LIMIT, "Long custom text must fit on one line")
+	full_store.set_banner_text("\t\n " + String.chr(8238))
+	assert(banner.text == "Retro Rentals" and is_equal_approx(banner.scale.x, 1.0), "A blank/control-only banner should use the default")
+	assert(DeviceSettings.sanitize_banner("  My\n  " + String.chr(8238) + "Store ") == "My Store", "Normalize whitespace and reject bidi controls")
+	_open_settings()
+	var banner_choice: Button = settings_panel.choices["store_banner"]
+	assert(settings_panel.choices["alternate_color"].get_node(settings_panel.choices["alternate_color"].focus_neighbor_bottom) == banner_choice, "D-pad must reach banner edit")
+	banner_choice.pressed.emit()
+	assert(settings_panel.banner_editor.visible and get_viewport().gui_get_focus_owner() == settings_panel.banner_keys[0], "Banner keyboard did not take focus")
+	settings_panel._use_default_banner()
+	settings_panel.banner_keys[0].pressed.emit()
+	settings_panel._toggle_banner_case()
+	settings_panel.banner_keys[1].pressed.emit()
+	settings_panel._finish_banner_editor()
+	assert(settings_panel.draft["store_banner"] == "Ab" and banner.text == "Retro Rentals", "Keyboard must edit only the draft")
+	assert(get_viewport().gui_get_focus_owner() == banner_choice)
+	banner_choice.pressed.emit()
+	settings_panel._append_banner_text("X")
+	_notification(NOTIFICATION_WM_GO_BACK_REQUEST)
+	assert(settings_panel.visible and not settings_panel.banner_editor.visible and settings_panel.draft["store_banner"] == "Ab", "Back must cancel only the banner edit")
+	settings_panel.apply_button.pressed.emit()
+	assert(banner.text == "Ab" and reverse.text == original_reverse, "Saving banner must preserve the reverse sign")
+	assert(DeviceSettings.load_preferences(settings_path)["store_banner"] == "Ab")
+	_open_settings()
+	settings_panel.reset_button.pressed.emit()
+	settings_panel.apply_button.pressed.emit()
+	assert(banner.text == "Retro Rentals", "Reset defaults did not restore the banner")
+	DirAccess.remove_absolute(settings_path)
 	print("RETRO_RENTAL_SERVER_BANNER_OK")
 
 func _test_visual_polish() -> void:
@@ -1008,7 +1210,7 @@ func _build_interface() -> void:
 	brand.add_child(heading)
 	layout.add_child(brand)
 	status = Label.new()
-	status.text = "Connect your Plex library to enter the store."
+	status.text = "Connect your media library to enter the store."
 	status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	status.add_theme_font_size_override("font_size", 21)
 	status.add_theme_color_override("font_color", RetroTheme.MUTED)
@@ -1019,7 +1221,7 @@ func _build_interface() -> void:
 	menu = VBoxContainer.new()
 	menu.add_theme_constant_override("separation", 10)
 	layout.add_child(menu)
-	connect_button = _button("Connect Plex", _open_plex, true)
+	connect_button = _button("Connect Plex", _connect_from_menu, true)
 	settings_button = _button("Settings", _open_settings)
 	diagnostics_button = _button("Show diagnostics", _toggle_diagnostics)
 	exit_button = _button("Exit", func(): get_tree().quit())
@@ -1055,6 +1257,7 @@ func _apply_device_preferences() -> void:
 	get_viewport().scaling_3d_mode = Viewport.SCALING_3D_MODE_BILINEAR
 	get_viewport().scaling_3d_scale = float(DeviceSettings.RENDER_SCALE[graphics])
 	Engine.max_fps = int(device_preferences["fps"])
+	full_store.set_banner_text(str(device_preferences["store_banner"]))
 	full_store.set_contact_shadows_enabled(device_preferences["shadows"] == "on" or (device_preferences["shadows"] == "preset" and graphics != "performance"))
 	full_store.camera.far = float(device_preferences["distance"])
 	full_store.cover_resolution = int(device_preferences["cover_resolution"])
@@ -1099,12 +1302,15 @@ func _save_settings(values: Dictionary) -> void:
 	if result != OK:
 		settings_panel.show_error("Could not save device settings. Please try again.")
 		return
+	var refresh_layout: bool = device_preferences["departments"] != safe["departments"] and full_store_session and not store_catalog_items.is_empty()
 	device_preferences = safe
 	_apply_device_preferences()
+	if refresh_layout:
+		_refresh_store_layout()
 	_close_settings()
 
 func _close_settings() -> void:
-	if not settings_panel.visible:
+	if not settings_panel.visible or settings_panel.close_banner_editor():
 		return
 	settings_panel.visible = false
 	get_viewport().gui_release_focus()
@@ -1138,7 +1344,9 @@ func _input(event: InputEvent) -> void:
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed("ui_cancel"):
-		if settings_panel != null and settings_panel.visible:
+		if is_instance_valid(store_overview) and store_overview.visible:
+			_close_store_overview()
+		elif settings_panel != null and settings_panel.visible:
 			_close_settings()
 		elif plex_panel != null and plex_panel.visible:
 			_plex_back()
@@ -1151,7 +1359,9 @@ func _notification(what: int) -> void:
 		app_in_foreground = what == NOTIFICATION_APPLICATION_RESUMED
 		_refresh_store_music()
 	elif what == NOTIFICATION_WM_GO_BACK_REQUEST:
-		if settings_panel != null and settings_panel.visible:
+		if is_instance_valid(store_overview) and store_overview.visible:
+			_close_store_overview()
+		elif settings_panel != null and settings_panel.visible:
 			_close_settings()
 		elif full_store != null and full_store.active and full_store.interaction_enabled:
 			full_store.go_back()
@@ -1388,6 +1598,7 @@ func _build_plex_interface() -> void:
 
 func _clear_plex_list() -> void:
 	detail_trailer_button = null
+	detail_trailer_key = ""
 	detail_trailer_notice = null
 	detail_trailer_source = {}
 	playback_status = null
@@ -1415,23 +1626,31 @@ func _clear_plex_list() -> void:
 		plex_list.remove_child(child)
 		child.queue_free()
 
-func _open_plex() -> void:
+func _connect_from_menu() -> void:
+	var returning: bool = full_store_session and not full_sections.is_empty() and not plex.server_url.is_empty()
+	_open_plex(not returning)
+
+func _open_plex(pick_servers: bool = false) -> void:
 	_reset_phase3_navigation()
 	beta_continue_origin = false
-	if full_store_session and not full_sections.is_empty() and not plex.server_url.is_empty():
+	if not pick_servers and full_store_session and not full_sections.is_empty() and not plex.server_url.is_empty():
 		plex_panel.visible = false
 		main_canvas.visible = false
 		_set_original_scene_visible(false)
 		full_request_id = -1
 		full_store.show_catalog(full_sections)
-		_schedule_full_pump()
+		_open_store_overview()
+		if not ("--smoke-test" in OS.get_cmdline_user_args()):
+			_schedule_full_pump()
 		return
+	main_canvas.hide()
 	plex_screen = "connect"
 	plex_panel.visible = true
 	_clear_plex_list()
-	plex.resume_or_signin()
+	plex.resume_or_signin(pick_servers)
 
 func _close_plex() -> void:
+	store_overview.hide()
 	_reset_phase3_navigation()
 	beta_continue_origin = false
 	tv_list_key = ""
@@ -1450,13 +1669,14 @@ func _close_plex() -> void:
 	if full_store != null and full_store.visible:
 		full_store.hide_room()
 	full_store_session = false
+	store_catalog_items.clear()
+	store_catalog_collections.clear()
 	full_queue.clear()
 	full_request_id = -1
 	page_preloading = false
 	shelf_queue.clear()
 	shelf_request_id = -1
 	plex.cancel()
-	full_store.set_server_name("")
 	plex_panel.visible = false
 	main_canvas.visible = true
 	_set_original_scene_visible(true)
@@ -1477,14 +1697,13 @@ func _restore_problem(text: String) -> void:
 	download_overlay.hide()
 	plex_text.text = text
 	_clear_plex_list()
-	_browse_button("Retry saved session", plex.restore_session).grab_focus()
+	_browse_button("Retry saved session", plex.restore_session.bind(true)).grab_focus()
 	_browse_button("Clear saved session and sign in", _clear_and_signin)
 
 func _clear_and_signin() -> void:
 	if not plex.forget_session():
 		_restore_problem("Could not remove the saved session. Please retry.")
 		return
-	full_store.set_server_name("")
 	plex.start()
 
 func _logout() -> void:
@@ -1498,10 +1717,11 @@ func _logout() -> void:
 	if not plex.forget_session():
 		_restore_problem("Could not remove the saved session. Please retry.")
 		return
-	full_store.set_server_name("")
 	_cancel_full_workers()
 	full_background.clear()
 	full_store_session = false
+	store_catalog_items.clear()
+	store_catalog_collections.clear()
 	full_sections.clear()
 	full_queue.clear()
 	if is_instance_valid(full_logout_button):
@@ -1532,6 +1752,8 @@ func _plex_message(text: String) -> void:
 		load_phase = ""
 		download_overlay.hide()
 	_clear_plex_list()
+	if text.begins_with("Requesting a Plex PIN") or text.begins_with("Restoring your Plex session") or text.begins_with("Finding Plex servers"):
+		return
 	var retry := Button.new()
 	retry.text = "Connect Plex / Retry"
 	retry.custom_minimum_size.y = 56
@@ -1553,24 +1775,55 @@ func _plex_pin(code: String) -> void:
 	plex_list.add_child(cancel)
 	cancel.grab_focus()
 
+var plex_source_checks: Array[CheckButton] = []
+
 func _plex_servers(items: Array) -> void:
 	load_phase = ""
 	download_overlay.hide()
-	plex_text.text = "Choose a Plex server:"
-	_clear_plex_list()
-	for i in range(items.size()):
-		var button := Button.new()
-		button.text = str(items[i]["name"])
-		button.custom_minimum_size.y = 56
-		RetroTheme.button(button, i == 0)
-		button.pressed.connect(plex.select_server.bind(i))
-		plex_list.add_child(button)
-		if i == 0:
-			button.grab_focus()
+	_render_plex_source_choices(items, false)
 
+func _render_plex_source_choices(items: Array, from_manage: bool) -> void:
+	_clear_plex_list()
+	plex_source_checks.clear()
+	plex_text.text = "Choose one or more Plex servers to populate the store."
+	var wanted: Array = plex.active_server_ids if not plex.active_server_ids.is_empty() else plex._saved_source_ids()
+	if wanted.is_empty() and not plex.preferred_server.is_empty():
+		wanted = [plex.preferred_server]
+	for i in range(items.size()):
+		var item: Dictionary = items[i]
+		var button := CheckButton.new()
+		button.text = str(item["name"])
+		button.custom_minimum_size.y = 56
+		button.button_pressed = str(item.get("id", "")) in wanted or items.size() == 1
+		_brand_button(button)
+		button.toggled.connect(_refresh_plex_source_submit)
+		plex_list.add_child(button)
+		plex_source_checks.append(button)
+	var submit := _browse_button("Use selected servers", _submit_plex_source_choices)
+	plex_source_submit = submit
+	_refresh_plex_source_submit()
+	if from_manage:
+		_browse_button("Back", _show_beta_manage)
 	_browse_button("Refresh server list", _refresh_plex_servers)
+	if not plex_source_checks.is_empty():
+		plex_source_checks[0].grab_focus()
+
+var plex_source_submit: Button
+
+func _refresh_plex_source_submit(_pressed: bool = false) -> void:
+	if is_instance_valid(plex_source_submit):
+		plex_source_submit.disabled = not plex_source_checks.any(func(button): return is_instance_valid(button) and button.button_pressed)
+
+func _submit_plex_source_choices() -> void:
+	var indices: Array = []
+	for index in range(plex_source_checks.size()):
+		if is_instance_valid(plex_source_checks[index]) and plex_source_checks[index].button_pressed:
+			indices.append(index)
+	if not indices.is_empty():
+		plex.select_servers(indices)
 
 func _refresh_plex_servers() -> void:
+	plex.stop_source_selection()
 	var from_switch := plex_screen == "beta_servers"
 	load_phase = ""
 	download_overlay.hide()
@@ -1596,8 +1849,8 @@ func _plex_server_connection_failed(reason: String) -> void:
 		_plex_servers(plex.servers)
 	plex_text.text = reason
 
-func _plex_connected(server_name: String) -> void:
-	full_store.set_server_name(server_name)
+func _plex_connected(_server_name: String) -> void:
+	_cancel_full_workers()
 	if plex_screen == "beta_servers":
 		_reset_phase3_navigation()
 		rental_keys.clear()
@@ -1671,16 +1924,44 @@ func _store_inventory_error(message: String) -> void:
 	_browse_button("Retry", _load_libraries).grab_focus()
 	_browse_button("Cancel", _close_plex)
 
+func _sections_for_current_layout() -> Array:
+	var sections: Array = preload("res://scripts/store_catalog.gd").new().build(store_catalog_items, store_catalog_collections if device_preferences["departments"] != "genres only" else [])
+	if device_preferences["sort"] != "title":
+		var field := "addedAt" if device_preferences["sort"] == "recent" else "rating"
+		for section in sections:
+			section["items"].sort_custom(func(a, b): return float(a.get(field, 0)) > float(b.get(field, 0)))
+	return sections
+
+func _refresh_store_layout() -> void:
+	var sections := _sections_for_current_layout()
+	if sections.is_empty():
+		return
+	full_sections = sections
+	full_stack.clear()
+	if settings_origin != "full" or not full_store.active:
+		return
+	# Numeric cover keys belong to the old layout. Stop workers before any
+	# slots are remapped, then reuse decoded textures by artwork path.
+	_cancel_full_workers()
+	full_queue.clear()
+	full_background.clear()
+	full_request_id = -1
+	var position_before: Vector3 = full_store.camera.position
+	var rotation_before: Vector3 = full_store.camera.rotation
+	full_store.show_catalog(full_sections, true)
+	full_store.restore_layout_view(position_before, rotation_before)
+	full_store.overlay.hide()
+	if not ("--smoke-test" in OS.get_cmdline_user_args()):
+		_schedule_full_pump()
+
 func _store_inventory_ready(items: Array, collections: Array, tv_artwork: Array = []) -> void:
 	if plex_screen != "store_loading":
 		return
 	_index_beta_catalog(items, tv_artwork)
 	_sync_rental_scope()
-	full_sections = preload("res://scripts/store_catalog.gd").new().build(items, collections if device_preferences["departments"] != "genres only" else [])
-	if device_preferences["sort"] != "title":
-		var field := "addedAt" if device_preferences["sort"] == "recent" else "rating"
-		for section in full_sections:
-			section["items"].sort_custom(func(a, b): return float(a.get(field, 0)) > float(b.get(field, 0)))
+	store_catalog_items = items.duplicate()
+	store_catalog_collections = collections.duplicate()
+	full_sections = _sections_for_current_layout()
 	if full_sections.is_empty():
 		load_phase = ""
 		download_overlay.hide()
@@ -1805,9 +2086,23 @@ func _check_loading_complete() -> void:
 		_clear_plex_list()
 		plex_screen = "store_active"
 		download_overlay.hide()
-		full_store.interaction_enabled = true
 		plex_panel.visible = false
-		get_viewport().gui_release_focus()
+		_open_store_overview()
+
+func _open_store_overview() -> void:
+	full_store.interaction_enabled = false
+	full_store.overlay.hide()
+	store_overview.open()
+
+func _close_store_overview() -> void:
+	if not store_overview.visible:
+		return
+	store_overview.hide()
+	get_viewport().gui_release_focus()
+	if full_store.active:
+		full_store.interaction_enabled = true
+		full_store.overlay.show()
+		full_store._update_info()
 
 func _apply_store_inventory() -> void:
 	# Retained for compatibility with older navigation state.
@@ -1911,7 +2206,7 @@ func _show_details(item: Dictionary, from_store: bool = false) -> void:
 				genres.append(str(genre["tag"]))
 	var year := _format_year(item.get("year", null))
 	var kind := str(item.get("type", ""))
-	var key := _plex_rating_key(item.get("ratingKey", ""))
+	var key := _catalog_rating_key(item.get("ratingKey", ""))
 	plex_text.text = str(item.get("title", "Untitled")) + ("  •  " + year if year != "Unknown" else "")
 	var back_button: Button
 	if beta_continue_origin:
@@ -1963,6 +2258,9 @@ func _show_details(item: Dictionary, from_store: bool = false) -> void:
 	var properties := PackedStringArray()
 	if not kind.is_empty():
 		properties.append(kind.capitalize())
+	var source_name := str(item.get("_source_name", ""))
+	if not source_name.is_empty():
+		properties.append(source_name)
 	if kind in ["movie", "episode"]:
 		properties.append(_watch_status(item))
 	var certificate := str(item.get("contentRating", ""))
@@ -1987,7 +2285,7 @@ func _show_details(item: Dictionary, from_store: bool = false) -> void:
 		genre_line.add_theme_color_override("font_color", Color("a9bbd1"))
 		content.add_child(genre_line)
 	var primary: Button
-	if kind in ["movie", "episode"] and key.is_valid_int():
+	if kind in ["movie", "episode"] and plex.valid_media_key(key):
 		resume_button = _browse_button("Resume playback", _play_selected_media.bind(key, "resume"), content)
 		watch_button = _browse_button("Watch movie" if kind == "movie" else "Watch episode", _play_selected_media.bind(key, "restart"), content)
 		primary = watch_button
@@ -2008,9 +2306,9 @@ func _show_details(item: Dictionary, from_store: bool = false) -> void:
 		resume_button.focus_neighbor_bottom = resume_button.get_path_to(watch_button)
 		if not ("--smoke-test" in OS.get_cmdline_user_args()):
 			_refresh_resume_preview.call_deferred(key, playback_status)
-	elif kind in ["show", "season"] and key.is_valid_int():
+	elif kind in ["show", "season"] and plex.valid_media_key(key):
 		primary = _browse_button("Browse seasons" if kind == "show" else "Browse episodes", _open_children.bind(key, str(item.get("title", "TV"))), content)
-	if kind in ["movie", "show"] and key.is_valid_int():
+	if kind in ["movie", "show"] and plex.valid_media_key(key):
 		var trailer_button := _browse_button("Watch Trailer", _play_detail_trailer, content)
 		trailer_button.hide()
 		var trailer_notice := Label.new()
@@ -2018,6 +2316,7 @@ func _show_details(item: Dictionary, from_store: bool = false) -> void:
 		trailer_notice.hide()
 		content.add_child(trailer_notice)
 		detail_trailer_button = trailer_button
+		detail_trailer_key = key
 		detail_trailer_notice = trailer_notice
 		if not ("--smoke-test" in OS.get_cmdline_user_args()):
 			_refresh_detail_trailer.call_deferred(key, str(item.get("title", "Untitled")), trailer_button)
@@ -2135,7 +2434,7 @@ func _plex_back() -> void:
 		_phase3_back()
 		return
 	if plex_screen == "beta_servers":
-		plex.cancel_server_selection()
+		plex.stop_source_selection()
 		_show_beta_manage()
 		return
 	if plex_screen in ["continue_watching", "beta_manage", "beta_libraries"]:
@@ -2216,6 +2515,7 @@ func _ensure_full_workers() -> void:
 		worker.artwork_quality = plex.artwork_quality
 		worker.server_url = plex.server_url
 		worker.server_token = plex.server_token
+		worker.active_sources = plex.active_sources.duplicate(true)
 		worker.artwork_profiles = plex.artwork_profiles
 
 func _cancel_full_workers() -> void:
@@ -2224,6 +2524,7 @@ func _cancel_full_workers() -> void:
 		full_workers[i].cancel_poster()
 		full_workers[i].server_token = ""
 		full_workers[i].server_url = ""
+		full_workers[i].active_sources.clear()
 		full_worker_jobs[i] = {}
 
 func _full_cover_requested(key: int, item: Dictionary) -> void:
@@ -2534,7 +2835,7 @@ func _render_tv_list() -> void:
 		var title := str(item.get("title", "Untitled"))
 		if kind == "episode":
 			title = "Episode " + str(item.get("index", "")) + "  •  " + title + "  •  " + _watch_status(item)
-		if kind in ["show", "season"] and key.is_valid_int():
+		if kind in ["show", "season"] and plex.valid_media_key(key):
 			_tv_thumbnail_row(title, item, _open_children.bind(key, title))
 		else:
 			_tv_thumbnail_row(title, item, _show_tv_episode.bind(item))
@@ -2782,8 +3083,12 @@ func _playback_caption(item: Dictionary, trailer: bool) -> String:
 			var season := int(item.get("parentIndex", 0))
 			var episode := int(item.get("index", 0))
 			var number := "  S%02dE%02d" % [season, episode] if episode > 0 else ""
-			return series + number + " — " + title
-	return title
+			return series + number + " — " + title + _source_suffix(item)
+	return title + _source_suffix(item)
+
+func _source_suffix(item: Dictionary) -> String:
+	var source_name := str(item.get("_source_name", ""))
+	return " (" + source_name + ")" if not source_name.is_empty() else ""
 
 func _safe_media_path(path: String, prefix: String) -> bool:
 	if not path.begins_with(prefix) or path.length() <= prefix.length():
@@ -2813,6 +3118,21 @@ func _plex_rating_key(value) -> String:
 	if (value is int or value is float) and value > 0 and value == int(value):
 		return str(int(value))
 	return ""
+
+func _catalog_rating_key(value) -> String:
+	var native := _plex_rating_key(value)
+	if not native.is_empty():
+		return native
+	var candidate := str(value)
+	return candidate if plex.valid_media_key(candidate) else ""
+
+func _item_playback_scope(key: String) -> String:
+	var route: Dictionary = plex.source_for_key(key)
+	return str(route.get("scope", "")) if "~" in key else _playback_scope()
+
+func _same_plex_route(key: String, server: String, token: String) -> bool:
+	var route: Dictionary = plex.source_for_key(key)
+	return server == str(route.get("uri", "")) and token == str(route.get("token", ""))
 
 func _item_duration(item: Dictionary, media: Dictionary = {}, part: Dictionary = {}) -> int:
 	for value in [item.get("duration", 0), media.get("duration", 0), part.get("duration", 0)]:
@@ -2900,7 +3220,7 @@ func _update_resume_button() -> void:
 	if Engine.has_singleton("RetroRentalVault"):
 		var vault = Engine.get_singleton("RetroRentalVault")
 		if _native_has_method(vault, &"previewResume"):
-			position = vault.previewResume(_playback_scope(), resume_key, JSON.stringify(descriptor))
+			position = vault.previewResume(_item_playback_scope(resume_key), plex.native_key(resume_key), JSON.stringify(descriptor))
 	_set_resume_display(position)
 
 func _playback_scope() -> String:
@@ -2928,11 +3248,12 @@ func _set_resume_display(position: int) -> void:
 			RetroTheme.button(watch_button, not has_progress)
 
 func _detail_request_current(status: Label, server: String, token: String) -> bool:
-	return is_instance_valid(status) and status == playback_status and plex_panel.visible and plex_screen in ["detail", "store_detail", "tv_episode"] and server == plex.server_url and token == plex.server_token
+	return is_instance_valid(status) and status == playback_status and plex_panel.visible and plex_screen in ["detail", "store_detail", "tv_episode"] and _same_plex_route(resume_key, server, token)
 
 # Trailer discovery is scoped to the visible detail card and signed-in server.
 var detail_trailer_button: Button
 var detail_trailer_notice: Label
+var detail_trailer_key := ""
 var detail_trailer_source: Dictionary = {}
 var plex_trailer_path := RegEx.create_from_string("^/services/iva/assets/[0-9]{1,18}/video[.]mp4([?](fmt|bitrate)=[0-9]{1,8}(&(fmt|bitrate)=[0-9]{1,8})?)?$")
 
@@ -2944,7 +3265,7 @@ func _is_trailer_extra(extra) -> bool:
 	return extra is Dictionary and (str(extra.get("subtype", "")).to_lower() == "trailer" or str(extra.get("extraType", "")) in ["1", "1.0"])
 
 func _trailer_detail_current(button: Button, server: String, token: String) -> bool:
-	return is_instance_valid(button) and button == detail_trailer_button and plex_panel.visible and plex_screen in ["detail", "store_detail"] and server == plex.server_url and token == plex.server_token
+	return is_instance_valid(button) and button == detail_trailer_button and plex_panel.visible and plex_screen in ["detail", "store_detail"] and _same_plex_route(detail_trailer_key, server, token)
 
 func _trailer_rating_key(path: String) -> String:
 	var key := _plex_rating_key(path.trim_prefix("/library/metadata/"))
@@ -2987,16 +3308,18 @@ func _set_detail_trailer(source: Dictionary, server: String, token: String) -> v
 	detail_trailer_button.show()
 
 func _refresh_detail_trailer(key: String, title: String, button: Button) -> void:
-	var server: String = plex.server_url
-	var token: String = plex.server_token
+	var route_context: Dictionary = plex.source_for_key(key)
+	var server: String = str(route_context.get("uri", ""))
+	var token: String = str(route_context.get("token", ""))
+	var native: String = plex.native_key(key)
 	if server.is_empty() or token.is_empty() or not _trailer_detail_current(button, server, token):
 		return
 	var extra_keys: Array = []
 	for route in ["?includeExtras=1", "/extras"]:
-		var response: Array = await plex._request(server + "/library/metadata/" + key + route, HTTPClient.METHOD_GET, token)
+		var response: Array = await plex._request(server + "/library/metadata/" + native + route, HTTPClient.METHOD_GET, token)
 		if not _trailer_detail_current(button, server, token):
 			return
-		var found := _trailer_candidates(_trailer_container(response), key, title)
+		var found := _trailer_candidates(_trailer_container(response), native, title)
 		if not found["sources"].is_empty():
 			_set_detail_trailer(found["sources"][0], server, token)
 			return
@@ -3009,7 +3332,7 @@ func _refresh_detail_trailer(key: String, title: String, button: Button) -> void
 		if not _trailer_detail_current(button, server, token):
 			return
 		var extra := _metadata_item(response, extra_key)
-		var found := _trailer_candidates({"Metadata": [extra]}, key, title)
+		var found := _trailer_candidates({"Metadata": [extra]}, native, title)
 		if not found["sources"].is_empty():
 			_set_detail_trailer(found["sources"][0], server, token)
 			return
@@ -3043,14 +3366,16 @@ func _metadata_item(result: Array, key: String) -> Dictionary:
 	return item
 
 func _refresh_resume_preview(key: String, status: Label) -> void:
-	var server: String = plex.server_url
-	var token: String = plex.server_token
+	var route_context: Dictionary = plex.source_for_key(key)
+	var server: String = str(route_context.get("uri", ""))
+	var token: String = str(route_context.get("token", ""))
+	var native: String = plex.native_key(key)
 	if not _detail_request_current(status, server, token) or server.is_empty():
 		return
-	var result: Array = await plex._request(server + "/library/metadata/" + key, HTTPClient.METHOD_GET, token)
+	var result: Array = await plex._request(server + "/library/metadata/" + native, HTTPClient.METHOD_GET, token)
 	if not _detail_request_current(status, server, token):
 		return
-	var item := _metadata_item(result, key)
+	var item := _metadata_item(result, native)
 	if not item.is_empty():
 		resume_preview = item
 		_update_resume_button()
@@ -3170,7 +3495,7 @@ func _test_playback_sources() -> void:
 
 func _play_selected_media(key: String, mode: String = "auto") -> void:
 	var status := playback_status
-	if playback_requesting or not is_instance_valid(status) or not key.is_valid_int():
+	if playback_requesting or not is_instance_valid(status) or not plex.valid_media_key(key):
 		return
 	if not Engine.has_singleton("RetroRentalVault"):
 		status.text = "Native playback is available in the Android app."
@@ -3178,13 +3503,15 @@ func _play_selected_media(key: String, mode: String = "auto") -> void:
 	var requested_position := resume_position
 	playback_requesting = true
 	status.text = "Preparing playback…"
-	var server: String = plex.server_url
-	var token: String = plex.server_token
-	var result: Array = await plex._request(server + "/library/metadata/" + key + "?includeMarkers=1", HTTPClient.METHOD_GET, token)
+	var route_context: Dictionary = plex.source_for_key(key)
+	var server: String = str(route_context.get("uri", ""))
+	var token: String = str(route_context.get("token", ""))
+	var native: String = plex.native_key(key)
+	var result: Array = await plex._request(server + "/library/metadata/" + native + "?includeMarkers=1", HTTPClient.METHOD_GET, token)
 	if not is_instance_valid(status) or status != playback_status:
 		return
 	playback_requesting = false
-	if plex_screen not in ["detail", "store_detail", "tv_episode"] or server != plex.server_url or token != plex.server_token:
+	if plex_screen not in ["detail", "store_detail", "tv_episode"] or not _same_plex_route(key, server, token):
 		return
 	if not result[0] or not result[1] is Dictionary:
 		status.text = "Unable to retrieve playback information from Plex."
@@ -3194,7 +3521,7 @@ func _play_selected_media(key: String, mode: String = "auto") -> void:
 		status.text = "Unable to retrieve playback information from Plex."
 		return
 	var player = Engine.get_singleton("RetroRentalVault")
-	var live_item := _metadata_item(result, key)
+	var live_item := _metadata_item(result, native)
 	if live_item.is_empty():
 		status.text = "Plex did not return the selected title. Please try again."
 		return
@@ -3205,22 +3532,22 @@ func _play_selected_media(key: String, mode: String = "auto") -> void:
 	if bridge_mode == "unavailable":
 		status.text = "Resume is unavailable in the installed playback bridge." if mode == "resume" else "Native playback is unavailable in this installation."
 		return
-	var sources := _playback_sources(container, false, key, resume_kind)
+	var sources := _playback_sources(container, false, native, resume_kind)
 	# Prefer a complete single-part version with a stable identity if available.
 	sources.sort_custom(func(a, b): return not str(a["rating_key"]).is_empty() and str(b["rating_key"]).is_empty())
 	for source in sources:
-		if mode == "resume" and source["rating_key"] != key:
+		if mode == "resume" and source["rating_key"] != native:
 			continue
-		if source["rating_key"] != key:
+		if source["rating_key"] != native:
 			source["rating_key"] = ""
 			source["resume_ms"] = 0
-		source["scope"] = _playback_scope()
+		source["scope"] = _item_playback_scope(key)
 		for option in ["quality", "autoplay", "audio_language", "subtitle_language", "subtitle_size", "subtitle_color", "subtitle_position"]:
 			source[option] = device_preferences[option]
 		source["markers"] = live_item.get("Marker", [])
 		var neighbors: Dictionary = beta_neighbors.get(key, {})
-		source["previous_key"] = neighbors.get("previous", "")
-		source["next_key"] = neighbors.get("next", "")
+		source["previous_key"] = plex.native_key(str(neighbors.get("previous", "")))
+		source["next_key"] = plex.native_key(str(neighbors.get("next", "")))
 		source["resume_mode"] = mode
 		source["preview_ms"] = requested_position if mode == "resume" and not source["rating_key"].is_empty() else 0
 		var opened: bool = false
@@ -3286,12 +3613,12 @@ func _index_beta_catalog(items: Array, children: Array) -> void:
 	for item in items + children:
 		if not item is Dictionary:
 			continue
-		var key := _plex_rating_key(item.get("ratingKey", ""))
+		var key := _catalog_rating_key(item.get("ratingKey", ""))
 		if key.is_empty():
 			continue
 		beta_items[key] = item
 		if str(item.get("type", "")) == "episode":
-			var show := _plex_rating_key(item.get("grandparentRatingKey", ""))
+			var show := _catalog_rating_key(item.get("grandparentRatingKey", ""))
 			if show.is_empty():
 				continue
 			if not shows.has(show):
@@ -3301,16 +3628,16 @@ func _index_beta_catalog(items: Array, children: Array) -> void:
 		var episodes: Array = shows[show]
 		episodes.sort_custom(func(a, b): return int(a.get("parentIndex", 0)) * 100000 + int(a.get("index", 0)) < int(b.get("parentIndex", 0)) * 100000 + int(b.get("index", 0)))
 		for i in range(episodes.size()):
-			var key := _plex_rating_key(episodes[i].get("ratingKey", ""))
-			beta_neighbors[key] = {"previous": _plex_rating_key(episodes[i-1].get("ratingKey", "")) if i > 0 else "", "next": _plex_rating_key(episodes[i+1].get("ratingKey", "")) if i + 1 < episodes.size() else ""}
+			var key := _catalog_rating_key(episodes[i].get("ratingKey", ""))
+			beta_neighbors[key] = {"previous": _catalog_rating_key(episodes[i-1].get("ratingKey", "")) if i > 0 else "", "next": _catalog_rating_key(episodes[i+1].get("ratingKey", "")) if i + 1 < episodes.size() else ""}
 
 func _watch_status(item: Dictionary) -> String:
 	var offset := _resume_offset(_playback_milliseconds(item.get("viewOffset", 0)), _item_duration(item))
-	var key := _plex_rating_key(item.get("ratingKey", ""))
+	var key := _catalog_rating_key(item.get("ratingKey", ""))
 	if not key.is_empty() and Engine.has_singleton("RetroRentalVault"):
 		var bridge = Engine.get_singleton("RetroRentalVault")
 		if _native_has_method(bridge, &"previewResume"):
-			offset = bridge.previewResume(_playback_scope(), key, JSON.stringify(_resume_descriptor(item)))
+			offset = bridge.previewResume(_item_playback_scope(key), plex.native_key(key), JSON.stringify(_resume_descriptor(item)))
 	if offset > 0:
 		return "In progress"
 	return "Watched" if _playback_milliseconds(item.get("viewCount", 0)) > 0 else "Unwatched"
@@ -3323,12 +3650,16 @@ func _poll_episode_navigation() -> void:
 		return
 	var action: String = bridge.takePlaybackNavigation()
 	var parts := action.split(":")
-	if parts.size() != 4 or parts[0] != _playback_scope() or parts[1] != resume_key or not beta_items.has(parts[2]):
+	if parts.size() != 4 or parts[0] != _item_playback_scope(resume_key) or parts[1] != plex.native_key(resume_key):
 		return
-	_show_details(beta_items[parts[2]], true)
+	var target: String = plex.qualified_key(parts[2], plex.source_id(resume_key))
+	if not beta_items.has(target):
+		return
+	_show_details(beta_items[target], true)
 	if not beta_continue_origin:
 		plex_screen = "tv_episode" if not tv_list_key.is_empty() else "store_detail"
-	_play_selected_media.call_deferred(parts[2], parts[3])
+	_play_selected_media.call_deferred(target, parts[3])
+
 
 func _beta_return_menu() -> void:
 	_reset_phase3_navigation()
@@ -3351,35 +3682,51 @@ func _show_continue_watching() -> void:
 	if "--smoke-test" in OS.get_cmdline_user_args():
 		plex_text.text = "Continue Watching"
 		return
-	var server: String = plex.server_url
-	var token: String = plex.server_token
-	var response: Array = await plex._request(server + "/hubs/continueWatching?X-Plex-Container-Size=50", HTTPClient.METHOD_GET, token)
-	if request != phase3_continue_request or not plex_panel.visible or plex_screen != "continue_watching" or server != plex.server_url or token != plex.server_token:
-		return
 	var found: Dictionary = {}
-	if response[0] and response[1] is Dictionary:
-		var container: Dictionary = response[1].get("MediaContainer", {})
-		var entries: Array = container.get("Metadata", [])
-		for hub in container.get("Hub", []):
-			if hub is Dictionary:
-				entries.append_array(hub.get("Metadata", []))
-		for item in entries:
-			if item is Dictionary and str(item.get("type", "")) in ["movie", "episode"]:
-				var key := _plex_rating_key(item.get("ratingKey", ""))
-				if not key.is_empty() and beta_items.has(key):
-					found[key] = item
-	if Engine.has_singleton("RetroRentalVault"):
-		var bridge = Engine.get_singleton("RetroRentalVault")
-		if _native_has_method(bridge, &"listResume"):
-			var local = JSON.parse_string(bridge.listResume(_playback_scope()))
-			if local is Array:
-				for entry in local:
-					var key := str(entry.get("ratingKey", ""))
-					if not found.has(key) and beta_items.has(key):
-						var item: Dictionary = beta_items[key]
-						if _watch_status(item) == "In progress":
-							found[key] = item
-	plex_text.text = "Continue Watching" + (" — local progress only" if not response[0] else "")
+	var missing := false
+	var run: int = plex.generation
+	var sources: Array = plex.active_sources.keys() if not plex.active_sources.is_empty() else [""]
+	for source_id in sources:
+		var route: Dictionary = plex._source_route(str(source_id))
+		var reply: Array = await plex._request(str(route["uri"]) + "/hubs/continueWatching?X-Plex-Container-Size=50", HTTPClient.METHOD_GET, str(route["token"]))
+		if run != plex.generation or request != phase3_continue_request or not plex_panel.visible or plex_screen != "continue_watching":
+			return
+		if reply[0] and reply[1] is Dictionary:
+			var container = reply[1].get("MediaContainer", {})
+			if container is Dictionary:
+				var entries = container.get("Metadata", [])
+				if entries is Array:
+					entries = entries.duplicate()
+					var hubs = container.get("Hub", [])
+					if hubs is Array:
+						for hub in hubs:
+							if hub is Dictionary and hub.get("Metadata") is Array:
+								entries.append_array(hub["Metadata"])
+					for item in entries:
+						if item is Dictionary and str(item.get("type", "")) in ["movie", "episode"]:
+							var key: String = plex.qualified_key(_plex_rating_key(item.get("ratingKey", "")), str(source_id))
+							if beta_items.has(key):
+								var row: Dictionary = beta_items[key].duplicate()
+								for progress in ["viewOffset", "viewCount", "lastViewedAt"]:
+									if item.has(progress):
+										row[progress] = item[progress]
+								found[key] = row
+		else:
+			missing = true
+		if Engine.has_singleton("RetroRentalVault"):
+			var bridge = Engine.get_singleton("RetroRentalVault")
+			if _native_has_method(bridge, &"listResume"):
+				var local = JSON.parse_string(bridge.listResume(str(route.get("scope", ""))))
+				if local is Array:
+					for entry in local:
+						if not entry is Dictionary:
+							continue
+						var key: String = plex.qualified_key(str(entry.get("ratingKey", "")), str(source_id))
+						if not found.has(key) and beta_items.has(key):
+							var item: Dictionary = beta_items[key]
+							if _watch_status(item) == "In progress":
+								found[key] = item
+	plex_text.text = "Continue Watching" + (" — some servers unavailable" if missing else "")
 	if found.is_empty():
 		plex_text.text += "
 No saved titles yet. Start watching a movie or episode."
@@ -3402,7 +3749,7 @@ func _show_beta_manage() -> void:
 " + _cache_report_text()
 	_browse_button("Back to menu", _beta_return_menu).grab_focus()
 	_browse_button("Change libraries", _show_beta_libraries)
-	_browse_button("Change server", _show_beta_servers)
+	_browse_button("Change servers", _show_beta_servers)
 	_browse_button("Switch account / sign out", _logout)
 	_browse_button("Reload catalog & apply store layout", _beta_reload)
 	_browse_button("Clear metadata cache", _confirm_beta_clear.bind("metadata"))
@@ -3410,15 +3757,7 @@ func _show_beta_manage() -> void:
 
 func _show_beta_servers() -> void:
 	plex_screen = "beta_servers"
-	_clear_plex_list()
-	plex_text.text = "Choose a Plex server"
-	_browse_button("Back", _show_beta_manage).grab_focus()
-	_browse_button("Refresh server list", _refresh_plex_servers)
-	for i in range(plex.servers.size()):
-		_browse_button(str(plex.servers[i]["name"]), _beta_switch_server.bind(i))
-
-func _beta_switch_server(index: int) -> void:
-	plex.select_server(index)
+	_render_plex_source_choices(plex.servers, true)
 
 func _show_beta_libraries() -> void:
 	plex_screen = "beta_libraries"
@@ -3555,7 +3894,12 @@ func _open_phase3_menu() -> void:
 		_phase3_begin("menu", "hub")
 
 func _open_store_station(station: String) -> void:
-	if not full_store.active or not full_store_session or not station in ["search", "checkout", "continue"]:
+	if not full_store.active or not full_store.interaction_enabled or not full_store_session:
+		return
+	if station == "settings":
+		_open_settings()
+		return
+	if station not in ["search", "checkout", "continue"]:
 		return
 	_cancel_full_workers()
 	full_store.pause_room()
@@ -3756,7 +4100,7 @@ func _play_next_rental(key: String) -> void:
 	_play_selected_media.call_deferred(key, "auto")
 
 func _guide_key(item: Dictionary) -> String:
-	return _plex_rating_key(item.get("grandparentRatingKey", "")) if str(item.get("type", "")) == "episode" else _plex_rating_key(item.get("ratingKey", ""))
+	return _catalog_rating_key(item.get("grandparentRatingKey", "")) if str(item.get("type", "")) == "episode" else _catalog_rating_key(item.get("ratingKey", ""))
 
 func _front_search_can_guide() -> bool:
 	return full_store_session and plex_panel.visible and phase3_entry == "store" and phase3_station in ["search", "checkout"] and plex_screen == "phase3_search" and not phase3_query.strip_edges().is_empty()
@@ -3817,11 +4161,12 @@ func _test_phase3_features(fixtures: Array) -> void:
 	# Both station-facing controls must use the same actual screen ray.
 	full_store_session = true
 	for station in full_store.interactive_stations:
-		assert(station["station"] in ["search", "checkout", "continue"], "Retired kiosk still present")
+		assert(station["station"] in ["search", "checkout", "continue", "settings"], "Unexpected station")
 		var position_value: Vector3 = station["position"]
-		var side: float = station["side"]
-		full_store.camera.position = Vector3(position_value.x, 3.4, position_value.z + side * 3.0)
-		full_store.camera.rotation = Vector3(0, 0.0 if side > 0 else PI, 0)
+		var yaw: float = station.get("yaw", 0.0 if float(station.get("side", 1.0)) > 0.0 else PI)
+		var approach := Vector3(position_value.x, 3.4, position_value.z) + Basis(Vector3.UP, yaw) * Vector3(0, 0, 3.0)
+		full_store.camera.position = approach
+		full_store.camera.rotation = Vector3(0, yaw, 0)
 		full_store.camera.force_update_transform()
 		assert(full_store._station_hit(full_store.camera.global_position, -full_store.camera.global_transform.basis.z).get("station", "") == station["station"], "Remote could not aim at station")
 		var picked: Dictionary = full_store._touch_target(full_store.camera.unproject_position(position_value))

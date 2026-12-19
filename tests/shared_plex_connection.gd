@@ -36,7 +36,11 @@ func run() -> void:
 		{"title": "Shared TV", "key": "9", "type": "show"},
 		{"title": "Music", "key": "10", "type": "artist"}
 	]}}, 200]
-	await plex.discover(plex.generation)
+	var presented: Array = []
+	plex.servers_ready.connect(func(servers): presented.assign(servers))
+	plex.preferred_server = "shared-test"
+	await plex.discover(plex.generation, true)
+	assert(presented.size() == 1 and plex.calls.size() == 1 and plex.server_url == "https://previous.example", "Explicit Plex entry must show server choices before probing, even with a saved server")
 	assert(plex.servers.size() == 1 and plex.servers[0]["name"] == "Friend's server", "Shared server not discovered")
 	var collected: Array = []
 	plex.libraries_ready.connect(func(items): collected.append_array(items))

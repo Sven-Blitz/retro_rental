@@ -1,0 +1,157 @@
+name: Android side-by-side preview
+
+on:
+  push:
+    branches: [android-media-sources-preview]
+
+permissions:
+  contents: read
+
+env:
+  GODOT_VERSION: '4.6'
+
+jobs:
+  preview:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools'
+      - name: Install Android packages
+        run: sdkmanager 'platform-tools' 'platforms;android-35' 'build-tools;35.0.1'
+      - name: Install matching Godot editor and export templates
+        shell: bash
+        run: |
+          set -euo pipefail
+          base="https://github.com/godotengine/godot-builds/releases/download/${GODOT_VERSION}-stable"
+          curl --fail --location --retry 3 "$base/Godot_v${GODOT_VERSION}-stable_linux.x86_64.zip" -o /tmp/godot.zip
+          curl --fail --location --retry 3 "$base/Godot_v${GODOT_VERSION}-stable_export_templates.tpz" -o /tmp/templates.zip
+          unzip -q /tmp/godot.zip -d /tmp/godot
+          chmod +x /tmp/godot/Godot*
+          sudo mv /tmp/godot/Godot* /usr/local/bin/godot
+          mkdir -p "$HOME/.local/share/godot/export_templates/${GODOT_VERSION}.stable"
+          unzip -q /tmp/templates.zip -d /tmp/export-templates
+          mv /tmp/export-templates/templates/* "$HOME/.local/share/godot/export_templates/${GODOT_VERSION}.stable/"
+          godot --version
+      - name: Configure export environment
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/.config/godot" "$HOME/.android" build
+          cat > "$HOME/.config/godot/editor_settings-4.6.tres" <<EOF
+          [gd_resource type="EditorSettings" format=3]
+          [resource]
+          export/android/android_sdk_path = "$ANDROID_HOME"
+          export/android/java_sdk_path = "$JAVA_HOME"
+          EOF
+          # Keep the original workflow run-number sequence across release/debug.
+          # Re-runs deliberately retain their version; start a new run to increment it.
+          version_name="0.4.$GITHUB_RUN_NUMBER"
+          sed -i -E "s/^version\/code=.*/version\/code=$GITHUB_RUN_NUMBER/" export_presets.cfg
+          sed -i -E "s/^version\/name=.*/version\/name=\"$version_name\"/" export_presets.cfg
+          sed -i -E "s/^config\/version=.*/config\/version=\"$version_name\"/" project.godot
+      - name: Import and check startup
+        shell: bash
+        run: |
+          set -euo pipefail
+          godot --headless --path . --editor --import 2>&1 | tee build/import.log
+          if grep -E 'SCRIPT ERROR:|Parse Error:|ERROR:' build/import.log; then exit 1; fi
+          timeout 60 godot --headless --path . -- --smoke-test 2>&1 | tee build/smoke.log
+          grep -q RETRO_RENTAL_SMOKE_OK build/smoke.log
+          if grep -E 'SCRIPT ERROR:|Parse Error:|ERROR:' build/smoke.log; then exit 1; fi
+      - name: Test native playback helpers
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/retro-playback-tests
+          javac -d /tmp/retro-playback-tests android-plugin/PlaybackMath.java android-plugin/tests/PlaybackMathTest.java
+          java -cp /tmp/retro-playback-tests com.svenblitz.retrorental.PlaybackMathTest | tee build/playback-test.log
+          grep -q RETRO_RENTAL_PLAYBACK_MATH_OK build/playback-test.log
+      - name: Prepare Android build template
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p android/build
+          touch android/build/.gdignore
+          unzip -q "$HOME/.local/share/godot/export_templates/${GODOT_VERSION}.stable/android_source.zip" -d android/build
+          printf '%s\n' "${GODOT_VERSION}.stable" > android/.build_version
+          chmod +x android/build/gradlew
+          test -f android/build/build.gradle
+          mkdir -p android/build/src/main/java/com/svenblitz/retrorental
+          cp android-plugin/{RetroRentalVault,RetroRentalPlayer,PlaybackMath,PlaybackRequest,PlexPlaybackProgress}.java android/build/src/main/java/com/svenblitz/retrorental/
+          python3 android-plugin/install_manifest.py android/build/src/main/AndroidManifest.xml
+          python3 android-plugin/install_player_dependencies.py android/build/build.gradle
+      - name: Cache Gradle dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches/modules-2/files-2.1
+            ~/.gradle/caches/modules-2/metadata-*
+            ~/.gradle/wrapper/dists
+            !~/.gradle/wrapper/dists/**/*.lck
+          key: retro-gradle-java17-${{ runner.os }}-${{ runner.arch }}-${{ env.GODOT_VERSION }}-${{ hashFiles('android/build/**/*.gradle*', 'android/build/gradle/wrapper/gradle-wrapper.properties', 'android/build/gradle/libs.versions.toml') }}
+          restore-keys: |
+            retro-gradle-java17-${{ runner.os }}-${{ runner.arch }}-${{ env.GODOT_VERSION }}-
+      - name: Verify provider selection fixtures
+        shell: bash
+        run: |
+          set -euo pipefail
+          for suite in alternate_server_smoke source_picker_smoke plex_multi_server plex_pin_retry; do
+            timeout 60 godot --headless --path . --script "res://tests/$suite.gd" 2>&1 | tee "build/$suite.log"
+            if grep -E 'SCRIPT ERROR:|Parse Error:|ERROR:' "build/$suite.log"; then exit 1; fi
+          done
+          grep -q RETRO_RENTAL_PROVIDER_FIXTURES_OK build/alternate_server_smoke.log
+          grep -q RETRO_RENTAL_SOURCE_PICKER_OK build/source_picker_smoke.log
+          grep -q RETRO_RENTAL_MULTI_PLEX_OK build/plex_multi_server.log
+          grep -q RETRO_RENTAL_PLEX_PIN_RETRY_OK build/plex_pin_retry.log
+      - name: Export and verify isolated preview APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          key_dir="$(mktemp -d "$RUNNER_TEMP/preview-signing.XXXXXX")"
+          trap 'rm -rf "$key_dir"' EXIT
+          sed -i -E 's#^package/unique_name=.*#package/unique_name="com.svenblitz.retrorental.preview"#; s#^package/name=.*#package/name="Retro Rental Preview"#' export_presets.cfg
+          sed -i -E 's#^config/name=.*#config/name="Retro Rental Preview"#' project.godot
+          keytool -genkeypair -keystore "$key_dir/debug.keystore" -storepass android -keypass android -alias androiddebugkey -dname "CN=Retro Rental Preview" -keyalg RSA -keysize 2048 -validity 10000
+          export GODOT_ANDROID_KEYSTORE_DEBUG_PATH="$key_dir/debug.keystore"
+          export GODOT_ANDROID_KEYSTORE_DEBUG_USER=androiddebugkey
+          export GODOT_ANDROID_KEYSTORE_DEBUG_PASSWORD=android
+          apk=build/retro-rental-preview.apk
+          for attempt in 1 2 3; do
+            rm -f "$apk"
+            if godot --headless --path . --export-debug Android "$apk" 2>&1 | tee build/preview-export.log && test -s "$apk"; then
+              break
+            fi
+            rm -f "$apk"
+            grep -Eqi 'received status code 429|429 Too Many Requests' build/preview-export.log || exit 1
+            sleep "$((45 * attempt))"
+          done
+          test -s "$apk"
+          "$ANDROID_HOME/build-tools/35.0.1/apksigner" verify --verbose --print-certs "$apk"
+          "$ANDROID_HOME/build-tools/35.0.1/aapt" dump badging "$apk" > build/preview-info.txt
+          "$ANDROID_HOME/build-tools/35.0.1/aapt" dump xmltree "$apk" AndroidManifest.xml > build/preview-manifest.txt
+          grep -q "package: name='com.svenblitz.retrorental.preview'" build/preview-info.txt
+          grep -q "application-label:'Retro Rental Preview'" build/preview-info.txt
+          grep -q 'arm64-v8a' build/preview-info.txt
+          grep -q 'armeabi-v7a' build/preview-info.txt
+          grep -q 'android.intent.category.LEANBACK_LAUNCHER' build/preview-manifest.txt
+          grep -q 'org.godotengine.plugin.v2.RetroRentalVault' build/preview-manifest.txt
+          (cd build && sha256sum retro-rental-preview.apk > preview-sha256.txt)
+      - name: Upload installable preview APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: retro-rental-preview
+          path: |
+            build/retro-rental-preview.apk
+            build/preview-sha256.txt
+          if-no-files-found: error
+          retention-days: 14
