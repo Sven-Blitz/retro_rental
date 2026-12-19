@@ -1,0 +1,11 @@
+title=Retro Rental - Roku Preview
+major_version=0
+minor_version=1
+build_version=00001
+ui_resolutions=hd
+mm_icon_focus_hd=pkg:/images/icon-hd.jpg
+mm_icon_focus_fhd=pkg:/images/icon-fhd.jpg
+splash_screen_sd=pkg:/images/splash-sd.jpg
+splash_screen_hd=pkg:/images/store.jpg
+splash_color=#111a2c
+splash_min_time=0

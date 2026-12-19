@@ -1,0 +1,40 @@
+name: Roku developer preview
+
+on:
+  push:
+    branches: [roku-dev]
+    paths:
+      - roku/**
+      - .github/workflows/roku-preview.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  roku-preview:
+    if: github.ref == 'refs/heads/roku-dev'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Validate BrightScript and SceneGraph
+        working-directory: roku/app
+        run: npx --yes --package=brighterscript@0.73.10 bsc --no-create-package --no-copy-to-staging
+      - name: Test Plex, Jellyfin, and Emby catalog fixtures
+        run: |
+          set -o pipefail
+          npx --yes --package=brs@0.45.0 brs -r roku/app roku/app/source/catalog.brs roku/tests/catalog_test.brs | tee /tmp/roku-fixtures.log
+          grep -qx ROKU_CATALOG_FIXTURES_OK /tmp/roku-fixtures.log
+      - name: Package developer sideload ZIP
+        run: python3 roku/tools/package.py build/retro-rental-roku-dev.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: retro-rental-roku-dev
+          path: build/retro-rental-roku-dev.zip
+          if-no-files-found: error

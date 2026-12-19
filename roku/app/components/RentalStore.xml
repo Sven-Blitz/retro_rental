@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<component name="RentalStore" extends="Scene">
+    <script type="text/brightscript" uri="pkg:/components/RentalStore.brs" />
+    <children>
+        <Group id="store">
+            <Poster id="room" uri="pkg:/images/store.jpg" width="1280" height="720" />
+            <Label id="aisle" translation="[64,111]" width="1152" height="42" horizAlign="center" color="0xFFE19CFF" font="font:MediumBoldSystemFont" />
+            <Group id="shelf" />
+            <Label id="titleLabel" translation="[72,546]" width="1136" height="42" horizAlign="center" color="0xFFF6E8FF" font="font:MediumBoldSystemFont" />
+            <Label id="hint" translation="[72,606]" width="1136" height="38" horizAlign="center" color="0xD9DEEBFF" font="font:SmallSystemFont" />
+        </Group>
+        <Group id="detail" visible="false">
+            <Rectangle width="1280" height="720" color="0x0D1526EA" />
+            <Rectangle translation="[230,180]" width="820" height="358" color="0x202F48FF" />
+            <Label id="detailTitle" translation="[278,227]" width="724" height="60" color="0xFFE19CFF" font="font:LargeBoldSystemFont" />
+            <Label id="detailText" translation="[278,310]" width="724" height="120" wrap="true" color="0xFFF6E8FF" font="font:MediumSystemFont" />
+            <Label id="detailAction" translation="[278,459]" width="724" height="40" color="0xFFE19CFF" font="font:SmallSystemFont" />
+        </Group>
+        <Video id="player" visible="false" width="1280" height="720" enableUI="true" />
+    </children>
+</component>

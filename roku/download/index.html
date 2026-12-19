@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Retro Rental | Choose your device</title>
+<style>
+:root { color-scheme: dark; font-family: system-ui, sans-serif; background: #101828; color: #f9f0db; }
+body { margin: 0; }
+main { max-width: 56rem; margin: 0 auto; padding: clamp(1rem, 5vw, 3rem); }
+h1 { margin-bottom: .25em; font-size: clamp(2.1rem, 6vw, 3.8rem); line-height: 1; }
+.eyebrow { color: #ffd682; font-weight: 750; letter-spacing: .13em; text-transform: uppercase; }
+p { line-height: 1.6; }
+.devices { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr)); gap: 1rem; margin-top: 2rem; }
+section { border: 1px solid #7084a3; border-radius: 14px; padding: 1.2rem; background: #1c2942; }
+h2 { margin-top: 0; } a { color: #ffdb91; }
+.download { display: inline-block; border-radius: .6rem; padding: .9em 1em; font-weight: 750; background: #ffd682; color: #172235; }
+a:focus-visible { outline: 3px solid #a8daff; outline-offset: 5px; }
+.status { display: inline-block; padding: .3em .6em; border-radius: .4rem; background: #354568; font-weight: 700; }
+footer { margin-top: 2rem; }
+</style>
+</head>
+<body>
+<main>
+<p class="eyebrow">Choose your device</p>
+<h1>Retro Rental</h1>
+<p>Turn your Plex library into a neighborhood video rental store.</p>
+<div class="devices">
+<section aria-labelledby="android">
+<h2 id="android">Android &amp; Fire TV</h2>
+<p>For Android 7.0 or newer, including NVIDIA SHIELD and compatible Android-based Fire TV Sticks. Not for Vega OS devices.</p>
+<a class="download" href="https://github.com/Sven-Blitz/retro_rental/releases/latest/download/retro-rental.apk">Download Android APK</a>
+</section>
+<section aria-labelledby="roku">
+<h2 id="roku">Roku</h2>
+<p class="status">In development</p>
+<p>Roku Streaming Sticks and Roku TVs need a separate Roku app. It isn’t available to install yet. Do not download the Android APK for Roku.</p>
+</section>
+</div>
+<footer><a href="https://github.com/Sven-Blitz/retro_rental#retro-rental">Retro Rental project home</a></footer>
+</main>
+</body>
+</html>
