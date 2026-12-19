@@ -2,7 +2,7 @@ name: Android APK (release / debug)
 
 on:
   push:
-    branches: [phase-2-plex]
+    branches: [main]
   pull_request:
   workflow_dispatch:
     inputs:
@@ -32,7 +32,7 @@ jobs:
     steps:
       - name: Validate signed build branch
         if: github.event_name != 'pull_request'
-        run: test "$GITHUB_REF" = 'refs/heads/phase-2-plex'
+        run: test "$GITHUB_REF" = 'refs/heads/main'
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
@@ -277,7 +277,7 @@ jobs:
     if: >-
       needs.apk.result == 'success' &&
       needs.apk.outputs.verified_release == 'true' &&
-      github.ref == 'refs/heads/phase-2-plex' &&
+      github.ref == 'refs/heads/main' &&
       (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
       inputs.allow_signing_key_change != true
     runs-on: ubuntu-24.04
