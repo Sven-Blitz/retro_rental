@@ -15,7 +15,16 @@ It’s an independently built Android and Android TV app inspired by Halcyon’s
 
 ## Install and update
 
-Download the APK directly; there’s no ZIP to extract. It includes ARM64, 32-bit ARM, and x86-64 builds for compatible Android phones and Android TV devices, including NVIDIA Shield and compatible Android-based Fire TV devices. Fire TV devices that don’t run Android apps cannot install this APK. You’ll need a Plex account with access to a Plex Media Server.
+Download the APK directly; there’s no ZIP to extract.
+
+| Device | What you need |
+| --- | --- |
+| **Android phones and tablets** | Android **7.0 (Nougat, API 24)** or newer. |
+| **NVIDIA SHIELD TV / SHIELD TV Pro and other Android TV devices** | Android TV based on Android **7.0** or newer. |
+| **Amazon Fire TV Stick** | A compatible model running Android-based **Fire OS 6 or newer**. Fire OS 5 and **Vega OS** models cannot install this APK. [Check your Fire TV model](https://developer.amazon.com/docs/fire-tv/fire-os-overview). |
+| **Roku Stick / Roku TV** | This Android APK does not install on Roku. |
+
+The APK includes ARM64, 32-bit ARM, and x86-64 support. The OS version is the installation minimum, not a guarantee of smooth 3D browsing or support for every video format. You’ll need a Plex account with access to a Plex Media Server.
 
 For updates, install the new APK **over** the existing Retro Rental installation. Don’t uninstall or clear data first if you want to keep your Plex sign-in, artwork cache, and settings. On Shield, press **Back** while walking to return to the title menu, then select **Settings** with the remote.
 
