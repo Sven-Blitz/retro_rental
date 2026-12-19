@@ -1,59 +1,963 @@
 extends Node3D
+const RetroTheme = preload("res://scripts/retro_theme.gd")
+const DeviceSettings = preload("res://scripts/device_settings.gd")
+const RentalQueue = preload("res://scripts/rental_queue.gd")
+const StoreDirectory = preload("res://scripts/store_directory.gd")
+const DIRECTORY_PAGE_SIZE := 12
+var rental_keys: Array[String] = []
+var rental_scope := ""
+var rental_path := RentalQueue.PATH
+var phase3_entry := ""
+var phase3_station := ""
+var phase3_section := ""
+var phase3_query := ""
+var phase3_filter := "all"
+var phase3_offset := 0
+var phase3_keyboard := false
+var phase3_search_input: LineEdit
+var phase3_continue_request := 0
+var settings_panel: CanvasLayer
+var settings_button: Button
+var menu_scrim_gradient: Gradient
+var device_preferences: Dictionary = DeviceSettings.DEFAULTS.duplicate()
+var settings_path := DeviceSettings.PATH
+var settings_origin := ""
+var store_music: AudioStreamPlayer
+var app_in_foreground := true
 ## Phase 1: native rendering, input and Android packaging baseline.
 
+var full_store: Node3D
+var full_logout_button: Button
+var beta_continue_button: Button
+var beta_manage_button: Button
+var beta_items: Dictionary = {}
+var beta_neighbors: Dictionary = {}
+var beta_libraries: Array = []
+var beta_continue_origin := false
+var beta_library_filter: Dictionary = {}
+const BETA_LIBRARY_PATH := "user://retro_rental_libraries.cfg"
+var full_sections: Array = []
+var pending_sections: Array = []
+var pending_items: Array = []
+var pending_store_update := false
+var full_stack: Array = []
+var full_queue: Array = []
+var full_request_id := -1
+var full_request_key := -1
+const FULL_POSTER_CONCURRENCY := 50
+const DISPLAY_POSTER_CONCURRENCY := 45
+const BACKGROUND_POSTER_CONCURRENCY := 8
+const MIN_POSTER_CONCURRENCY := 10
+const POSTER_RETRY_DELAYS_MS := [1000, 2000, 4000, 8000, 12000]
+const PRESSURE_WINDOW_MS := 5000
+const RECOVERY_SUCCESS_COUNT := 30
+var artwork_concurrency := FULL_POSTER_CONCURRENCY
+var retry_queue: Array[Dictionary] = []
+var pressure_failures: Array[int] = []
+var last_pressure_tick := -PRESSURE_WINDOW_MS
+var last_limit_change := -PRESSURE_WINDOW_MS
+var network_success_streak := 0
+var retry_attempts := 0
+var retry_recovered := 0
+var artwork_failure_counts: Dictionary = {}
+var last_artwork_summary := ""
+var full_pump_scheduled := false
+var overlay_last_refresh := -1000
+var overlay_last_phase := ""
+var tv_list_stack: Array[Dictionary] = []
+var tv_list_items: Array = []
+var tv_list_title := ""
+var tv_list_key := ""
+var full_workers: Array = []
+var full_worker_jobs: Array = []
+var full_background: Array[String] = []
+var load_phase := ""
+var preload_total := 0
+var preload_done := 0
+var preload_failed: Array[String] = []
+var fallback_paths: Dictionary = {}
+var loading_bar: ProgressBar
+var detail_backdrop: TextureRect
+var detail_background_path := ""
+var detail_background_request_id := -1
+var download_overlay: PanelContainer
+var download_progress: ProgressBar
+var download_status: Label
+var download_stats: Label
+var download_cancel: Button
+var download_stage_labels: Array[Label] = []
+var download_started: int = 0
+var download_baseline: int = 0
+var download_last_bytes: int = 0
+var download_last_tick: int = 0
+var download_rate: float = 0.0
+
+func _transfer_total() -> int:
+	var total: int = plex.downloaded_bytes()
+	for worker in full_workers:
+		total += worker.downloaded_bytes()
+	return total
+
+func _begin_download_stats() -> void:
+	download_started = Time.get_ticks_msec()
+	download_last_tick = download_started
+	download_baseline = _transfer_total()
+	download_last_bytes = 0
+	download_rate = 0.0
+
+func _refresh_download_overlay() -> void:
+	if download_overlay == null:
+		return
+	var active := plex_panel.visible and load_phase in ["reconnect", "catalog", "artwork", "building", "display"]
+	if not active:
+		download_overlay.hide()
+		return
+	if not download_overlay.visible:
+		download_overlay.show()
+		download_cancel.grab_focus()
+	var now := Time.get_ticks_msec()
+	# Reading every worker's counters and rebuilding label layouts every frame
+	# competes with decoding and writing artwork on mobile devices.
+	if overlay_last_phase == load_phase and now - overlay_last_refresh < 250:
+		return
+	overlay_last_refresh = now
+	overlay_last_phase = load_phase
+	var received := maxi(0, _transfer_total() - download_baseline)
+	if now - download_last_tick >= 500:
+		download_rate = maxf(0.0, float(received - download_last_bytes) * 1000.0 / float(now - download_last_tick))
+		download_last_bytes = received
+		download_last_tick = now
+	var seconds := maxi(0, int(float(now - download_started) / 1000.0))
+	download_status.text = plex_text.text.split("\n")[0]
+	var stage: int = {"reconnect": 0, "catalog": 1, "artwork": 2, "building": 3, "display": 3}.get(load_phase, 0)
+	for i in range(download_stage_labels.size()):
+		RetroTheme.ink(download_stage_labels[i], "font_color", RetroTheme.GOLD if i == stage else (RetroTheme.TEAL if i < stage else RetroTheme.MUTED))
+	download_progress.indeterminate = load_phase in ["reconnect", "catalog", "building"] or (load_phase == "display" and not display_geometry_ready)
+	download_progress.value = loading_bar.value if not download_progress.indeterminate else 0.0
+	var count := "Discovering assets…" if load_phase in ["reconnect", "catalog", "building"] else "%d / %d" % [preload_done, preload_total]
+	if load_phase == "display":
+		count = "%d / %d shelf covers" % [display_done, display_total]
+	download_stats.text = "DOWNLOAD SPEED     %s/s\nASSETS PROCESSED     %s\nDATA DOWNLOADED     %s\nELAPSED TIME     %02d:%02d" % [String.humanize_size(int(download_rate)), count, String.humanize_size(received), int(float(seconds) / 60.0), seconds % 60]
+	if load_phase in ["artwork", "display"]:
+		download_stats.text += "\nACTIVE WORKERS     %d / %d\nRETRIES     %d started · %d recovered · %d waiting\nUNRESOLVED ASSETS     %d" % [_full_active_count(), _poster_worker_limit(), retry_attempts, retry_recovered, retry_queue.size(), preload_failed.size()]
+		if not artwork_failure_counts.is_empty():
+			download_stats.text += "\n" + _artwork_failure_summary(3)
+
+func _build_download_overlay(layer: CanvasLayer) -> void:
+	download_overlay = PanelContainer.new()
+	var style := StyleBoxFlat.new()
+	RetroTheme.paint(style, "bg_color", RetroTheme.NAVY)
+	download_overlay.add_theme_stylebox_override("panel", style)
+	layer.add_child(download_overlay)
+	download_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var margins := MarginContainer.new()
+	for edge in ["left", "right", "top", "bottom"]:
+		margins.add_theme_constant_override("margin_" + edge, 48)
+	download_overlay.add_child(margins)
+	var layout := VBoxContainer.new()
+	layout.alignment = BoxContainer.ALIGNMENT_CENTER
+	layout.add_theme_constant_override("separation", 11)
+	margins.add_child(layout)
+	layout.add_child(RetroTheme.logo(64))
+	var heading := Label.new()
+	heading.text = "Preparing your rental store"
+	heading.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	heading.add_theme_font_size_override("font_size", 34)
+	heading.add_theme_color_override("font_color", Color(1.0, 0.77, 0.38))
+	layout.add_child(heading)
+	var stages := HBoxContainer.new()
+	stages.alignment = BoxContainer.ALIGNMENT_CENTER
+	stages.add_theme_constant_override("separation", 28)
+	layout.add_child(stages)
+	for title in ["Connect", "Catalog", "Artwork", "Store"]:
+		var label := Label.new()
+		label.text = title
+		label.add_theme_font_size_override("font_size", 20)
+		label.add_theme_color_override("font_color", RetroTheme.MUTED)
+		stages.add_child(label)
+		download_stage_labels.append(label)
+	download_status = Label.new()
+	download_status.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	download_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	download_status.add_theme_font_size_override("font_size", 24)
+	layout.add_child(download_status)
+	download_progress = ProgressBar.new()
+	download_progress.custom_minimum_size.y = 40
+	download_progress.show_percentage = true
+	RetroTheme.progress(download_progress)
+	layout.add_child(download_progress)
+	download_stats = Label.new()
+	download_stats.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	download_stats.add_theme_font_size_override("font_size", 19)
+	download_stats.add_theme_color_override("font_color", RetroTheme.MUTED)
+	download_stats.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	layout.add_child(download_stats)
+	download_cancel = Button.new()
+	download_cancel.text = "Cancel loading"
+	download_cancel.custom_minimum_size.y = 56
+	_brand_button(download_cancel)
+	download_cancel.pressed.connect(_close_plex)
+	layout.add_child(download_cancel)
+	download_overlay.hide()
+
+var display_total := 0
+var display_done := 0
+var display_geometry_ready := false
+var full_store_session := false
+var shelf_queue: Array[int] = []
+var page_preloading := false
+var shelf_slot := -1
+var shelf_request_id := -1
+var store_room: Node3D
+var main_canvas: CanvasLayer
+var plex: Node
+var plex_panel: PanelContainer
+var plex_text: Label
+var plex_list: VBoxContainer
+var plex_screen := "connect"
+var current_library := ""
+var current_library_type := ""
+var current_sort := ""
+var current_title := ""
+var current_offset := 0
+var page_items: Array = []
+var page_total := 0
+var browse_children := false
+var browse_stack: Array = []
+var poster_view: TextureRect
+var poster_status: Label
+var poster_request_id := 0
+var smoke_poster_seen := false
 var diagnostics: Label
 var status: Label
 var diagnostics_button: Button
 var menu: VBoxContainer
+var connect_button: Button
+var exit_button: Button
 var elapsed: float = 0.0
-var diagnostics_visible: bool = true
+var diagnostics_visible: bool = false
 var last_input: String = "Waiting for input"
 
 func _ready() -> void:
 	get_tree().auto_accept_quit = false
+	get_tree().quit_on_go_back = false
 	_build_scene()
 	_build_interface()
+	_build_plex_interface()
+	_build_store()
+	store_music = AudioStreamPlayer.new()
+	store_music.name = "StoreMusic"
+	var music: AudioStreamOggVorbis = preload("res://assets/after_closing.ogg").duplicate()
+	music.loop = true
+	store_music.stream = music
+	add_child(store_music)
+	settings_panel = preload("res://scripts/settings_panel.gd").new()
+	add_child(settings_panel)
+	settings_panel.apply_requested.connect(_save_settings)
+	settings_panel.cancel_requested.connect(_close_settings)
+	# Smoke tests must never read or write the actual user's preferences.
+	if "--smoke-test" in OS.get_cmdline_user_args():
+		settings_path = "user://retro_rental_settings_smoke.cfg"
+	else:
+		device_preferences = DeviceSettings.load_preferences(settings_path)
+	_apply_device_preferences()
 	_update_diagnostics()
 	if "--smoke-test" in OS.get_cmdline_user_args():
-		assert(menu.get_child_count() == 3, "Expected three menu buttons")
+		var shared_plex_test = preload("res://tests/shared_plex_connection.gd").new()
+		add_child(shared_plex_test)
+		await shared_plex_test.run()
+		shared_plex_test.queue_free()
+		_test_cache()
+		var fixture_items: Array = []
+		for i in range(400):
+			fixture_items.append({"title": "Test Movie " + str(i), "type": "movie", "_library_type": "movie", "ratingKey": str(i), "Genre": [{"tag": "Action"}], "addedAt": i, "originallyAvailableAt": "2024-01-01"})
+		var sections: Array = preload("res://scripts/store_catalog.gd").new().build(fixture_items, [{"title": "Test Collection", "items": fixture_items.slice(0, 3)}])
+		assert(sections.size() == 2, "Store catalog must contain only collection and genre sections")
+		assert(sections[0]["items"].size() == 3 and sections[1]["items"].size() == 397, "Collection titles must not be duplicated in genre shelves")
+		full_store.set_server_name("Example-Server")
+		full_store.show_catalog(sections)
+		_test_server_banner()
+		_test_treats_stand()
+		assert(full_store.active and full_store.bays.size() > 4, "Full catalog did not create the required racks")
+		assert(full_store.covers.size() == full_store.bays.size() * full_store.SLOTS_PER_BAY and full_store.rack_count <= full_store.rack_rows * full_store.RACK_COLUMNS, "Rack count or resident poster pool is wrong")
+		var expected_covers := 0
+		for bay_data in full_store.bays:
+			expected_covers += bay_data["items"].size()
+		var actual_covers := 0
+		for key in full_store.pool_keys:
+			if key >= 0:
+				actual_covers += 1
+		assert(actual_covers == expected_covers, "Not all catalog covers are assigned")
+		_test_visual_polish()
+		_test_device_settings()
+		_test_theme_preferences()
+		_test_store_music()
+		_test_beta_features()
+		_test_playback_sources()
+		_test_playback_bridge()
+		await get_tree().process_frame
+		await get_tree().process_frame
+		_test_store_navigation()
+		await _test_touch_selection()
+		_test_phase3_features(fixture_items)
+		var visible_key: int = full_store.pool_keys[0]
+		full_queue = [{"key": -99, "path": "stale"}, {"key": visible_key, "path": "same"}, {"key": visible_key, "path": "same"}]
+		var queued_poster := _take_full_poster_request()
+		assert(queued_poster.get("path", "") == "same" and queued_poster.get("keys", []).size() == 2 and full_queue.is_empty(), "Visible artwork priority or deduplication failed")
+		for bay in [2, 3, 5, 6]:
+			var spot: Vector3 = full_store._bay_spot(bay)
+			full_store.camera.position = Vector3(spot.x, 3.4, spot.z)
+			full_store.camera.rotation = Vector3(0, float(full_store.bays[bay]["yaw"]), 0)
+			full_store._refresh_window()
+			full_store._inspect()
+			assert(full_store.browsing and full_store.selected_bay == bay, "Could not select back or side wall shelving")
+			full_store.go_back()
+		var later_spot: Vector3 = full_store._bay_spot(5)
+		full_store.camera.position = Vector3(later_spot.x, 3.4, later_spot.z)
+		full_store.camera.rotation = Vector3(0, float(full_store.bays[5]["yaw"]), 0)
+		full_store._refresh_window()
+		full_store._inspect()
+		assert(full_store.browsing and full_store.selected_bay == 5, "Could not select a later rack")
+		full_store.selected_slot = 3
+		full_store._horizontal(1)
+		assert(full_store.selected_bay == 5 and full_store.selected_slot == 4, "Remote cannot move between cases")
+		full_store.selected_slot = mini(9, full_store.bays[5]["items"].size() - 1)
+		full_store._horizontal(1)
+		assert(full_store.selected_bay == 6, "Remote cannot move between rack sides")
+		full_store.go_back()
+		assert(not full_store.browsing and full_store.active, "Back did not return to walking in the full store")
+		full_store.hide_room()
+		_test_lobby_displays()
+		full_store.hide_room()
+		full_queue.clear()
+		plex_screen = "store_loading"
+		_store_inventory_preview(fixture_items.slice(0, 20))
+		assert(not full_store.active, "Store opened before artwork completed")
+		_store_inventory_ready(fixture_items, [], [])
+		assert(load_phase == "artwork" and not full_store.active, "Loading screen did not wait for artwork")
+		plex_panel.show()
+		_refresh_download_overlay()
+		assert(download_overlay.visible and download_stage_labels[2].get_theme_color("font_color") == RetroTheme.GOLD, "Artwork loading stage did not highlight")
+		_full_next_poster()
+		assert(load_phase == "building", "Empty artwork preload did not finish")
+		_prepare_store_display()
+		_full_next_poster()
+		assert(load_phase == "" and full_store.active and full_store.bays.size() > 4, "Store did not open after preload")
+		full_store.hide_room()
+		full_store_session = false
+		full_queue.clear()
+		_test_artwork_retries()
+		main_canvas.visible = true
+		_set_original_scene_visible(true)
+		assert(plex._page_sort_query(false, "addedAt:desc") == "&sort=addedAt%3Adesc", "Date added sorting failed")
+		assert(plex._page_sort_query(false, "originallyAvailableAt:desc") == "&sort=originallyAvailableAt%3Adesc", "Release sorting failed")
+		assert(plex._page_sort_query(true, "addedAt:desc").is_empty() and plex._page_sort_query(false, "invalid").is_empty(), "Invalid sorting was accepted")
+		assert(_format_year(1996.0) == "1996", "Year formatting failed")
+		assert(_format_year(null) == "Unknown", "Missing year formatting failed")
+		plex.cache.directory = "user://plex_cache_smoke"
+		plex.cache.configure("poster-test")
+		plex.cache.clear_scope()
+		plex.poster_ready.connect(_smoke_poster)
+		var fixture := Image.create(2, 2, false, Image.FORMAT_RGBA8)
+		fixture.fill(Color.WHITE)
+		plex._decode_poster_async(fixture.save_png_to_buffer(), "/library/metadata/1/thumb/1", 77, plex.generation, plex.poster_generation)
+		for i in range(300):
+			if smoke_poster_seen:
+				break
+			await get_tree().create_timer(0.01).timeout
+		assert(smoke_poster_seen, "Poster background decode failed")
+		plex.cache.clear_scope()
+		assert(not get_tree().quit_on_go_back, "Android Back must not quit automatically")
+		assert(menu.get_child_count() == 4 and is_instance_valid(settings_button) and is_instance_valid(connect_button) and is_instance_valid(exit_button), "Polished menu actions missing")
 		assert(get_node_or_null("Camera3D") != null, "Missing camera")
+		assert(plex_panel != null and plex != null, "Plex interface not initialized")
+		connect_button.pressed.emit()
+		assert(plex_panel.visible, "Connect Plex did not open the interface")
+		assert(plex_text.text == "Requesting a Plex PIN…", "Plex status was not displayed")
+		_show_libraries([{"key": "1", "title": "Movies", "type": "movie"}])
+		assert(plex_list.get_child_count() == 3, "Library choice, refresh, or logout missing")
+		current_title = "Movies"
+		_show_page([{"title": "Example", "year": 1995, "ratingKey": "42", "thumb": "/library/metadata/42/thumb/1", "Media": [{"Part": [{"file": "raw_file_name.mkv"}]}], "Genre": [{"tag": "Drama"}], "summary": "Test summary"}, {"title": "Second", "ratingKey": "43"}], 0, 21)
+		assert(plex_list.get_child_count() == 4, "Shelf, titles, or next page missing")
+		assert(page_preloading and shelf_queue == [0], "Current library page was not queued for preload")
+		_open_store()
+		assert(not page_preloading and store_room.active, "Preloading did not hand off to the store")
+		assert(store_room.active and not store_room.near_shelf(), "Store room did not open")
+		store_room._inspect()
+		assert(store_room.active and not store_room.browsing, "Shelf opened from too far away")
+		var start_z: float = store_room.store_camera.position.z
+		store_room.walk(1)
+		assert(store_room.store_camera.position.z < start_z, "Walking forward failed")
+		store_room.turn(1)
+		assert(store_room.store_camera.rotation_degrees.y > 0.0, "Turning failed")
+		store_room.turn(-1)
+		for step in range(3):
+			store_room.walk(1)
+		assert(store_room.near_shelf(), "Could not walk to the shelf")
+		store_room.store_camera.position.x = -12.94
+		store_room.store_camera.force_update_transform()
+		var shelf_target: Vector2 = store_room.store_camera.unproject_position(store_room.cover_meshes[1].global_position)
+		assert(store_room._touch_case(shelf_target) == 1, "Small shelf touch ray selected the wrong cover")
+		store_room._tap_case(shelf_target)
+		assert(plex_screen == "store_detail" and plex_text.text.contains("Second") and not store_room.browsing, "Small shelf tap did not open the title directly")
+		_plex_back()
+		assert(store_room.active and not plex_panel.visible and not store_room.browsing, "Back from touched small shelf cover did not restore walking")
+		store_room.set_cover(0, fixture)
+		var cover_before: Texture2D = (store_room.cover_meshes[0].material_override as StandardMaterial3D).albedo_texture
+		store_room._inspect()
+		assert(store_room.active and store_room.browsing and store_room.entries.size() == 2, "In-place shelf selection did not start")
+		assert(store_room.info.text.contains("Example") and not store_room.info.text.contains("raw_file_name"), "Shelf must use Plex title metadata")
+		assert((store_room.cover_meshes[0].material_override as StandardMaterial3D).albedo_texture == cover_before, "Shelf artwork changed during interaction")
+		store_room.move_selection(1, 0)
+		assert(store_room.selected == 1, "Store selection did not move")
+		assert((store_room.cover_meshes[0].material_override as StandardMaterial3D).albedo_texture != null, "Previously loaded cover was cleared")
+		var original_entries: Array = store_room.entries.duplicate()
+		while store_room.entries.size() < 40:
+			store_room.entries.append({"title": "Fixture"})
+		store_room.selected = 4
+		store_room.move_selection(1, 0)
+		assert(store_room.selected == 5, "Remote cannot move between shelf bays")
+		store_room.selected = 0
+		store_room.move_selection(0, 1)
+		assert(store_room.selected == 20, "Remote cannot move between shelf rows")
+		store_room.go_back()
+		store_room.store_camera.position.x = -3.5
+		store_room._inspect()
+		assert(store_room.browsing and store_room.selected == 7, "Facing the second rack selected the wrong case")
+		store_room.go_back()
+		store_room.store_camera.position.x = -10.5
+		store_room._inspect()
+		assert(store_room.browsing and store_room.selected == 2, "Facing the first rack selected the wrong case")
+		store_room.go_back()
+		store_room.store_camera.position.x = 3.5
+		store_room._inspect()
+		assert(store_room.browsing and store_room.selected == 12, "Facing the third rack selected the wrong case")
+		store_room.go_back()
+		store_room.store_camera.position.x = 10.5
+		store_room._inspect()
+		assert(store_room.browsing and store_room.selected == 17, "Facing the fourth rack selected the wrong case")
+		store_room.go_back()
+		store_room.store_camera.position.x = 0.0
+		store_room.store_camera.rotation_degrees.y = 180.0
+		store_room._inspect()
+		assert(not store_room.browsing, "A rack opened while facing away")
+		store_room.store_camera.rotation = Vector3.ZERO
+		store_room.store_camera.position.x = -11.72
+		store_room._inspect()
+		assert(store_room.browsing and store_room.selected == 1, "Aiming at a different case did not update selection")
+		store_room.entries = original_entries
+		store_room.selected = 1
+		store_room.move_selection(0, 1)
+		assert(store_room.back_selected, "Remote cannot reach Back to walking")
+		store_room._inspect()
+		assert(store_room.active and not store_room.browsing and not plex_panel.visible, "Selecting Back did not return to walking")
+		assert((store_room.cover_meshes[0].material_override as StandardMaterial3D).albedo_texture == cover_before, "Back to walking cleared artwork")
+		store_room.go_back()
+		assert(not store_room.active and plex_panel.visible, "Back while walking did not return to titles")
+		_open_store()
+		for step in range(4):
+			store_room.walk(1)
+		store_room.store_camera.position.x = -12.94
+		store_room._inspect()
+		store_room.move_selection(1, 0)
+		_store_inspect(1)
+		assert(plex_screen == "store_detail" and plex_text.text.contains("Second"), "Store detail did not open")
+		_plex_back()
+		assert(store_room.active and not plex_panel.visible, "Store detail did not return to shelf")
+		get_tree().root.propagate_notification(NOTIFICATION_WM_GO_BACK_REQUEST)
+		assert(store_room.active and not store_room.browsing and not plex_panel.visible, "Android Back did not return to walking")
+		get_tree().root.propagate_notification(NOTIFICATION_WM_GO_BACK_REQUEST)
+		assert(not store_room.active and plex_panel.visible, "Android Back while walking did not return to list")
+		_show_details(page_items[0])
+		assert(plex_text.text.contains("Example"), "Title details missing")
+		_plex_back()
+		assert(plex_screen == "page", "Back did not return to titles")
+		_show_details({"type": "movie", "ratingKey": 42.0, "title": "Example", "viewOffset": 120000, "duration": 600000})
+		assert(resume_button.text == "Resume from 2:00" and not resume_button.disabled and watch_button.text == "Start from beginning", "Separate Resume and restart actions missing")
+		assert(plex_list.find_children("*", "Button", true, false).filter(func(button): return "subtitle" in button.text.to_lower()).is_empty(), "Subtitle search must only be in playback")
+		assert(is_instance_valid(detail_trailer_button) and not detail_trailer_button.visible, "Movie trailer must wait for Plex")
+		var old_trailer_button := detail_trailer_button
+		_show_details({"type": "show", "ratingKey": "9", "title": "Example show"})
+		assert(plex_list.get_child_count() == 2 and is_instance_valid(poster_view), "Show title card did not build")
+		assert(plex_list.find_children("*", "Button", true, false).size() >= 2, "Season navigation missing")
+		assert(is_instance_valid(detail_trailer_button) and not detail_trailer_button.visible, "Series details must support optional trailers")
+		assert(not _trailer_detail_current(old_trailer_button, plex.server_url, plex.server_token), "Old trailer query can update another title")
+		_set_detail_trailer({"path": "/services/iva/assets/42/video.mp4?fmt=4&bitrate=1500"}, plex.server_url, plex.server_token)
+		assert(detail_trailer_button.visible and detail_trailer_button.text == "Watch Trailer", "Available series trailer is not actionable")
+		_test_detail_artwork(fixture)
+		assert(detail_trailer_button == null and detail_trailer_source.is_empty(), "Episode detail inherited a series trailer")
+
+		browse_stack.append({"key": "1", "title": "Movies", "offset": 0, "items": page_items, "total": page_total, "children": false})
+		_back_from_page()
+		assert(plex_screen == "page" and current_library == "1", "Parent page restoration failed")
+		_close_plex()
+		assert(not plex_panel.visible, "Plex interface did not close")
 		print("RETRO_RENTAL_SMOKE_OK")
 		get_tree().quit(0)
+	else:
+		plex.restore_session.call_deferred()
+
+func _test_device_settings() -> void:
+	var nav: Control = full_store.navigation
+	var shadow: Node3D = full_store.geometry.find_child("BakedRackContactShadows", true, false)
+	var original_position: Vector3 = full_store.camera.position
+	var original_rotation: Vector3 = full_store.camera.rotation
+	var original_geometry: Node = full_store.geometry.get_child(0)
+	assert(DeviceSettings.load_preferences("user://missing_device_settings_smoke.cfg") == DeviceSettings.DEFAULTS, "Missing settings must use safe defaults")
+	assert(DeviceSettings.validate({"graphics": "bad", "fps": -1, "walk": 999, "look": "fast"}) == DeviceSettings.DEFAULTS, "Invalid settings were not rejected")
+	assert(get_viewport().scaling_3d_scale == 1.0 and Engine.max_fps == 0 and shadow.visible, "Defaults changed the approved appearance")
+	var start := InputEventJoypadButton.new()
+	start.button_index = JOY_BUTTON_START
+	start.pressed = true
+	nav._input(start)
+	assert(settings_panel.visible and not nav.enabled and full_store.active and not full_store.overlay.visible, "Controller settings must pause movement but preserve the store")
+	settings_panel._cycle("graphics", DeviceSettings.GRAPHICS)
+	assert(settings_panel.draft["graphics"] == "quality", "Graphics selection did not cycle")
+	settings_panel._reset()
+	assert(settings_panel.draft == DeviceSettings.DEFAULTS, "Reset did not restore defaults")
+	# Simulate upgrading over a file written by a beta that exposed 2x/4x MSAA.
+	var legacy := ConfigFile.new()
+	legacy.set_value("device", "msaa", 4)
+	legacy.set_value("device", "cover_resolution", 140)
+	legacy.set_value("device", "primary_color", "forest")
+	assert(legacy.save(settings_path) == OK, "Could not create legacy settings fixture")
+	var upgraded := DeviceSettings.load_preferences(settings_path)
+	assert(not upgraded.has("msaa") and upgraded["cover_resolution"] == 140 and upgraded["primary_color"] == "forest", "Legacy MSAA should be ignored without losing other settings")
+	assert(not settings_panel.choices.has("msaa"), "Settings still expose the unsafe MSAA switch")
+	assert(get_viewport().msaa_3d == Viewport.MSAA_DISABLED, "MSAA must remain disabled during startup")
+	var values := {"graphics": "performance", "fps": 30, "walk": 0.65, "look": 1.35, "msaa": 2}
+	_save_settings(values)
+	assert(DeviceSettings.load_preferences(settings_path) == DeviceSettings.validate(values), "Preferences did not persist")
+	legacy.clear()
+	assert(legacy.load(settings_path) == OK and not legacy.has_section_key("device", "msaa"), "Saving preferences must not restore legacy MSAA")
+	assert(get_viewport().msaa_3d == Viewport.MSAA_DISABLED, "Saving settings must not enable MSAA")
+	print("RETRO_RENTAL_MSAA_SAFE_UPGRADE_OK")
+	assert(not settings_panel.visible and nav.enabled and full_store.overlay.visible, "Saving did not resume walking")
+	assert(not shadow.visible and is_equal_approx(get_viewport().scaling_3d_scale, 0.75) and Engine.max_fps == 30, "Performance preset did not apply")
+	assert(full_store.geometry.get_child(0) == original_geometry and full_store.camera.position == original_position, "Settings rebuilt the store or moved the camera")
+	assert(is_equal_approx(full_store.walk_multiplier, 0.65) and is_equal_approx(store_room.look_multiplier, 1.35), "Movement preferences did not reach both rooms")
+	full_store.camera.rotation = Vector3.ZERO
+	full_store._move_camera(Vector2.UP, Vector2.ZERO, 0.05)
+	assert(is_equal_approx(full_store.camera.position.distance_to(original_position), 0.195), "Walking speed was not applied")
+	full_store._move_camera(Vector2.ZERO, Vector2(10, 0), 0.05)
+	assert(is_equal_approx(full_store.camera.rotation_degrees.y, -13.5), "Look sensitivity was not applied")
+	full_store.camera.position = original_position
+	full_store.camera.rotation = original_rotation
+	_open_settings()
+	settings_panel._reset()
+	get_tree().root.propagate_notification(NOTIFICATION_WM_GO_BACK_REQUEST)
+	assert(not settings_panel.visible and device_preferences == DeviceSettings.validate(values) and nav.enabled, "Android Back applied unsaved settings or left motion disabled")
+	_open_settings()
+	_save_settings({"graphics": "quality", "fps": 60, "walk": 1.35, "look": 0.65})
+	assert(shadow.visible and is_equal_approx(get_viewport().scaling_3d_scale, 1.25) and Engine.max_fps == 60, "Quality preset did not apply")
+	_open_settings()
+	_save_settings(DeviceSettings.DEFAULTS)
+	assert(device_preferences == DeviceSettings.DEFAULTS and Engine.max_fps == 0 and shadow.visible, "Default settings were not restored")
+	DirAccess.remove_absolute(settings_path)
+	print("RETRO_RENTAL_DEVICE_SETTINGS_OK")
+
+func _test_server_banner() -> void:
+	var banner: Label3D = full_store.geometry.get_node("ServerRentalsBanner")
+	assert(banner.text == "Example-Server Rentals" and not banner.double_sided, "The lobby sign must use the connected server name")
+	var geometry_count: int = full_store.geometry.get_child_count()
+	full_store.set_server_name("  AnotherServer  ")
+	assert(banner.text == "AnotherServer Rentals" and full_store.geometry.get_child_count() == geometry_count, "Switching servers should update the banner in place")
+	full_store.set_server_name("A".repeat(80) + "\nB")
+	assert(banner.scale.x < 1.0 and banner.text.ends_with("… Rentals") and not banner.text.contains("\n"), "Long server names must fit on one line and retain Rentals")
+	full_store.set_server_name("")
+	assert(banner.text == "Retro Rental" and is_equal_approx(banner.scale.x, 1.0), "No connected server should show the default store name")
+	print("RETRO_RENTAL_SERVER_BANNER_OK")
+
+func _test_visual_polish() -> void:
+	var surfaces = preload("res://scripts/store_surfaces.gd")
+	var maple: ImageTexture = surfaces.texture("maple")
+	assert(maple.get_width() == 128 and maple == surfaces.texture("maple"), "Store texture was not shared")
+	assert(full_store.geometry.find_child("Finish_carpet", true, false) != null, "Carpet finish missing")
+	assert(full_store.geometry.find_child("Finish_vinyl", true, false) != null, "Lobby floor finish missing")
+	assert(full_store.geometry.find_child("Finish_ceiling", true, false) != null, "Ceiling finish missing")
+	if full_store.rack_count > 0:
+		var shadows: MultiMeshInstance3D = full_store.geometry.find_child("BakedRackContactShadows", true, false)
+		assert(is_instance_valid(shadows) and shadows.multimesh.instance_count == full_store.rack_count, "Rack contact shadows are not batched")
+	var taper: ArrayMesh = full_store._tapered_endcap()
+	var vertices: PackedVector3Array = taper.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
+	var bottom := 0.0
+	var top := 0.0
+	for vertex in vertices:
+		if vertex.y < 0.1:
+			bottom = maxf(bottom, absf(vertex.z))
+		elif vertex.y > 4.8:
+			top = maxf(top, absf(vertex.z))
+	assert(bottom > top and top > 0.0, "Rack end panel is not A-shaped")
+	assert(full_store.cases[0].mesh == full_store.cases[1].mesh and full_store.covers[0].mesh == full_store.covers[1].mesh, "Case meshes are not shared")
+	assert(full_store._department_accent("ACTION") != full_store._department_accent("COMEDY"), "Department accents not distinguishable")
+	assert(not diagnostics.visible and diagnostics_button.text == "Show diagnostics", "Landing screen should be clean by default")
+	_toggle_diagnostics()
+	assert(diagnostics.visible and diagnostics_button.text == "Hide diagnostics", "Diagnostics became inaccessible")
+	_toggle_diagnostics()
+	assert(download_stage_labels.size() == 4, "Loading stage strip missing")
+	assert(connect_button.get_theme_color("font_color") == RetroTheme.NAVY, "Primary menu action contrast missing")
+	print("RETRO_RENTAL_VISUAL_RESOURCES_OK")
+
+func _test_treats_stand() -> void:
+	var counter := full_store.geometry.get_node_or_null("AshleysTreatsCounter") as MeshInstance3D
+	var badge := full_store.geometry.get_node_or_null("AshleysTreatsBadge") as Sprite3D
+	var sign_label := full_store.geometry.get_node_or_null("SignFront_ashley's_treats") as Label3D
+	assert(counter != null and badge != null and badge.texture != null, "Lobby concession artwork is missing")
+	assert(sign_label != null and sign_label.text == "Ashley's Treats", "Concession stand lettering changed")
+	var center: Vector3 = full_store.TREATS_POSITION
+	assert(full_store._blocked(center), "Player can walk through the stand")
+	assert(not full_store._blocked(Vector3(0, 3.4, center.z)), "Concession stand obstructs the entrance aisle")
+	full_store._ensure_route_grid()
+	assert(full_store.route_grid.is_point_solid(Vector2i(roundi(center.x), roundi(center.z))), "Shelf directions ignore the stand footprint")
+	assert(not full_store.route_grid.is_point_solid(Vector2i(0, roundi(center.z))), "Concession stand blocks entrance directions")
+	print("RETRO_RENTAL_TREATS_STAND_OK")
+
+func _test_lobby_displays() -> void:
+	var items: Array = []
+	for i in range(24):
+		items.append({"title": "Lobby Movie %02d" % i, "ratingKey": str(i), "type": "movie", "thumb": "/library/metadata/%d/thumb" % i, "addedAt": i, "audienceRating": float(24 - i)})
+	full_store.show_catalog([{"title": "DRAMA", "items": items}])
+	assert(full_store.lobby_displays.size() == 20, "Promotional stands must show ten picks and ten recent additions")
+	var keys: Dictionary = {}
+	var counts := {"STAFF PICKS": {1.0: 0, -1.0: 0}, "NEW RELEASES": {1.0: 0, -1.0: 0}}
+	for display in full_store.lobby_displays:
+		assert(not keys.has(display["key"]), "New and recommended titles unnecessarily overlap")
+		keys[display["key"]] = true
+		counts[display["department"]][display["side"]] += 1
+		if display["department"] == "NEW RELEASES":
+			assert(int(display["item"]["addedAt"]) >= 14, "New Releases did not use recently added movies")
+		else:
+			assert(int(display["item"]["audienceRating"]) >= 15, "Staff Picks did not prioritize ratings")
+	for department in counts:
+		assert(counts[department][1.0] == 5 and counts[department][-1.0] == 5, "Display needs five titles on each face")
+	# Test actual sign geometry, not just the presence of two text strings.
+	for id in ["checkout", "staff_picks", "new_releases"]:
+		var backing: MeshInstance3D = full_store.geometry.find_child("SignBacking_" + id, true, false)
+		var front: Label3D = full_store.geometry.find_child("SignFront_" + id, true, false)
+		var back: Label3D = full_store.geometry.find_child("SignBack_" + id, true, false)
+		assert(is_instance_valid(backing) and is_instance_valid(front) and is_instance_valid(back), "Missing opaque double-sided sign: " + id)
+		var mesh: BoxMesh = backing.mesh
+		assert(mesh.size.z > 0.0 and front.position.z > backing.position.z + mesh.size.z * 0.5 and back.position.z < backing.position.z - mesh.size.z * 0.5, "Sign lettering is not separated by backing")
+		assert(not front.double_sided and not back.double_sided and not front.no_depth_test and not back.no_depth_test, "Reverse-side text can bleed through")
+		assert(is_equal_approx(front.rotation.y, 0.0) and is_equal_approx(absf(back.rotation.y), PI), "Sign does not face both aisles")
+		assert(front.text == back.text, "Front and back sign captions differ")
+	for id in ["staff_picks", "new_releases"]:
+		var base: MeshInstance3D = full_store.geometry.find_child("DisplayBase_" + id, true, false)
+		assert(is_instance_valid(base) and (base.mesh as BoxMesh).size.z < 1.5 and (base.mesh as BoxMesh).size.x < 7.0, "Promotional display is too deep or wide")
+	# Both faces remain eye-level and select the cover currently in front of the player.
+	var image := Image.create(32, 48, false, Image.FORMAT_RGB8)
+	image.fill(Color.SALMON)
+	var rear_choice: Dictionary = {}
+	for featured in full_store.lobby_displays:
+		full_store.set_cover(featured["key"], image)
+		for material in full_store.featured_materials[featured["key"]]:
+			assert(material.albedo_texture != null, "Featured artwork did not reuse shelf cover")
+		var position_value: Vector3 = featured["position"]
+		var facing: float = featured["side"]
+		full_store.camera.position = Vector3(position_value.x, 3.4, position_value.z + facing * 2.5)
+		full_store.camera.rotation = Vector3(0, 0.0 if facing > 0.0 else PI, 0)
+		assert(full_store._aimed_lobby_display().get("key", -1) == featured["key"], "TV remote cannot aim at a promotional case")
+		full_store.camera.force_update_transform()
+		var tap_target: Dictionary = full_store._touch_target(full_store.camera.unproject_position(position_value))
+		assert(tap_target.get("item", {}).get("ratingKey", "") == featured["item"]["ratingKey"], "Touch ray cannot select a front/rear promotional case")
+		full_store._update_info()
+		assert(full_store.lobby_highlight.visible, "Aimed lobby case did not highlight")
+		assert(is_equal_approx(absf(full_store.lobby_highlight.rotation.y), 0.0 if facing > 0.0 else PI), "Highlight faces the wrong aisle")
+		full_store.camera.rotation.y += PI
+		assert(full_store._aimed_lobby_display().is_empty(), "Lobby case selected while facing away")
+		if facing < 0.0:
+			rear_choice = featured
+	for x in [full_store.STAFF_DISPLAY_X, full_store.NEW_DISPLAY_X]:
+		assert(full_store._blocked(Vector3(x, 3.4, full_store.DISPLAY_Z)), "Walk collision missing at promotional display")
+		assert(not full_store._blocked(Vector3(x, 3.4, full_store.DISPLAY_Z + 1.4)), "Old oversized collision blocks front aisle")
+		assert(not full_store._blocked(Vector3(x, 3.4, full_store.DISPLAY_Z - 1.4)), "Old oversized collision blocks rear aisle")
+	# Select a real rear-facing movie and verify its detail/back navigation.
+	assert(not rear_choice.is_empty(), "No rear-facing case available")
+	var rear_position: Vector3 = rear_choice["position"]
+	var walking_position := Vector3(rear_position.x, 3.4, rear_position.z - 2.5)
+	full_store.camera.position = walking_position
+	full_store.camera.rotation = Vector3(0, PI, 0)
+	full_store_session = true
+	full_store._inspect()
+	assert(plex_screen == "store_detail" and plex_text.text.contains(rear_choice["item"]["title"]), "Rear lobby case did not open title details")
+	_plex_back()
+	assert(full_store.active and not plex_panel.visible and full_store.camera.position.is_equal_approx(walking_position), "Back from lobby display did not resume walking at the same position")
+	full_store_session = false
+	full_store.hide_room()
+	# A smaller collection still gets ten titles per stand when possible, without
+	# repeating a title on the same stand.
+	full_store.show_catalog([{"title": "DRAMA", "items": items.slice(0, 14)}])
+	assert(full_store.lobby_displays.size() == 20, "Small collection left avoidable empty promotional slots")
+	var per_department := {"STAFF PICKS": {}, "NEW RELEASES": {}}
+	for display in full_store.lobby_displays:
+		assert(not per_department[display["department"]].has(display["key"]), "Title repeated on the same stand")
+		per_department[display["department"]][display["key"]] = true
+	# Libraries with no movie artwork do not retain stale stands or collision.
+	full_store.show_catalog([{"title": "TV SHOWS", "items": [{"title": "Show", "type": "show"}]}])
+	assert(full_store.lobby_displays.is_empty() and full_store.featured_materials.is_empty(), "Catalog rebuild retained stale promotional artwork")
+	assert(not full_store._blocked(Vector3(full_store.STAFF_DISPLAY_X, 3.4, full_store.DISPLAY_Z)), "Absent stand left invisible collision")
+	print("RETRO_RENTAL_LOBBY_DISPLAYS_OK")
+
+func _test_detail_artwork(image: Image) -> void:
+	_show_details({"title": "Cinematic Movie", "type": "movie", "ratingKey": "91", "thumb": "/library/metadata/91/thumb", "art": "/library/metadata/91/art", "duration": 6300000})
+	assert(detail_background_path.ends_with("/art"), "Movie background missing from title detail")
+	_poster_ready(poster_request_id, image)
+	assert(poster_view.texture != null and not poster_status.visible, "Detail cover art did not appear")
+	# Deliver a simulated successful background request without accessing Plex.
+	poster_request_id += 1
+	detail_background_request_id = poster_request_id
+	_poster_ready(poster_request_id, image)
+	assert(detail_backdrop.visible and detail_backdrop.texture != null, "Cinematic backdrop did not appear")
+	var stale := poster_request_id
+	_show_details({"title": "Episode", "type": "episode", "ratingKey": "92", "art": "/library/metadata/92/art"})
+	assert(detail_background_path.is_empty() and not detail_backdrop.visible, "Episode should use thumbnail only")
+	_poster_ready(stale, image)
+	assert(not detail_backdrop.visible, "Stale detail artwork leaked across titles")
+
+func _test_store_navigation() -> void:
+	var nav: Control = full_store.navigation
+	var initial_position: Vector3 = full_store.camera.position
+	# A held TV remote key must move continuously and stop on release.
+	var up := InputEventKey.new()
+	up.keycode = KEY_UP
+	up.pressed = true
+	nav._input(up)
+	for i in range(5):
+		nav._process(0.05)
+	assert(full_store.camera.position.z < initial_position.z - 1.0, "Held remote Up did not walk continuously")
+	up.pressed = false
+	nav._input(up)
+	var stopped: Vector3 = full_store.camera.position
+	nav._process(0.05)
+	assert(full_store.camera.position.is_equal_approx(stopped), "Remote release did not stop walking")
+	# The same held movement must work for a controller D-pad.
+	var dpad := InputEventJoypadButton.new()
+	dpad.button_index = JOY_BUTTON_DPAD_RIGHT
+	dpad.pressed = true
+	nav._input(dpad)
+	nav._process(0.05)
+	assert(full_store.camera.rotation_degrees.y < -1.0, "Controller D-pad did not turn")
+	dpad.pressed = false
+	nav._input(dpad)
+	full_store.camera.position = initial_position
+	full_store.camera.rotation = Vector3.ZERO
+	# Headless runs use a small virtual window; exercise gestures at phone dimensions.
+	nav.set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT)
+	nav.size = Vector2(1280, 720)
+	assert(nav._deadzone(Vector2(0.1, 0.1)) == Vector2.ZERO, "Stick drift was not filtered")
+	var touch := InputEventScreenTouch.new()
+	touch.index = 0
+	touch.position = nav._joystick_center() + Vector2(0, -nav._radius() * 0.85)
+	touch.pressed = true
+	assert(nav._touch_event(touch), "Virtual joystick did not capture touch")
+	var look_touch := InputEventScreenTouch.new()
+	look_touch.index = 1
+	look_touch.position = Vector2(900, 350)
+	look_touch.pressed = true
+	assert(nav._touch_event(look_touch), "Second finger did not capture look gesture")
+	var drag := InputEventScreenDrag.new()
+	drag.index = 1
+	drag.position = Vector2(940, 365)
+	drag.relative = Vector2(40, 15)
+	assert(nav._touch_event(drag), "Look drag was not accepted")
+	nav._process(0.05)
+	assert(full_store.camera.position.distance_to(initial_position) > 0.1 and full_store.camera.rotation_degrees.y < -1.0 and full_store.camera.rotation_degrees.x < -1.0, "Simultaneous touch move/look failed")
+	touch.pressed = false
+	nav._touch_event(touch)
+	look_touch.pressed = false
+	look_touch.position = drag.position
+	nav._touch_event(look_touch)
+	stopped = full_store.camera.position
+	nav._process(0.05)
+	assert(full_store.camera.position.is_equal_approx(stopped) and nav.joystick == Vector2.ZERO, "Released joystick kept moving")
+	if full_store.rack_count > 0:
+		var rack: Vector3 = full_store._rack_center(0)
+		full_store.camera.position = rack + Vector3(0, 3.4, 1.75)
+		full_store.camera.rotation = Vector3.ZERO
+		stopped = full_store.camera.position
+		full_store._move_camera(Vector2.UP, Vector2.ZERO, 0.05)
+		assert(full_store.camera.position.is_equal_approx(stopped), "Continuous movement walked through a rack")
+	full_store.camera.position = initial_position
+	full_store.camera.rotation = Vector3.ZERO
+	full_store.interaction_enabled = false
+	assert(not nav.enabled and nav.joystick == Vector2.ZERO, "Loading did not disable navigation")
+	full_store.interaction_enabled = true
+	nav._set_touch_mode(false)
+	nav.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	# Controller A opens a rack, D-pad moves the selection, and B resumes walking.
+	var spot: Vector3 = full_store._bay_spot(2)
+	full_store.camera.position = Vector3(spot.x, 3.4, spot.z)
+	full_store.camera.rotation = Vector3(0, float(full_store.bays[2]["yaw"]), 0)
+	var accept := InputEventJoypadButton.new()
+	accept.button_index = JOY_BUTTON_A
+	accept.pressed = true
+	nav._input(accept)
+	assert(full_store.browsing and full_store.selected_bay == 2, "Controller A did not browse rack")
+	full_store.selected_slot = 3
+	dpad.pressed = true
+	nav._input(dpad)
+	dpad.pressed = false
+	nav._input(dpad)
+	assert(full_store.selected_slot == 4, "Quick D-pad tap did not select next case")
+	var cancel := InputEventJoypadButton.new()
+	cancel.button_index = JOY_BUTTON_B
+	cancel.pressed = true
+	nav._input(cancel)
+	assert(not full_store.browsing and full_store.active, "Controller B did not resume walking")
+	full_store.camera.position = initial_position
+	full_store.camera.rotation = Vector3.ZERO
+
+func _test_touch_selection() -> void:
+	var nav: Control = full_store.navigation
+	var original_position: Vector3 = full_store.camera.position
+	var original_rotation: Vector3 = full_store.camera.rotation
+	var spot: Vector3 = full_store._bay_spot(2)
+	full_store.camera.position = Vector3(spot.x, 3.4, spot.z)
+	full_store.camera.rotation = Vector3(0, float(full_store.bays[2]["yaw"]), 0)
+	full_store.camera.force_update_transform()
+	nav._set_touch_mode(true)
+	await get_tree().process_frame
+	# The camera is centered between covers; the left and right taps must
+	# identify different actual cases, rather than reusing the crosshair.
+	var face := Basis(Vector3.UP, float(full_store.bays[2]["yaw"]))
+	var left_world: Vector3 = full_store._case_position(2, 13) + face * Vector3(0, 0, 0.085)
+	var right_world: Vector3 = full_store._case_position(2, 16) + face * Vector3(0, 0, 0.085)
+	var left: Vector2 = full_store.camera.unproject_position(left_world)
+	var right: Vector2 = full_store.camera.unproject_position(right_world)
+	assert(full_store._touch_target(left).get("slot", -1) == 13 and full_store._touch_target(right).get("slot", -1) == 16, "Touch selection did not distinguish left and right cases")
+	var gap_world: Vector3 = (full_store._case_position(2, 14) + full_store._case_position(2, 15)) * 0.5 + face * Vector3(0, 0, 0.085)
+	assert(full_store._touch_target(full_store.camera.unproject_position(gap_world)).is_empty(), "A tap between covers selected an unrelated movie")
+	var toolbar: Vector2 = full_store.controls.get_child(4).get_global_rect().get_center()
+	assert(nav._touch_over_ui(toolbar), "Touch selection did not protect the Select button")
+	var touch := InputEventScreenTouch.new()
+	touch.index = 5
+	touch.position = left
+	touch.pressed = true
+	full_store_session = true
+	assert(nav._touch_event(touch), "Left cover press was not captured")
+	touch.pressed = false
+	assert(nav._touch_event(touch), "Left cover release was not captured")
+	assert(plex_panel.visible and plex_text.text.contains(str(full_store.bays[2]["items"][13]["title"])) and not full_store.browsing, "Walking tap did not open the touched movie directly")
+	_plex_back()
+	assert(full_store.active and not full_store.browsing and full_store.camera.position.is_equal_approx(spot + Vector3(0, 3.4, 0)), "Returning from direct touch selection changed walking state")
+	# A cancelled gesture must never select a title.
+	touch.position = right
+	touch.pressed = true
+	assert(nav._touch_event(touch), "Right cover press was not captured")
+	touch.pressed = false
+	touch.canceled = true
+	nav._touch_event(touch)
+	assert(not plex_panel.visible, "Cancelled touch opened a title")
+	touch.canceled = false
+	# A remote-style browse focus is optional; tapping another cover still
+	# opens the touched movie, not the currently highlighted one.
+	full_store._inspect()
+	assert(full_store.browsing, "Remote-style selection did not enter browsing")
+	var browse_world: Vector3 = full_store._case_position(2, 15) + face * Vector3(0, 0, 0.085)
+	full_store.camera.force_update_transform()
+	touch.position = full_store.camera.unproject_position(browse_world)
+	touch.pressed = true
+	assert(nav._touch_event(touch), "Browsing tap was not captured")
+	touch.pressed = false
+	nav._touch_event(touch)
+	assert(plex_panel.visible and plex_text.text.contains(str(full_store.bays[2]["items"][15]["title"])), "Browsing tap opened the focused movie instead of the tapped title")
+	_plex_back()
+	full_store.go_back()
+	full_store_session = false
+	nav._set_touch_mode(false)
+	full_store.camera.position = original_position
+	full_store.camera.rotation = original_rotation
+	print("RETRO_RENTAL_DIRECT_TOUCH_OK")
 
 func _build_scene() -> void:
+	# Original, lightweight dusk storefront rendered by the engine—not an
+	# unrelated mock-up. The same navy/gold language carries into the store.
 	var camera := Camera3D.new()
 	camera.name = "Camera3D"
 	add_child(camera)
-	camera.position = Vector3(0, 3.4, 9)
-	camera.look_at(Vector3(0, 1, 0))
+	camera.position = Vector3(0, 3.3, 15)
+	camera.look_at(Vector3(0, 2.5, -1.0))
+	camera.fov = 52.0
 	camera.current = true
+	var environment := Environment.new()
+	environment.background_mode = Environment.BG_COLOR
+	RetroTheme.paint(environment, "background_color", Color("192b49"))
+	environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	environment.ambient_light_color = Color("e9e4d7")
+	environment.ambient_light_energy = 0.62
+	camera.environment = environment
 	var light := DirectionalLight3D.new()
-	light.rotation_degrees = Vector3(-45, -30, 0)
+	light.rotation_degrees = Vector3(-46, -29, 0)
+	light.light_color = Color("cbdcf5")
+	light.light_energy = 0.82
 	light.shadow_enabled = false
 	add_child(light)
-	_box(Vector3(14, 0.2, 12), Vector3(0, -0.1, 0), Color("20243b"))
-	_box(Vector3(14, 5, 0.2), Vector3(0, 2.5, -5), Color("35335b"))
-	for side in [-1.0, 1.0]:
+	_box(Vector3(70, 0.2, 40), Vector3(0, -0.15, 0), Color("172335"))
+	_box(Vector3(18.5, 0.2, 5.2), Vector3(4.6, 0, 0.4), Color("b7b0a2"))
+	_box(Vector3(18.5, 0.24, 0.16), Vector3(4.6, 0.03, 3.02), Color("ded4bd"))
+	for x in [-2.0, 3.0, 8.0, 13.0]:
+		_box(Vector3(0.10, 0.018, 4.3), Vector3(float(x), -0.027, 6.1), Color("d2b66e"))
+	# Recessed window and entry geometry framed with warm facade bands.
+	_box(Vector3(18.2, 6.1, 0.4), Vector3(4.6, 3.05, -2.9), Color("26354a"))
+	_box(Vector3(18.2, 0.5, 2.0), Vector3(4.6, 6.1, -1.8), Color("101d32"))
+	_box(Vector3(18.3, 1.85, 0.45), Vector3(4.6, 5.05, -1.0), Color("19385a"))
+	_box(Vector3(18.4, 0.09, 0.53), Vector3(4.6, 5.95, -0.75), RetroTheme.GOLD, true)
+	_box(Vector3(18.4, 0.09, 0.53), Vector3(4.6, 4.13, -0.75), RetroTheme.GOLD, true)
+	_box(Vector3(18.6, 0.25, 1.2), Vector3(4.6, 4.02, -0.88), Color("101d32"))
+	_menu_sign("RETRO RENTAL", Vector3(4.6, 5.14, -0.72), 100, 0.011, RetroTheme.CREAM)
+	# Single storefront fascia logo with no fake third-party brand marks.
+	var logo := Sprite3D.new()
+	logo.texture = preload("res://assets/retro_rental.svg")
+	logo.pixel_size = 0.0023
+	logo.position = Vector3(0.15, 5.12, -0.70)
+	logo.shaded = false
+	add_child(logo)
+	for center in [-1.3, 10.5]:
+		var x := float(center)
+		_box(Vector3(6.75, 3.55, 0.24), Vector3(x, 1.9, -1.25), Color("172a3c"))
+		_box(Vector3(6.48, 3.3, 0.12), Vector3(x, 1.9, -1.08), Color("3c5265"), true)
+		_box(Vector3(6.48, 0.11, 0.18), Vector3(x, 3.47, -0.98), Color("fff1cf"), true)
+		for frame_x in [-3.35, 0.0, 3.35]:
+			_box(Vector3(0.12, 3.65, 0.3), Vector3(x + float(frame_x), 1.92, -0.89), Color("183148"))
 		for level in range(3):
-			_box(Vector3(2.8, 0.12, 0.9), Vector3(side * 4.0, 0.6 + level * 0.8, -1), Color("b17a59"))
-			for slot in range(7):
-				var hue: float = float(slot) / 7.0
-				_box(Vector3(0.28, 0.58, 0.22), Vector3(side * 4.0 - 1.1 + slot * 0.36, 0.95 + level * 0.8, -1), Color.from_hsv(hue, 0.65, 0.85))
+			var y := 0.67 + float(level) * 0.94
+			_box(Vector3(6.2, 0.10, 0.35), Vector3(x, y, -0.82), Color("b5a17e"))
+			for slot in range(12):
+				var hue := fmod(float(slot * 11 + level * 7) * 0.071, 1.0)
+				_box(Vector3(0.43, 0.64, 0.13), Vector3(x - 2.75 + float(slot) * 0.50, y + 0.37, -0.77), Color.from_hsv(hue, 0.38, 0.65))
+		_box(Vector3(6.75, 0.22, 0.38), Vector3(x, 0.22, -0.7), Color("b8aa90"))
+	for x in [-4.5, 2.12, 7.08, 13.65]:
+		_box(Vector3(0.4, 4.13, 0.8), Vector3(float(x), 2.06, -0.91), Color("e0d1ae"))
+		_box(Vector3(0.46, 0.32, 0.86), Vector3(float(x), 0.17, -0.91), Color("24425c"))
+	for x in [3.42, 5.78]:
+		_box(Vector3(2.26, 3.50, 0.2), Vector3(float(x), 1.84, -0.98), Color("182d43"))
+		_box(Vector3(1.97, 2.48, 0.23), Vector3(float(x), 2.22, -0.83), Color("4c7181"), true)
+		_box(Vector3(1.97, 0.08, 0.28), Vector3(float(x), 1.42, -0.69), Color("9eb5ba"))
+		_box(Vector3(0.64, 0.09, 0.32), Vector3(float(x), 1.52, -0.65), RetroTheme.GOLD)
+	_box(Vector3(4.82, 0.14, 0.35), Vector3(4.6, 3.67, -0.8), RetroTheme.GOLD, true)
+	_menu_sign("OPEN", Vector3(5.79, 2.82, -0.69), 42, 0.010, Color("d7ebad"))
+	for x in [-2.8, 0.6, 4.6, 8.6, 12.0]:
+		_box(Vector3(0.78, 0.045, 0.4), Vector3(float(x), 3.86, -0.45), Color("fff1cf"), true)
+
+func _menu_sign(caption: String, location: Vector3, font: int, pixels: float, tint: Color) -> void:
 	var sign := Label3D.new()
-	sign.text = "RETRO RENTAL"
-	sign.font_size = 100
-	sign.pixel_size = 0.006
-	sign.position = Vector3(0, 3.5, -4.8)
-	sign.modulate = Color("6fffe4")
+	sign.text = caption
+	sign.font_size = font
+	sign.pixel_size = pixels
+	sign.position = location
+	sign.modulate = tint
+	sign.outline_size = 5
 	add_child(sign)
 
-func _box(size: Vector3, location: Vector3, color: Color) -> void:
+func _box(size: Vector3, location: Vector3, color: Color, unlit: bool = false) -> void:
 	var instance := MeshInstance3D.new()
 	var mesh := BoxMesh.new()
 	mesh.size = size
 	var material := StandardMaterial3D.new()
-	material.albedo_color = color
-	material.roughness = 1.0
+	RetroTheme.paint(material, "albedo_color", color)
+	material.roughness = 0.9
+	if unlit:
+		material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	mesh.material = material
 	instance.mesh = mesh
 	instance.position = location
@@ -61,52 +965,161 @@ func _box(size: Vector3, location: Vector3, color: Color) -> void:
 
 func _build_interface() -> void:
 	var canvas := CanvasLayer.new()
+	main_canvas = canvas
 	add_child(canvas)
+	# Dark-to-clear scrim leaves the 3D shop visible while the left menu
+	# remains legible on a TV, including devices with low contrast displays.
+	var scrim := TextureRect.new()
+	var gradient := Gradient.new()
+	menu_scrim_gradient = gradient
+	gradient.offsets = PackedFloat32Array([0.0, 0.35, 0.65, 1.0])
+	gradient.colors = PackedColorArray([Color(0.025, 0.045, 0.08, 1), Color(0.025, 0.045, 0.08, 0.94), Color(0.025, 0.045, 0.08, 0.12), Color(0.025, 0.045, 0.08, 0.04)])
+	var texture := GradientTexture2D.new()
+	texture.gradient = gradient
+	texture.width = 256
+	texture.height = 4
+	texture.fill_from = Vector2.ZERO
+	texture.fill_to = Vector2(1.0, 0.0)
+	scrim.texture = texture
+	scrim.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	scrim.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	canvas.add_child(scrim)
+	scrim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	var margin := MarginContainer.new()
 	canvas.add_child(margin)
 	margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	for edge in ["left", "top", "right", "bottom"]:
-		margin.add_theme_constant_override("margin_" + edge, 40)
+		margin.add_theme_constant_override("margin_" + edge, 36)
+	var row := HBoxContainer.new()
+	margin.add_child(row)
 	var layout := VBoxContainer.new()
-	margin.add_child(layout)
+	layout.custom_minimum_size.x = 440
+	layout.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	layout.add_theme_constant_override("separation", 10)
+	row.add_child(layout)
+	var brand := HBoxContainer.new()
+	brand.add_theme_constant_override("separation", 16)
+	brand.add_child(RetroTheme.logo(82))
 	var heading := Label.new()
-	heading.text = "RETRO RENTAL  |  Phase 1"
-	heading.add_theme_font_size_override("font_size", 32)
-	layout.add_child(heading)
+	heading.text = "RETRO\nRENTAL"
+	heading.add_theme_color_override("font_color", RetroTheme.CREAM)
+	heading.add_theme_font_size_override("font_size", 34)
+	heading.add_theme_constant_override("line_spacing", -4)
+	brand.add_child(heading)
+	layout.add_child(brand)
 	status = Label.new()
-	status.text = "Native Godot startup test. Plex arrives in Phase 2."
-	status.add_theme_font_size_override("font_size", 22)
+	status.text = "Connect your Plex library to enter the store."
+	status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	status.add_theme_font_size_override("font_size", 21)
+	status.add_theme_color_override("font_color", RetroTheme.MUTED)
 	layout.add_child(status)
 	var spacer := Control.new()
 	spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	layout.add_child(spacer)
 	menu = VBoxContainer.new()
-	menu.add_theme_constant_override("separation", 12)
+	menu.add_theme_constant_override("separation", 10)
 	layout.add_child(menu)
-	var test := _button("Test selection", _test_selection)
-	diagnostics_button = _button("Hide diagnostics", _toggle_diagnostics)
-	_button("Exit", func() -> void: get_tree().quit())
+	connect_button = _button("Connect Plex", _open_plex, true)
+	settings_button = _button("Settings", _open_settings)
+	diagnostics_button = _button("Show diagnostics", _toggle_diagnostics)
+	exit_button = _button("Exit", func(): get_tree().quit())
 	diagnostics = Label.new()
-	diagnostics.add_theme_font_size_override("font_size", 20)
+	diagnostics.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	diagnostics.add_theme_font_size_override("font_size", 15)
+	diagnostics.add_theme_color_override("font_color", RetroTheme.MUTED)
 	layout.add_child(diagnostics)
+	diagnostics.visible = diagnostics_visible
 	var help := Label.new()
-	help.text = "Remote: Up/Down + Select | Phone: tap | Back/Esc: focus Exit"
-	help.add_theme_font_size_override("font_size", 20)
+	help.text = "Remote or controller: Select  •  Phone: tap"
+	help.add_theme_font_size_override("font_size", 16)
+	help.add_theme_color_override("font_color", RetroTheme.MUTED)
 	layout.add_child(help)
-	test.grab_focus()
+	connect_button.grab_focus()
 
-func _button(text: String, callback: Callable) -> Button:
+func _button(text: String, callback: Callable, primary: bool = false) -> Button:
 	var button := Button.new()
 	button.text = text
 	button.custom_minimum_size = Vector2(400, 56)
-	button.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
-	button.add_theme_font_size_override("font_size", 24)
+	button.add_theme_font_size_override("font_size", 23)
+	RetroTheme.button(button, primary)
 	button.pressed.connect(callback)
 	menu.add_child(button)
 	return button
 
-func _test_selection() -> void:
-	status.text = "Selection works! " + last_input
+func _apply_device_preferences() -> void:
+	device_preferences = DeviceSettings.validate(device_preferences)
+	RetroTheme.use_palette(device_preferences["primary_color"], device_preferences["alternate_color"])
+	var tint := RetroTheme.color(Color(0.025, 0.045, 0.08))
+	menu_scrim_gradient.colors = PackedColorArray([tint, Color(tint, 0.94), Color(tint, 0.12), Color(tint, 0.04)])
+	var graphics: String = device_preferences["graphics"]
+	get_viewport().scaling_3d_mode = Viewport.SCALING_3D_MODE_BILINEAR
+	get_viewport().scaling_3d_scale = float(DeviceSettings.RENDER_SCALE[graphics])
+	Engine.max_fps = int(device_preferences["fps"])
+	full_store.set_contact_shadows_enabled(device_preferences["shadows"] == "on" or (device_preferences["shadows"] == "preset" and graphics != "performance"))
+	full_store.camera.far = float(device_preferences["distance"])
+	full_store.cover_resolution = int(device_preferences["cover_resolution"])
+	full_store.rack_fill = int(device_preferences["rack_fill"])
+	var lighting: float = {"dim": 0.75, "standard": 1.0, "bright": 1.25}[device_preferences["lighting"]]
+	full_store.lighting_multiplier = lighting
+	if full_store.camera.environment != null:
+		full_store.camera.environment.ambient_light_energy = 0.78 * lighting
+	store_room.store_camera.environment.ambient_light_energy = 0.75 * lighting
+	if is_instance_valid(plex):
+		plex.http_timeout = float(device_preferences["timeout"])
+		plex.artwork_quality = str(device_preferences["artwork"])
+	artwork_concurrency = int(device_preferences["download_workers"])
+	for room in [full_store, store_room]:
+		room.walk_multiplier = float(device_preferences["walk"])
+		room.look_multiplier = float(device_preferences["look"])
+		room.invert_y = bool(device_preferences["invert_y"])
+	if is_instance_valid(diagnostics):
+		_update_diagnostics()
+
+func _open_settings() -> void:
+	if settings_panel.visible or plex_panel.visible or not load_phase.is_empty():
+		return
+	settings_origin = "menu"
+	if full_store.active and full_store.interaction_enabled:
+		# Retain the entire store and keep in-flight cover uploads alive, but
+		# release movement input while the modal owns focus.
+		settings_origin = "full"
+		full_store.interaction_enabled = false
+		full_store.overlay.visible = false
+	elif store_room.active:
+		settings_origin = "shelf"
+		store_room.pause_room()
+	main_canvas.visible = false
+	settings_panel.open(device_preferences)
+
+func _save_settings(values: Dictionary) -> void:
+	if not settings_panel.visible:
+		return
+	var safe := DeviceSettings.validate(values)
+	var result := DeviceSettings.save_preferences(safe, settings_path)
+	if result != OK:
+		settings_panel.show_error("Could not save device settings. Please try again.")
+		return
+	device_preferences = safe
+	_apply_device_preferences()
+	_close_settings()
+
+func _close_settings() -> void:
+	if not settings_panel.visible:
+		return
+	settings_panel.visible = false
+	get_viewport().gui_release_focus()
+	match settings_origin:
+		"full":
+			full_store.interaction_enabled = true
+			full_store.overlay.visible = true
+			full_store._update_info()
+		"shelf":
+			store_room.resume_room()
+			_start_shelf_posters()
+		_:
+			main_canvas.visible = true
+			settings_button.grab_focus()
+	settings_origin = ""
 
 func _toggle_diagnostics() -> void:
 	diagnostics_visible = not diagnostics_visible
@@ -125,31 +1138,2797 @@ func _input(event: InputEvent) -> void:
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed("ui_cancel"):
-		_focus_exit()
+		if settings_panel != null and settings_panel.visible:
+			_close_settings()
+		elif plex_panel != null and plex_panel.visible:
+			_plex_back()
+		else:
+			_focus_exit()
 		get_viewport().set_input_as_handled()
 
 func _notification(what: int) -> void:
-	if what == NOTIFICATION_WM_GO_BACK_REQUEST:
-		_focus_exit()
+	if what in [NOTIFICATION_APPLICATION_PAUSED, NOTIFICATION_APPLICATION_RESUMED]:
+		app_in_foreground = what == NOTIFICATION_APPLICATION_RESUMED
+		_refresh_store_music()
+	elif what == NOTIFICATION_WM_GO_BACK_REQUEST:
+		if settings_panel != null and settings_panel.visible:
+			_close_settings()
+		elif full_store != null and full_store.active and full_store.interaction_enabled:
+			full_store.go_back()
+		elif store_room != null and store_room.active:
+			store_room.go_back()
+		elif plex_panel != null and plex_panel.visible:
+			_plex_back()
+		else:
+			_focus_exit()
 	elif what == NOTIFICATION_WM_CLOSE_REQUEST:
 		get_tree().quit()
 
 func _focus_exit() -> void:
-	(menu.get_child(2) as Button).grab_focus()
+	exit_button.grab_focus()
 	status.text = "Select Exit to close Retro Rental."
 
+func _store_atmosphere_active() -> bool:
+	return app_in_foreground and full_store.active and full_store.interaction_enabled and not plex_panel.visible
+
+func _refresh_store_music() -> void:
+	if not is_instance_valid(store_music):
+		return
+	var music_level: String = device_preferences.get("store_music", "off")
+	if music_level == "off":
+		if store_music.playing or store_music.stream_paused:
+			store_music.stop()
+			store_music.stream_paused = false
+		return
+	var walking := _store_atmosphere_active()
+	if not walking:
+		if store_music.playing and not store_music.stream_paused:
+			store_music.stream_paused = true
+		return
+	store_music.volume_db = -15.0 if music_level == "medium" else -23.0
+	if store_music.stream_paused:
+		store_music.stream_paused = false
+	elif not store_music.playing:
+		store_music.play()
+
+func _test_theme_preferences() -> void:
+	var blue := RetroTheme.NAVY
+	var gold := RetroTheme.GOLD
+	var menu_style := connect_button.get_theme_stylebox("normal") as StyleBoxFlat
+	assert(menu_style.bg_color == gold, "Blue and Gold must remain the default theme")
+	var original_nodes: int = full_store.geometry.get_child_count()
+	var primary_material: StandardMaterial3D
+	var alternate_material: StandardMaterial3D
+	for child in full_store.geometry.get_children():
+		if child is MeshInstance3D and child.mesh is PrimitiveMesh and child.mesh.material is StandardMaterial3D:
+			var material: StandardMaterial3D = child.mesh.material
+			if material.albedo_color == Color("244a80"):
+				primary_material = material
+			elif material.albedo_color == gold:
+				alternate_material = material
+	assert(primary_material != null and alternate_material != null, "Can't test real store geometry colors")
+	_open_settings()
+	var primary_button: Button = settings_panel.choices["primary_color"]
+	var alternate_button: Button = settings_panel.choices["alternate_color"]
+	assert(get_viewport().gui_get_focus_owner() == primary_button and primary_button.get_node(primary_button.focus_neighbor_bottom) == alternate_button and alternate_button.get_node(alternate_button.focus_neighbor_right) == settings_panel.apply_button, "A remote must reach both color choices")
+	primary_button.pressed.emit()
+	alternate_button.pressed.emit()
+	assert(settings_panel.preview_surface.bg_color == RetroTheme.PRIMARY_COLORS["forest"] and settings_panel.preview_accent.bg_color == RetroTheme.ALTERNATE_COLORS["aqua"], "Draft preview must reflect both color choices")
+	assert(menu_style.bg_color == gold and alternate_material.albedo_color == gold, "Unsaved colors leaked into the app")
+	settings_panel.cancel_button.pressed.emit()
+	assert(not settings_panel.visible and device_preferences["primary_color"] == "blue", "Cancel saved the draft")
+	_open_settings()
+	primary_button.pressed.emit()
+	alternate_button.pressed.emit()
+	settings_panel.apply_button.pressed.emit()
+	var saved := DeviceSettings.load_preferences(settings_path)
+	assert(saved["primary_color"] == "forest" and saved["alternate_color"] == "aqua", "Theme settings did not persist")
+	assert(menu_style.bg_color == RetroTheme.ALTERNATE_COLORS["aqua"], "Existing menu controls did not update")
+	assert(full_store.geometry.get_child_count() == original_nodes and alternate_material.albedo_color == RetroTheme.ALTERNATE_COLORS["aqua"] and primary_material.albedo_color != Color("244a80"), "Store trim should recolor without rebuilding")
+	assert(RetroTheme.color(Color("62f4ce")) == Color("62f4ce"), "The route color should not change")
+	for primary in RetroTheme.PRIMARY_OPTIONS:
+		for alternate in RetroTheme.ALTERNATE_OPTIONS:
+			var base := RetroTheme.palette_color(blue, primary, alternate)
+			var raised := RetroTheme.palette_color(RetroTheme.PANEL, primary, alternate)
+			var accent := RetroTheme.palette_color(gold, primary, alternate)
+			var hover := RetroTheme.palette_color(Color("254b6a"), primary, alternate)
+			assert(_theme_contrast(base, accent) >= 4.5 and _theme_contrast(raised, RetroTheme.CREAM) >= 4.5 and _theme_contrast(raised, accent) >= 4.5 and _theme_contrast(hover, RetroTheme.CREAM) >= 4.5,
+				"Theme pairing failed contrast: %s and %s" % [primary, alternate])
+	_open_settings()
+	settings_panel.reset_button.pressed.emit()
+	settings_panel.apply_button.pressed.emit()
+	assert(menu_style.bg_color == gold and primary_material.albedo_color == Color("244a80"), "Reset did not restore the classic theme")
+	assert(DeviceSettings.validate({"primary_color": "invalid", "alternate_color": 5}) == DeviceSettings.DEFAULTS, "Invalid color names must fall back to Blue and Gold")
+	print("RETRO_RENTAL_THEME_PALETTE_OK")
+
+func _theme_contrast(a: Color, b: Color) -> float:
+	var first := a.srgb_to_linear().get_luminance()
+	var second := b.srgb_to_linear().get_luminance()
+	return (maxf(first, second) + 0.05) / (minf(first, second) + 0.05)
+
+func _test_store_music() -> void:
+	assert(DeviceSettings.validate({"store_music": "invalid"})["store_music"] == "off", "Invalid music preference must default to Off")
+	assert(DeviceSettings.validate({"store_music": "medium"})["store_music"] == "medium", "Music level was not retained")
+	assert(store_music.stream is AudioStreamOggVorbis and store_music.stream.loop and store_music.stream.get_length() > 10.0, "Original music must be a looping audio asset")
+	device_preferences["store_music"] = "low"
+	_refresh_store_music()
+	assert(store_music.playing and is_equal_approx(store_music.volume_db, -23.0), "Store music did not start at the Low level")
+	_open_settings()
+	_refresh_store_music()
+	assert(store_music.stream_paused, "Music leaked into Settings")
+	_close_settings()
+	_refresh_store_music()
+	assert(not store_music.stream_paused, "Music did not resume after Settings")
+	_notification(NOTIFICATION_APPLICATION_PAUSED)
+	assert(store_music.stream_paused, "Music leaked into the background")
+	_notification(NOTIFICATION_APPLICATION_RESUMED)
+	assert(not store_music.stream_paused, "Music did not resume in the foreground")
+	full_store.pause_room()
+	_refresh_store_music()
+	assert(store_music.stream_paused, "Music leaked into Plex screens or native playback")
+	full_store.resume_room()
+	device_preferences["store_music"] = "off"
+	_refresh_store_music()
+	assert(not store_music.playing and not store_music.stream_paused, "Turning off music did not clear playback")
+	print("RETRO_RENTAL_STORE_MUSIC_OK")
+
 func _process(delta: float) -> void:
+	_refresh_store_music()
+	_refresh_download_overlay()
+	if not retry_queue.is_empty() and _full_active_count() < _poster_worker_limit():
+		for request in retry_queue:
+			if int(request["due_ms"]) <= Time.get_ticks_msec():
+				_schedule_full_pump()
+				break
+	if pending_store_update:
+		_apply_store_inventory()
 	elapsed += delta
 	if elapsed >= 0.5:
 		elapsed = 0.0
 		_update_diagnostics()
+		if is_instance_valid(resume_button) and plex_panel.visible:
+			_update_resume_button()
+			_poll_episode_navigation()
 
 func _update_diagnostics() -> void:
 	var viewport_size := get_viewport().get_visible_rect().size
+	if store_room != null and store_room.active:
+		store_room.diagnostics_label.text = diagnostics.text if diagnostics_visible else ""
+	if full_store != null and full_store.active:
+		full_store.diagnostics_label.text = diagnostics.text if diagnostics_visible else ""
 	diagnostics.text = "GPU: %s\nRenderer: %s | FPS: %d\nViewport: %d x %d | Window: %s\n%s" % [
 		RenderingServer.get_video_adapter_name(),
 		RenderingServer.get_current_rendering_method(),
 		Engine.get_frames_per_second(),
 		int(viewport_size.x), int(viewport_size.y),
 		str(DisplayServer.window_get_size()), last_input]
+	diagnostics.text += "\nGraphics: %s | 3D scale: %d%% | FPS limit: %s" % [
+		str(device_preferences["graphics"]).capitalize(),
+		roundi(get_viewport().scaling_3d_scale * 100.0),
+		"Display default" if Engine.max_fps == 0 else str(Engine.max_fps)]
+	if OS.get_name() == "Android":
+		var bridge = Engine.get_singleton("RetroRentalVault") if Engine.has_singleton("RetroRentalVault") else null
+		diagnostics.text += "\nPlayback bridge: " + _playback_bridge_mode(bridge, "restart").capitalize()
+		diagnostics.text += " | Resume lookup: " + ("Ready" if _native_has_method(bridge, &"previewResume") else "Unavailable")
+	if not last_artwork_summary.is_empty():
+		diagnostics.text += "\n" + last_artwork_summary
 
+
+func _build_plex_interface() -> void:
+	plex = preload("res://scripts/plex_service.gd").new()
+	add_child(plex)
+	plex.message.connect(_plex_message)
+	plex.pin_ready.connect(_plex_pin)
+	plex.servers_ready.connect(_plex_servers)
+	plex.server_connection_failed.connect(_plex_server_connection_failed)
+	plex.connected.connect(_plex_connected)
+	plex.libraries_ready.connect(_libraries_for_store)
+	plex.store_inventory_ready.connect(_store_inventory_ready)
+	plex.store_inventory_preview.connect(_store_inventory_preview)
+	plex.store_inventory_error.connect(_store_inventory_error)
+	plex.store_inventory_progress.connect(_store_inventory_progress)
+	plex.store_children_ready.connect(_store_children_ready)
+	plex.page_ready.connect(_show_page)
+	plex.browse_error.connect(_browse_error)
+	plex.poster_ready.connect(_poster_ready)
+	plex.poster_failed.connect(_poster_failed)
+	plex.restore_started.connect(_restore_started)
+	plex.restore_problem.connect(_restore_problem)
+	var layer := CanvasLayer.new()
+	layer.layer = 2
+	add_child(layer)
+	plex_panel = PanelContainer.new()
+	var plex_background := StyleBoxFlat.new()
+	RetroTheme.paint(plex_background, "bg_color", RetroTheme.NAVY)
+	plex_panel.add_theme_stylebox_override("panel", plex_background)
+	layer.add_child(plex_panel)
+	plex_panel.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	# A muted backdrop sits behind the entire detail page; it never captures input.
+	detail_backdrop = TextureRect.new()
+	detail_backdrop.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	detail_backdrop.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+	detail_backdrop.modulate = Color(0.35, 0.40, 0.50, 0.58)
+	detail_backdrop.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	detail_backdrop.hide()
+	plex_panel.add_child(detail_backdrop)
+	var margins := MarginContainer.new()
+	plex_panel.add_child(margins)
+	for edge in ["left", "top", "right", "bottom"]:
+		margins.add_theme_constant_override("margin_" + edge, 48)
+	var layout := VBoxContainer.new()
+	layout.add_theme_constant_override("separation", 12)
+	margins.add_child(layout)
+	plex_text = Label.new()
+	plex_text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	plex_text.add_theme_font_size_override("font_size", 32)
+	RetroTheme.ink(plex_text, "font_color", RetroTheme.GOLD)
+	layout.add_child(plex_text)
+	loading_bar = ProgressBar.new()
+	loading_bar.custom_minimum_size.y = 26
+	loading_bar.show_percentage = true
+	RetroTheme.progress(loading_bar)
+	loading_bar.visible = false
+	layout.add_child(loading_bar)
+	var scroll := ScrollContainer.new()
+	scroll.follow_focus = true
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	layout.add_child(scroll)
+	plex_list = VBoxContainer.new()
+	plex_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	plex_list.add_theme_constant_override("separation", 8)
+	scroll.add_child(plex_list)
+	var close := Button.new()
+	close.text = "Back"
+	close.custom_minimum_size = Vector2(320, 56)
+	_brand_button(close)
+	close.pressed.connect(_plex_back)
+	layout.add_child(close)
+	_build_download_overlay(layer)
+	plex_panel.visible = false
+
+func _clear_plex_list() -> void:
+	detail_trailer_button = null
+	detail_trailer_notice = null
+	detail_trailer_source = {}
+	playback_status = null
+	playback_requesting = false
+	resume_button = null
+	watch_button = null
+	resume_position = 0
+	resume_preview = {}
+	resume_key = ""
+	resume_kind = ""
+	tv_thumb_queue.clear()
+	tv_thumb_button = null
+	page_preloading = false
+	shelf_queue.clear()
+	shelf_request_id = -1
+	poster_request_id += 1
+	plex.cancel_poster()
+	poster_view = null
+	poster_status = null
+	detail_background_path = ""
+	detail_background_request_id = -1
+	detail_backdrop.hide()
+	detail_backdrop.texture = null
+	for child in plex_list.get_children():
+		plex_list.remove_child(child)
+		child.queue_free()
+
+func _open_plex() -> void:
+	_reset_phase3_navigation()
+	beta_continue_origin = false
+	if full_store_session and not full_sections.is_empty() and not plex.server_url.is_empty():
+		plex_panel.visible = false
+		main_canvas.visible = false
+		_set_original_scene_visible(false)
+		full_request_id = -1
+		full_store.show_catalog(full_sections)
+		_schedule_full_pump()
+		return
+	plex_screen = "connect"
+	plex_panel.visible = true
+	_clear_plex_list()
+	plex.resume_or_signin()
+
+func _close_plex() -> void:
+	_reset_phase3_navigation()
+	beta_continue_origin = false
+	tv_list_key = ""
+	tv_list_stack.clear()
+	tv_list_items.clear()
+	load_phase = ""
+	if download_overlay:
+		download_overlay.hide()
+	if loading_bar:
+		loading_bar.visible = false
+	_cancel_full_workers()
+	full_background.clear()
+	pending_store_update = false
+	pending_sections.clear()
+	pending_items.clear()
+	if full_store != null and full_store.visible:
+		full_store.hide_room()
+	full_store_session = false
+	full_queue.clear()
+	full_request_id = -1
+	page_preloading = false
+	shelf_queue.clear()
+	shelf_request_id = -1
+	plex.cancel()
+	full_store.set_server_name("")
+	plex_panel.visible = false
+	main_canvas.visible = true
+	_set_original_scene_visible(true)
+	(get_node("Camera3D") as Camera3D).current = true
+	connect_button.text = "Connect Plex"
+	connect_button.grab_focus()
+
+func _restore_started() -> void:
+	plex_screen = "connect"
+	plex_panel.visible = true
+	load_phase = "reconnect"
+	_begin_download_stats()
+	plex_text.text = "Reconnecting to Plex…"
+	_refresh_download_overlay()
+
+func _restore_problem(text: String) -> void:
+	load_phase = ""
+	download_overlay.hide()
+	plex_text.text = text
+	_clear_plex_list()
+	_browse_button("Retry saved session", plex.restore_session).grab_focus()
+	_browse_button("Clear saved session and sign in", _clear_and_signin)
+
+func _clear_and_signin() -> void:
+	if not plex.forget_session():
+		_restore_problem("Could not remove the saved session. Please retry.")
+		return
+	full_store.set_server_name("")
+	plex.start()
+
+func _logout() -> void:
+	_reset_phase3_navigation()
+	load_phase = ""
+	if loading_bar:
+		loading_bar.visible = false
+	pending_store_update = false
+	pending_sections.clear()
+	pending_items.clear()
+	if not plex.forget_session():
+		_restore_problem("Could not remove the saved session. Please retry.")
+		return
+	full_store.set_server_name("")
+	_cancel_full_workers()
+	full_background.clear()
+	full_store_session = false
+	full_sections.clear()
+	full_queue.clear()
+	if is_instance_valid(full_logout_button):
+		full_logout_button.visible = false
+	if is_instance_valid(beta_continue_button):
+		beta_continue_button.hide()
+		beta_manage_button.hide()
+	beta_items.clear()
+	beta_neighbors.clear()
+	rental_keys.clear()
+	rental_scope = ""
+	full_store.set_rental_count(0)
+	plex_panel.visible = false
+	connect_button.text = "Connect Plex"
+	main_canvas.show()
+	status.text = "Signed out. Connect Plex to sign in again."
+	connect_button.grab_focus()
+
+func _plex_message(text: String) -> void:
+	plex_text.text = text
+	if text.begins_with("Testing secure connections"):
+		if plex_list.get_child_count() > 0:
+			_clear_plex_list()
+		return
+	if load_phase == "reconnect":
+		if text.begins_with("Restoring") or text.begins_with("Finding") or text.begins_with("Testing"):
+			return
+		load_phase = ""
+		download_overlay.hide()
+	_clear_plex_list()
+	var retry := Button.new()
+	retry.text = "Connect Plex / Retry"
+	retry.custom_minimum_size.y = 56
+	RetroTheme.button(retry, true)
+	retry.pressed.connect(_open_plex)
+	plex_list.add_child(retry)
+	retry.grab_focus()
+
+func _plex_pin(code: String) -> void:
+	load_phase = ""
+	download_overlay.hide()
+	plex_text.text = "On your phone or computer, visit https://plex.tv/link\nEnter this code: " + code + "\nWaiting for authorization…"
+	_clear_plex_list()
+	var cancel := Button.new()
+	cancel.text = "Cancel"
+	cancel.custom_minimum_size.y = 56
+	RetroTheme.button(cancel)
+	cancel.pressed.connect(_close_plex)
+	plex_list.add_child(cancel)
+	cancel.grab_focus()
+
+func _plex_servers(items: Array) -> void:
+	load_phase = ""
+	download_overlay.hide()
+	plex_text.text = "Choose a Plex server:"
+	_clear_plex_list()
+	for i in range(items.size()):
+		var button := Button.new()
+		button.text = str(items[i]["name"])
+		button.custom_minimum_size.y = 56
+		RetroTheme.button(button, i == 0)
+		button.pressed.connect(plex.select_server.bind(i))
+		plex_list.add_child(button)
+		if i == 0:
+			button.grab_focus()
+
+	_browse_button("Refresh server list", _refresh_plex_servers)
+
+func _refresh_plex_servers() -> void:
+	var from_switch := plex_screen == "beta_servers"
+	load_phase = ""
+	download_overlay.hide()
+	plex_text.text = "Refreshing server routes from Plex…"
+	_clear_plex_list()
+	var selection: int = plex.selection_generation + 1
+	var refreshed: bool = await plex.refresh_server_routes()
+	if plex.selection_generation != selection or not plex_panel.visible or plex_screen != ("beta_servers" if from_switch else "connect"):
+		return
+	if from_switch:
+		_show_beta_servers()
+	else:
+		_plex_servers(plex.servers)
+	if not refreshed:
+		plex_text.text = "Couldn't refresh server routes. Your existing connection has not changed."
+	elif plex.servers.is_empty():
+		plex_text.text = "Plex lists no servers for this account."
+
+func _plex_server_connection_failed(reason: String) -> void:
+	if plex_screen == "beta_servers":
+		_show_beta_servers()
+	else:
+		_plex_servers(plex.servers)
+	plex_text.text = reason
+
+func _plex_connected(server_name: String) -> void:
+	full_store.set_server_name(server_name)
+	if plex_screen == "beta_servers":
+		_reset_phase3_navigation()
+		rental_keys.clear()
+		rental_scope = ""
+		full_store.set_rental_count(0)
+		full_store_session = false
+		beta_items.clear()
+		beta_neighbors.clear()
+	_load_libraries()
+
+func _browse_button(text: String, action: Callable, parent: Container = null) -> Button:
+	var button := Button.new()
+	button.text = text
+	button.custom_minimum_size.y = 52
+	button.add_theme_font_size_override("font_size", 22)
+	_brand_button(button)
+	button.pressed.connect(action)
+	if parent == null:
+		parent = plex_list
+	parent.add_child(button)
+	return button
+
+func _load_libraries() -> void:
+	if not ("--smoke-test" in OS.get_cmdline_user_args()):
+		load_phase = "catalog"
+		_begin_download_stats()
+	plex_screen = "libraries_loading"
+	plex_text.text = "Loading movie and TV libraries…"
+	_clear_plex_list()
+	plex.load_libraries()
+
+func _libraries_for_store(items: Array) -> void:
+	if "--smoke-test" in OS.get_cmdline_user_args():
+		_show_libraries(items)
+		return
+	beta_libraries = items.duplicate(true)
+	var config := ConfigFile.new()
+	config.load(BETA_LIBRARY_PATH)
+	var excluded = config.get_value("libraries", _playback_scope(), [])
+	beta_library_filter.clear()
+	for library in items:
+		beta_library_filter[str(library["key"])] = not str(library["key"]) in excluded
+	# Keep an explicit selection even when the server adds a library.
+	var included := items.filter(func(item): return bool(beta_library_filter.get(str(item["key"]), true)))
+	if included.is_empty():
+		_show_libraries(items)
+		return
+	items = included
+	plex_screen = "store_loading"
+	_clear_plex_list()
+	load_phase = "catalog"
+	_begin_download_stats()
+	loading_bar.visible = false
+	plex_text.text = "Loading your Plex libraries and collections…"
+	_browse_button("Cancel", _close_plex).grab_focus()
+	plex.load_store_inventory(items)
+
+func _store_inventory_progress(message: String) -> void:
+	if plex_screen == "store_loading":
+		plex_text.text = message
+
+func _store_inventory_preview(_items: Array) -> void:
+	# Wait for the complete catalog and artwork before opening the store.
+	pass
+
+func _store_inventory_error(message: String) -> void:
+	load_phase = "failed"
+	loading_bar.visible = false
+	_clear_plex_list()
+	plex_text.text = message
+	_browse_button("Retry", _load_libraries).grab_focus()
+	_browse_button("Cancel", _close_plex)
+
+func _store_inventory_ready(items: Array, collections: Array, tv_artwork: Array = []) -> void:
+	if plex_screen != "store_loading":
+		return
+	_index_beta_catalog(items, tv_artwork)
+	_sync_rental_scope()
+	full_sections = preload("res://scripts/store_catalog.gd").new().build(items, collections if device_preferences["departments"] != "genres only" else [])
+	if device_preferences["sort"] != "title":
+		var field := "addedAt" if device_preferences["sort"] == "recent" else "rating"
+		for section in full_sections:
+			section["items"].sort_custom(func(a, b): return float(a.get(field, 0)) > float(b.get(field, 0)))
+	if full_sections.is_empty():
+		load_phase = ""
+		download_overlay.hide()
+		plex_text.text = "No movies or TV shows were found in these libraries."
+		return
+	full_stack.clear()
+	full_queue.clear()
+	full_background.clear()
+	preload_failed.clear()
+	_reset_artwork_retry_stats()
+	fallback_paths.clear()
+	var seen := _select_artwork(items, collections, tv_artwork)
+	plex.artwork_profiles = seen
+	plex.cache.retain_artwork(seen)
+	for path in seen:
+		full_background.append(str(path))
+	preload_total = full_background.size()
+	preload_done = 0
+	load_phase = "artwork"
+	_clear_plex_list()
+	_browse_button("Cancel loading", _close_plex).grab_focus()
+	loading_bar.visible = true
+	_update_loading_progress()
+	_schedule_full_pump()
+
+func _update_loading_progress() -> void:
+	if load_phase == "artwork":
+		loading_bar.value = 100.0 * float(preload_done) / float(preload_total) if preload_total > 0 else 100.0
+		plex_text.text = "Loading artwork… " + str(preload_done) + " / " + str(preload_total)
+	elif load_phase == "display":
+		loading_bar.value = 100.0 * float(display_done) / float(display_total) if display_total > 0 else 0.0
+		plex_text.text = "Preparing your rental store… %d / %d shelf covers" % [display_done, display_total]
+
+func _loading_failed() -> void:
+	load_phase = "failed"
+	download_overlay.hide()
+	loading_bar.visible = false
+	_clear_plex_list()
+	_save_artwork_summary("Artwork incomplete")
+	plex_text.text = "%d artwork assets remain unavailable.\n%s\n%s" % [preload_failed.size(), _artwork_failure_summary(6), _cache_report_text()]
+	_browse_button("Retry failed artwork", _retry_failed_artwork).grab_focus()
+	_browse_button("Enter with missing-cover placeholders", _enter_with_fallback)
+	_browse_button("Cancel", _close_plex)
+
+func _retry_failed_artwork() -> void:
+	_cancel_full_workers()
+	_begin_download_stats()
+	full_queue.clear()
+	full_background.clear()
+	for path in preload_failed:
+		full_background.append(path)
+	preload_total = full_background.size()
+	preload_done = 0
+	preload_failed.clear()
+	_reset_artwork_retry_stats()
+	load_phase = "artwork"
+	_clear_plex_list()
+	_browse_button("Cancel loading", _close_plex).grab_focus()
+	loading_bar.visible = true
+	_update_loading_progress()
+	_schedule_full_pump()
+
+func _enter_with_fallback() -> void:
+	for path in preload_failed:
+		fallback_paths[path] = true
+	preload_failed.clear()
+	load_phase = "building"
+	_prepare_store_display.call_deferred()
+
+func _prepare_store_display() -> void:
+	if load_phase != "building":
+		return
+	_clear_plex_list()
+	_browse_button("Cancel loading", _close_plex).grab_focus()
+	loading_bar.visible = true
+	load_phase = "display"
+	display_total = 0
+	display_done = 0
+	display_geometry_ready = false
+	_update_loading_progress()
+	if not ("--smoke-test" in OS.get_cmdline_user_args()):
+		_refresh_download_overlay()
+		await get_tree().process_frame
+		await get_tree().process_frame
+		if load_phase != "display":
+			return
+	full_queue.clear()
+	full_background.clear()
+	full_request_id = -1
+	full_store_session = true
+	main_canvas.visible = false
+	_set_original_scene_visible(false)
+	full_store.indexing_note = ""
+	full_store.interaction_enabled = false
+	full_store.show_catalog(full_sections)
+	display_total = full_queue.size()
+	display_geometry_ready = true
+	_update_loading_progress()
+	_schedule_full_pump()
+
+func _check_loading_complete() -> void:
+	if load_phase not in ["artwork", "display"] or not full_queue.is_empty() or not full_background.is_empty() or not retry_queue.is_empty():
+		return
+	if load_phase == "display" and not display_geometry_ready:
+		return
+	for job in full_worker_jobs:
+		if not job.is_empty():
+			return
+	if not preload_failed.is_empty():
+		_loading_failed()
+		return
+	if load_phase == "artwork":
+		_save_artwork_summary("Artwork ready")
+		load_phase = "building"
+		plex_text.text = "Artwork ready. Building your rental store…"
+		if not ("--smoke-test" in OS.get_cmdline_user_args()):
+			_prepare_store_display.call_deferred()
+	else:
+		_save_artwork_summary("Store ready")
+		load_phase = ""
+		loading_bar.visible = false
+		_clear_plex_list()
+		plex_screen = "store_active"
+		download_overlay.hide()
+		full_store.interaction_enabled = true
+		plex_panel.visible = false
+		get_viewport().gui_release_focus()
+
+func _apply_store_inventory() -> void:
+	# Retained for compatibility with older navigation state.
+	pending_store_update = false
+
+func _show_libraries(items: Array) -> void:
+	load_phase = ""
+	download_overlay.hide()
+	plex_screen = "libraries"
+	_clear_plex_list()
+	plex_text.text = "Choose a movie or TV library:"
+	if not plex.storage_warning.is_empty():
+		plex_text.text += "\n" + plex.storage_warning
+	_browse_button("Refresh library and artwork cache", _refresh_library).grab_focus()
+	_browse_button("Log out", _logout)
+	if items.is_empty():
+		plex_text.text = "No movie or TV libraries were found."
+		_browse_button("Retry", _load_libraries).grab_focus()
+		return
+	for item in items:
+		var button := _browse_button(str(item["title"]) + ("  •  Movies" if item["type"] == "movie" else "  •  TV"), _choose_library.bind(str(item["key"]), str(item["title"]), str(item["type"])))
+
+func _refresh_library() -> void:
+	plex.refresh_cache()
+	_load_libraries()
+
+func _choose_library(key: String, title: String, library_type: String = "") -> void:
+	current_library_type = library_type
+	current_sort = ""
+	current_library = key
+	current_title = title
+	browse_children = false
+	browse_stack.clear()
+	_load_page(0)
+
+func _load_page(offset: int) -> void:
+	plex_screen = "page_loading"
+	current_offset = offset
+	plex_text.text = "Loading " + current_title + "…"
+	_clear_plex_list()
+	plex.load_page(current_library, current_offset, browse_children, current_sort)
+
+func _show_page(items: Array, offset: int, total: int) -> void:
+	plex_screen = "page"
+	current_offset = offset
+	page_items = items
+	page_total = total
+	_render_page()
+
+func _choose_sort(sort_key: String) -> void:
+	current_sort = sort_key
+	_load_page(0)
+
+func _render_page() -> void:
+	plex_screen = "page"
+	_clear_plex_list()
+	var end := current_offset + page_items.size()
+	var sort_label := "Recently added" if current_sort == "addedAt:desc" else ("Newest releases" if current_sort == "originallyAvailableAt:desc" else "")
+	plex_text.text = current_title + ("  •  " + sort_label if not sort_label.is_empty() and not browse_children else "") + "  •  " + (str(current_offset + 1) + "–" + str(end) + (" of " + str(page_total) if page_total >= 0 else "") if not page_items.is_empty() else "No titles on this page")
+	if not page_items.is_empty() and not browse_children:
+		_browse_button("Enter the 3D store", _open_store).grab_focus()
+	if current_library_type == "movie" and not browse_children:
+		_browse_button("All movies", _choose_sort.bind(""))
+		_browse_button("Recently added", _choose_sort.bind("addedAt:desc"))
+		_browse_button("Newest releases", _choose_sort.bind("originallyAvailableAt:desc"))
+	for item in page_items:
+		if not item is Dictionary:
+			continue
+		var year := _format_year(item.get("year", null))
+		var label := str(item.get("title", "Untitled"))
+		if year != "Unknown":
+			label += " (" + year + ")"
+		if str(item.get("type", "")) in ["movie", "episode"]:
+			label += "  •  " + _watch_status(item)
+		var button := _tv_thumbnail_row(label, item, _show_details.bind(item)) if browse_children else _browse_button(label, _show_details.bind(item))
+		if plex_list.get_child_count() == 1:
+			button.grab_focus()
+	if current_offset > 0:
+		var previous := _browse_button("← Previous page", _load_page.bind(maxi(0, current_offset - plex.PAGE_SIZE)))
+		if plex_list.get_child_count() == 1:
+			previous.grab_focus()
+	if (page_total < 0 and page_items.size() == plex.PAGE_SIZE) or (page_total >= 0 and end < page_total and not page_items.is_empty()):
+		var next := _browse_button("Next page →", _load_page.bind(end))
+		if plex_list.get_child_count() == 1:
+			next.grab_focus()
+	if plex_list.get_child_count() == 0:
+		_browse_button("Back to libraries", _load_libraries).grab_focus()
+	if not browse_children:
+		_start_page_preload()
+	else:
+		_next_tv_thumb.call_deferred()
+
+func _show_details(item: Dictionary, from_store: bool = false) -> void:
+	plex_screen = "store_detail" if from_store else "detail"
+	_clear_plex_list()
+	var genres := PackedStringArray()
+	var values = item.get("Genre", [])
+	if values is Array:
+		for genre in values:
+			if genre is Dictionary and genre.has("tag"):
+				genres.append(str(genre["tag"]))
+	var year := _format_year(item.get("year", null))
+	var kind := str(item.get("type", ""))
+	var key := _plex_rating_key(item.get("ratingKey", ""))
+	plex_text.text = str(item.get("title", "Untitled")) + ("  •  " + year if year != "Unknown" else "")
+	var back_button: Button
+	if beta_continue_origin:
+		back_button = _browse_button("Back to Continue Watching", _show_continue_watching)
+	elif not phase3_entry.is_empty() and tv_list_key.is_empty():
+		back_button = _browse_button("Back to " + ("checkout" if phase3_section == "checkout" else "directory"), _phase3_render)
+	elif from_store:
+		back_button = _browse_button("Back to episodes" if not tv_list_key.is_empty() else "Back to shelf", _render_tv_list if not tv_list_key.is_empty() else _return_store)
+	else:
+		back_button = _browse_button("Back to titles", _render_page)
+	back_button.grab_focus()
+	# A compact, responsive two-column title card puts the artwork alongside the
+	# primary action and synopsis rather than making users scroll past the cover.
+	var card := PanelContainer.new()
+	var card_style := StyleBoxFlat.new()
+	RetroTheme.paint(card_style, "bg_color", Color(0.055, 0.09, 0.16, 0.86))
+	RetroTheme.paint(card_style, "border_color", Color("41618c"))
+	card_style.set_border_width_all(1)
+	card_style.set_corner_radius_all(14)
+	card_style.content_margin_left = 20
+	card_style.content_margin_right = 20
+	card_style.content_margin_top = 20
+	card_style.content_margin_bottom = 20
+	card.add_theme_stylebox_override("panel", card_style)
+	plex_list.add_child(card)
+	var columns := HBoxContainer.new()
+	columns.add_theme_constant_override("separation", 24)
+	card.add_child(columns)
+	var artwork := VBoxContainer.new()
+	artwork.add_theme_constant_override("separation", 8)
+	columns.add_child(artwork)
+	poster_view = TextureRect.new()
+	poster_view.custom_minimum_size = Vector2(260, 148) if kind == "episode" else Vector2(214, 316)
+	poster_view.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	poster_view.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	artwork.add_child(poster_view)
+	var placeholder := Image.create(2, 2, false, Image.FORMAT_RGB8)
+	placeholder.fill(RetroTheme.color(Color("244a80")))
+	poster_view.texture = ImageTexture.create_from_image(placeholder)
+	poster_status = Label.new()
+	poster_status.text = "Cover unavailable"
+	poster_status.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	poster_status.add_theme_color_override("font_color", Color("a9bbd1"))
+	artwork.add_child(poster_status)
+	var content := VBoxContainer.new()
+	content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	content.add_theme_constant_override("separation", 12)
+	columns.add_child(content)
+	var properties := PackedStringArray()
+	if not kind.is_empty():
+		properties.append(kind.capitalize())
+	if kind in ["movie", "episode"]:
+		properties.append(_watch_status(item))
+	var certificate := str(item.get("contentRating", ""))
+	if not certificate.is_empty():
+		properties.append(certificate)
+	var duration = item.get("duration", 0)
+	if duration is int or duration is float:
+		var minutes := int(float(duration) / 60000.0)
+		if minutes > 0:
+			properties.append("%dh %02dm" % [minutes / 60, minutes % 60] if minutes >= 60 else "%d min" % minutes)
+	var metadata := Label.new()
+	metadata.text = "  •  ".join(properties)
+	metadata.visible = not properties.is_empty()
+	metadata.add_theme_font_size_override("font_size", 22)
+	RetroTheme.ink(metadata, "font_color", RetroTheme.GOLD)
+	content.add_child(metadata)
+	if not genres.is_empty():
+		var genre_line := Label.new()
+		genre_line.text = "  •  ".join(genres)
+		genre_line.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		genre_line.add_theme_font_size_override("font_size", 18)
+		genre_line.add_theme_color_override("font_color", Color("a9bbd1"))
+		content.add_child(genre_line)
+	var primary: Button
+	if kind in ["movie", "episode"] and key.is_valid_int():
+		resume_button = _browse_button("Resume playback", _play_selected_media.bind(key, "resume"), content)
+		watch_button = _browse_button("Watch movie" if kind == "movie" else "Watch episode", _play_selected_media.bind(key, "restart"), content)
+		primary = watch_button
+		playback_status = Label.new()
+		playback_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		content.add_child(playback_status)
+		resume_preview = item.duplicate()
+		resume_key = key
+		resume_kind = kind
+		_update_resume_button()
+		if not resume_button.disabled:
+			primary = resume_button
+		if beta_items.has(key) and not _playback_scope().is_empty():
+			_sync_rental_scope()
+			var rental_button := _browse_button("Remove from rental queue" if rental_keys.has(key) else "Add to rental queue", func(): pass, content)
+			rental_button.pressed.connect(_toggle_rental.bind(key, rental_button, playback_status))
+		resume_button.focus_neighbor_top = resume_button.get_path_to(back_button)
+		resume_button.focus_neighbor_bottom = resume_button.get_path_to(watch_button)
+		if not ("--smoke-test" in OS.get_cmdline_user_args()):
+			_refresh_resume_preview.call_deferred(key, playback_status)
+	elif kind in ["show", "season"] and key.is_valid_int():
+		primary = _browse_button("Browse seasons" if kind == "show" else "Browse episodes", _open_children.bind(key, str(item.get("title", "TV"))), content)
+	if kind in ["movie", "show"] and key.is_valid_int():
+		var trailer_button := _browse_button("Watch Trailer", _play_detail_trailer, content)
+		trailer_button.hide()
+		var trailer_notice := Label.new()
+		trailer_notice.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		trailer_notice.hide()
+		content.add_child(trailer_notice)
+		detail_trailer_button = trailer_button
+		detail_trailer_notice = trailer_notice
+		if not ("--smoke-test" in OS.get_cmdline_user_args()):
+			_refresh_detail_trailer.call_deferred(key, str(item.get("title", "Untitled")), trailer_button)
+	if is_instance_valid(primary):
+		RetroTheme.button(primary, true)
+		primary.focus_neighbor_top = primary.get_path_to(back_button)
+		back_button.focus_neighbor_bottom = back_button.get_path_to(primary)
+		primary.grab_focus()
+	var details := Label.new()
+	details.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	details.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	details.add_theme_font_size_override("font_size", 22)
+	details.add_theme_color_override("font_color", Color("f2e6cf"))
+	var summary := str(item.get("summary", "")).strip_edges()
+	details.text = summary if not summary.is_empty() else "No summary available."
+	content.add_child(details)
+	# Episode artwork remains thumbnail-only. Movie, series and season screens
+	# can use the existing cached background without changing the preload profile.
+	if kind in ["movie", "show", "season"]:
+		detail_background_path = str(item.get("art", "")).split("?")[0]
+	var poster_path := str(item.get("thumb", "")).split("?")[0]
+	if not ("--smoke-test" in OS.get_cmdline_user_args()):
+		if not poster_path.is_empty():
+			poster_status.text = "Loading cover…"
+			plex.load_poster(poster_path, poster_request_id)
+		else:
+			_next_detail_background.call_deferred(poster_request_id)
+
+func _next_detail_background(previous_request: int) -> void:
+	if previous_request != poster_request_id or plex_screen not in ["detail", "store_detail", "tv_episode"] or detail_background_path.is_empty():
+		return
+	var path := detail_background_path
+	detail_background_path = ""
+	poster_request_id += 1
+	detail_background_request_id = poster_request_id
+	plex.load_poster(path, detail_background_request_id)
+
+func _poster_ready(request_id: int, image: Image) -> void:
+	if request_id == detail_background_request_id and request_id == poster_request_id and plex_screen in ["detail", "store_detail", "tv_episode"]:
+		detail_background_request_id = -1
+		if image != null:
+			detail_backdrop.texture = ImageTexture.create_from_image(image)
+			detail_backdrop.show()
+		return
+	if request_id == poster_request_id and is_instance_valid(tv_thumb_button) and plex_screen in ["tv_list", "page", "continue_watching", "phase3_search", "phase3_checkout"]:
+		if image != null:
+			image.resize(120, 68 if tv_thumb_episode else 180, Image.INTERPOLATE_BILINEAR)
+			tv_thumb_button.icon = ImageTexture.create_from_image(image)
+		tv_thumb_button = null
+		_next_tv_thumb.call_deferred()
+		return
+	if (store_room.active or page_preloading) and request_id == shelf_request_id:
+		if store_room.active:
+			store_room.set_cover(shelf_slot, image)
+		shelf_request_id = -1
+		_next_shelf_poster.call_deferred()
+		return
+	if request_id == poster_request_id and plex_screen in ["detail", "store_detail", "tv_episode"] and is_instance_valid(poster_view) and image != null:
+		poster_view.texture = ImageTexture.create_from_image(image)
+		if is_instance_valid(poster_status):
+			poster_status.visible = false
+		_next_detail_background.call_deferred(request_id)
+
+func _open_children(key: String, title: String) -> void:
+	if full_store_session and (full_store.visible or not phase3_entry.is_empty()):
+		if not tv_list_key.is_empty():
+			tv_list_stack.append({"key": tv_list_key, "title": tv_list_title, "items": tv_list_items.duplicate()})
+		if full_store.visible:
+			full_store.pause_room()
+		full_request_id = -1
+		_load_tv_list(key, title)
+		return
+	if store_room.visible:
+		_hide_store()
+	browse_stack.append({"key": current_library, "title": current_title, "offset": current_offset, "items": page_items, "total": page_total, "children": browse_children})
+	current_library = key
+	current_title = title
+	browse_children = true
+	_load_page(0)
+
+func _back_from_page() -> void:
+	if browse_stack.is_empty():
+		_load_libraries()
+		return
+	var previous: Dictionary = browse_stack.pop_back()
+	current_library = previous["key"]
+	current_title = previous["title"]
+	current_offset = previous["offset"]
+	page_items = previous["items"]
+	page_total = previous["total"]
+	browse_children = previous["children"]
+	_render_page()
+
+func _browse_error(text: String) -> void:
+	if load_phase in ["reconnect", "catalog"]:
+		load_phase = ""
+		download_overlay.hide()
+	if plex_screen == "store_children_loading":
+		_clear_plex_list()
+		plex_text.text = text
+		_browse_button("Retry", _load_tv_list.bind(tv_list_key, tv_list_title)).grab_focus()
+		_browse_button("Back", _tv_list_back)
+		return
+	var failed_screen := plex_screen
+	plex_screen = "error"
+	plex_text.text = text
+	_clear_plex_list()
+	var action: Callable = _load_libraries if failed_screen in ["libraries_loading", "store_loading", "store_children_loading"] else _load_page.bind(current_offset)
+	_browse_button("Retry", action).grab_focus()
+	_browse_button("Back to libraries", _load_libraries)
+
+func _plex_back() -> void:
+	plex.invalidate_browse()
+	if plex_screen in ["phase3_hub", "phase3_search", "phase3_checkout"] or (plex_screen == "continue_watching" and not phase3_entry.is_empty()):
+		_phase3_back()
+		return
+	if plex_screen == "beta_servers":
+		plex.cancel_server_selection()
+		_show_beta_manage()
+		return
+	if plex_screen in ["continue_watching", "beta_manage", "beta_libraries"]:
+		_beta_return_menu()
+		return
+	if beta_continue_origin:
+		_show_continue_watching()
+		return
+	if not phase3_entry.is_empty() and plex_screen in ["store_detail", "detail"] and tv_list_key.is_empty():
+		_phase3_render()
+		return
+	match plex_screen:
+		"tv_episode":
+			_render_tv_list()
+		"tv_list", "store_children_loading":
+			_tv_list_back()
+		"store_detail":
+			_return_store()
+		"detail":
+			_render_page()
+		"page", "page_loading", "error":
+			_back_from_page()
+		_:
+			_close_plex()
+
+
+func _test_cache() -> void:
+	var test_cache = preload("res://scripts/plex_cache.gd").new()
+	test_cache.directory = "user://plex_cache_smoke"
+	test_cache.poster_directory = "user://plex_cache_smoke_posters"
+	test_cache.configure("account-a:server")
+	test_cache.clear_scope()
+	var data := "cache fixture".to_utf8_buffer()
+	test_cache.put_entry("page", "metadata", data)
+	assert(test_cache.get_entry("page", "metadata", 300) == data, "Cache read failed")
+	assert(test_cache.put_entry("poster", "poster", data), "Persistent artwork write failed")
+	var report: Dictionary = test_cache.storage_report()
+	assert(report["metadata"] == data.size(), "Metadata storage measurement failed")
+	assert(report["artwork"] == data.size(), "Artwork storage measurement failed")
+	assert(report["files"] == 2, "Cache file count incorrect")
+	test_cache.configure("account-b:server")
+	assert(test_cache.get_entry("page", "metadata", 300).is_empty(), "Cache scope isolation failed")
+	test_cache.configure("account-a:server")
+	assert(test_cache.get_entry("page", "metadata", -1) == data, "Benchmark cache must retain metadata without expiration")
+	test_cache.put_entry("page", "metadata", data)
+	test_cache.clear_scope()
+	assert(test_cache.get_entry("page", "metadata", 300).is_empty(), "Cache refresh did not clear entry")
+	assert(test_cache.get_entry("poster", "poster", 300).is_empty(), "Refresh did not clear persistent artwork")
+	assert(test_cache.storage_report()["files"] == 0, "Cleared cache still reports files")
+	var selected := _select_artwork([{"type": "movie", "thumb": "/movie", "art": "/background"}], [{"thumb": "/collection", "art": "/unused"}], [{"type": "episode", "thumb": "/episode", "art": "/excluded"}, {"type": "season", "thumb": "/season", "art": "/background"}])
+	assert(selected.size() == 5 and not selected.has("/excluded") and not selected.has("/unused"), "Selective artwork policy failed")
+	test_cache.put_entry("/movie", "poster", data)
+	test_cache.put_entry("/excluded", "poster", data)
+	assert(test_cache.retain_artwork(selected) == 1, "Obsolete artwork pruning failed")
+	assert(test_cache.get_entry("/movie", "poster", 300) == data, "Selected artwork was removed")
+	test_cache.clear_scope()
+	var filtered: Dictionary = plex._sanitize_container({"Metadata": [{"title": "Example", "authToken": "secret", "Genre": [{"tag": "Drama"}]}]})
+	assert(not filtered["Metadata"][0].has("authToken") and filtered["Metadata"][0]["Genre"][0]["tag"] == "Drama", "Metadata sanitization failed")
+
+func _smoke_poster(request_id: int, image: Image) -> void:
+	if request_id == 77 and image != null and image.get_width() == 2 and image.get_height() == 2:
+		smoke_poster_seen = true
+
+func _ensure_full_workers() -> void:
+	var limit := _poster_worker_limit()
+	while full_workers.size() < limit:
+		var index := full_workers.size()
+		var worker = preload("res://scripts/plex_service.gd").new()
+		add_child(worker)
+		worker.client_id = plex.client_id
+		worker.cache = plex.cache
+		worker.poster_ready.connect(_full_worker_ready.bind(index))
+		worker.poster_failed.connect(_full_worker_failed.bind(index))
+		full_workers.append(worker)
+		full_worker_jobs.append({})
+	for worker in full_workers:
+		worker.http_timeout = plex.http_timeout
+		worker.artwork_quality = plex.artwork_quality
+		worker.server_url = plex.server_url
+		worker.server_token = plex.server_token
+		worker.artwork_profiles = plex.artwork_profiles
+
+func _cancel_full_workers() -> void:
+	retry_queue.clear()
+	for i in range(full_workers.size()):
+		full_workers[i].cancel_poster()
+		full_workers[i].server_token = ""
+		full_workers[i].server_url = ""
+		full_worker_jobs[i] = {}
+
+func _full_cover_requested(key: int, item: Dictionary) -> void:
+	var path := str(item.get("thumb", ""))
+	if not path.is_empty() and not fallback_paths.has(path):
+		full_queue.append({"key": key, "path": path})
+		if not ("--smoke-test" in OS.get_cmdline_user_args()):
+			_schedule_full_pump()
+
+func _take_full_poster_request() -> Dictionary:
+	var best_path := ""
+	var best_score := INF
+	var heading: Vector3 = -full_store.camera.global_transform.basis.z
+	for i in range(full_queue.size() - 1, -1, -1):
+		var entry: Dictionary = full_queue[i]
+		var key := int(entry["key"])
+		if not full_store.pool_keys.has(key):
+			full_queue.remove_at(i)
+			continue
+		var bay: int = key / full_store.SLOTS_PER_BAY
+		var slot: int = key % full_store.SLOTS_PER_BAY
+		if bay < 0 or bay >= full_store.bays.size():
+			full_queue.remove_at(i)
+			continue
+		var position: Vector3 = full_store._case_position(bay, slot)
+		var delta: Vector3 = position - full_store.camera.position
+		var distance: float = delta.length()
+		var facing: float = heading.dot(delta.normalized()) if distance > 0.01 else 1.0
+		var score: float = distance + (1.0 - facing) * 20.0
+		if score < best_score:
+			best_score = score
+			best_path = str(entry["path"])
+	if not best_path.is_empty():
+		var path := best_path
+		var keys: Array[int] = []
+		for i in range(full_queue.size() - 1, -1, -1):
+			if str(full_queue[i]["path"]) == path:
+				var key := int(full_queue[i]["key"])
+				if full_store.pool_keys.has(key):
+					keys.append(key)
+				full_queue.remove_at(i)
+		return {"path": path, "keys": keys}
+	if not full_background.is_empty():
+		return {"path": full_background.pop_back(), "keys": []}
+	return {}
+
+func _test_artwork_retries() -> void:
+	_reset_artwork_retry_stats()
+	load_phase = "artwork"
+	preload_total = 2
+	preload_done = 0
+	preload_failed.clear()
+	var timeout_failure: Dictionary = plex._poster_http_failure(HTTPRequest.RESULT_TIMEOUT, 0)
+	assert(timeout_failure["kind"] == "Request timeout" and timeout_failure["retryable"], "Timeout classification failed")
+	assert(plex._poster_http_failure(HTTPRequest.RESULT_SUCCESS, 429)["retryable"], "Rate limiting must be retryable")
+	assert(plex._poster_http_failure(HTTPRequest.RESULT_SUCCESS, 503)["pressure"], "Server congestion must reduce concurrency")
+	assert(not plex._poster_http_failure(HTTPRequest.RESULT_SUCCESS, 404)["retryable"], "Permanent HTTP errors must not retry")
+	var request := {"path": "/library/metadata/1/thumb", "keys": [3, 5]}
+	var now := 10000
+	for delay in POSTER_RETRY_DELAYS_MS.slice(0, 3):
+		_handle_artwork_failure(request, timeout_failure, now)
+		assert(preload_done == 0 and preload_failed.is_empty(), "A retry must not count as a completed or failed asset")
+		_check_loading_complete()
+		assert(load_phase == "artwork", "Store advanced while a retry was pending")
+		assert(_take_ready_retry(now + int(delay) - 1).is_empty(), "Retry dispatched before its backoff")
+		now += int(delay)
+		request = _take_ready_retry(now)
+		assert(not request.is_empty() and request["keys"] == [3, 5], "Retry lost the original shelf keys")
+	assert(retry_attempts == 3 and artwork_concurrency == int(FULL_POSTER_CONCURRENCY * 0.8), "Retry budget or adaptive reduction failed")
+	_handle_artwork_failure(request, timeout_failure, now)
+	assert(preload_done == 1 and preload_failed.size() == 1 and retry_queue.is_empty(), "Exhausted retry did not become terminal exactly once")
+	var permanent: Dictionary = plex._poster_http_failure(HTTPRequest.RESULT_SUCCESS, 404)
+	_handle_artwork_failure({"path": "missing", "keys": []}, permanent, now)
+	assert(preload_done == 2 and preload_failed.size() == 2 and retry_queue.is_empty(), "Permanent error was retried")
+	now += PRESSURE_WINDOW_MS
+	for _i in range(RECOVERY_SUCCESS_COUNT):
+		_record_network_success(now)
+	assert(artwork_concurrency == int(FULL_POSTER_CONCURRENCY * 0.8) + 5, "Stable downloads did not restore capacity")
+	for burst in range(12):
+		now += PRESSURE_WINDOW_MS
+		for _i in range(3):
+			_record_pressure(now)
+	assert(artwork_concurrency == MIN_POSTER_CONCURRENCY, "Adaptive worker floor was not preserved")
+	_ensure_full_workers()
+	assert(full_workers.size() >= MIN_POSTER_CONCURRENCY, "Worker pool failed to allocate")
+	# Deliver one retried success through the actual worker callback, then
+	# cancel a pending retry to verify it cannot revive a closed session.
+	preload_done = 0
+	preload_failed.clear()
+	full_worker_jobs[0] = {"path": "recovered", "keys": [], "id": 777, "attempt": 1}
+	full_workers[0].last_poster_from_cache = true
+	_full_worker_ready(777, Image.create(2, 2, false, Image.FORMAT_RGBA8), 0)
+	assert(preload_done == 1 and retry_recovered == 1 and retry_queue.is_empty(), "Recovered asset was not counted exactly once")
+	_full_worker_ready(777, Image.create(2, 2, false, Image.FORMAT_RGBA8), 0)
+	assert(preload_done == 1, "Stale worker completion changed progress")
+	_handle_artwork_failure({"path": "cancelled", "keys": []}, timeout_failure, now)
+	_cancel_full_workers()
+	assert(retry_queue.is_empty() and _full_active_count() == 0, "Cancellation left retry work active")
+	load_phase = "display"
+	assert(_poster_worker_limit() == DISPLAY_POSTER_CONCURRENCY, "Display concurrency changed")
+	display_geometry_ready = false
+	_check_loading_complete()
+	assert(load_phase == "display", "Store opened before geometry was ready")
+	load_phase = ""
+	assert(_poster_worker_limit() == BACKGROUND_POSTER_CONCURRENCY, "Background concurrency changed")
+	_reset_artwork_retry_stats()
+	preload_failed.clear()
+	preload_total = 0
+	preload_done = 0
+	print("RETRO_RENTAL_ARTWORK_RETRY_OK")
+
+func _reset_artwork_retry_stats() -> void:
+	artwork_concurrency = int(device_preferences["download_workers"])
+	retry_queue.clear()
+	pressure_failures.clear()
+	last_pressure_tick = -PRESSURE_WINDOW_MS
+	last_limit_change = -PRESSURE_WINDOW_MS
+	network_success_streak = 0
+	retry_attempts = 0
+	retry_recovered = 0
+	artwork_failure_counts.clear()
+	last_artwork_summary = ""
+
+func _artwork_failure_summary(max_kinds: int = 3) -> String:
+	var kinds := artwork_failure_counts.keys()
+	kinds.sort_custom(func(a, b): return int(artwork_failure_counts[a]) > int(artwork_failure_counts[b]))
+	var parts: PackedStringArray = []
+	for kind in kinds.slice(0, max_kinds):
+		parts.append("%s: %d" % [kind, artwork_failure_counts[kind]])
+	if kinds.size() > max_kinds:
+		parts.append("+%d other types" % (kinds.size() - max_kinds))
+	return " · ".join(parts)
+
+func _save_artwork_summary(label: String) -> void:
+	last_artwork_summary = "%s | Retries: %d | Recovered: %d | Unresolved: %d" % [label, retry_attempts, retry_recovered, preload_failed.size() + fallback_paths.size()]
+	if not artwork_failure_counts.is_empty():
+		last_artwork_summary += "\n" + _artwork_failure_summary(3)
+	print("Retro Rental: ", last_artwork_summary, " (artwork worker limit: ", artwork_concurrency, ")")
+
+func _record_pressure(now: int) -> void:
+	last_pressure_tick = now
+	network_success_streak = 0
+	while not pressure_failures.is_empty() and now - pressure_failures[0] > PRESSURE_WINDOW_MS:
+		pressure_failures.pop_front()
+	pressure_failures.append(now)
+	# Reduce by 20% on a burst; let existing requests finish without cancelling.
+	if pressure_failures.size() >= 3 and now - last_limit_change >= 2000:
+		var new_limit := maxi(MIN_POSTER_CONCURRENCY, int(float(artwork_concurrency) * 0.8))
+		if new_limit < artwork_concurrency:
+			artwork_concurrency = new_limit
+			last_limit_change = now
+			print("Retro Rental artwork worker limit reduced to ", artwork_concurrency)
+		pressure_failures.clear()
+
+func _record_network_success(now: int) -> void:
+	if artwork_concurrency >= int(device_preferences["download_workers"]):
+		return
+	network_success_streak += 1
+	if network_success_streak >= RECOVERY_SUCCESS_COUNT and now - last_pressure_tick >= PRESSURE_WINDOW_MS and now - last_limit_change >= PRESSURE_WINDOW_MS:
+		artwork_concurrency = mini(int(device_preferences["download_workers"]), artwork_concurrency + 5)
+		network_success_streak = 0
+		last_limit_change = now
+		print("Retro Rental artwork worker limit restored to ", artwork_concurrency)
+
+func _handle_artwork_failure(request: Dictionary, failure: Dictionary, now: int) -> void:
+	var kind := str(failure.get("kind", "Unknown artwork failure"))
+	artwork_failure_counts[kind] = int(artwork_failure_counts.get(kind, 0)) + 1
+	if load_phase == "artwork" and bool(failure.get("pressure", false)):
+		_record_pressure(now)
+	var attempt := int(request.get("attempt", 0))
+	if bool(failure.get("retryable", false)) and attempt < int(device_preferences["retries"]):
+		request["attempt"] = attempt + 1
+		request["due_ms"] = now + POSTER_RETRY_DELAYS_MS[attempt]
+		retry_queue.append(request)
+		return
+	var path := str(request["path"])
+	if not preload_failed.has(path):
+		preload_failed.append(path)
+	if load_phase == "artwork":
+		preload_done += 1
+	elif load_phase == "display":
+		display_done += request["keys"].size()
+	_update_loading_progress()
+
+func _take_ready_retry(now: int) -> Dictionary:
+	for i in range(retry_queue.size()):
+		if int(retry_queue[i]["due_ms"]) <= now:
+			var request: Dictionary = retry_queue[i]
+			retry_queue.remove_at(i)
+			retry_attempts += 1
+			return request
+	return {}
+
+func _full_active_count() -> int:
+	var count := 0
+	for job in full_worker_jobs:
+		if not job.is_empty():
+			count += 1
+	return count
+
+func _schedule_full_pump() -> void:
+	if full_pump_scheduled:
+		return
+	full_pump_scheduled = true
+	_full_next_poster.call_deferred()
+
+func _full_next_poster() -> void:
+	full_pump_scheduled = false
+	if not full_store.active and load_phase != "artwork":
+		return
+	if load_phase == "display" and not display_geometry_ready:
+		return
+	if load_phase in ["failed", "building"]:
+		return
+	if full_queue.is_empty() and full_background.is_empty() and retry_queue.is_empty():
+		_check_loading_complete()
+		return
+	_ensure_full_workers()
+	# Count all occupied workers. An adaptive reduction must not start extra
+	# requests just because an earlier-index worker is free.
+	for i in range(full_workers.size()):
+		if _full_active_count() >= _poster_worker_limit():
+			return
+		if not full_worker_jobs[i].is_empty():
+			continue
+		var request := _take_ready_retry(Time.get_ticks_msec())
+		if request.is_empty():
+			request = _take_full_poster_request()
+		if request.is_empty():
+			_check_loading_complete()
+			return
+		poster_request_id += 1
+		request["id"] = poster_request_id
+		full_worker_jobs[i] = request
+		full_workers[i].load_poster(str(request["path"]), poster_request_id)
+
+func _full_worker_ready(request_id: int, image: Image, index: int) -> void:
+	if index < 0 or index >= full_worker_jobs.size():
+		return
+	var request: Dictionary = full_worker_jobs[index]
+	if request.is_empty() or int(request["id"]) != request_id:
+		return
+	full_worker_jobs[index] = {}
+	if full_store.active:
+		for key in request["keys"]:
+			full_store.set_cover(key, image)
+	if load_phase in ["artwork", "display"] and int(request.get("attempt", 0)) > 0:
+		retry_recovered += 1
+	if load_phase == "artwork":
+		if not full_workers[index].last_poster_from_cache:
+			_record_network_success(Time.get_ticks_msec())
+		preload_done += 1
+		_update_loading_progress()
+	elif load_phase == "display":
+		display_done += request["keys"].size()
+		_update_loading_progress()
+	_schedule_full_pump()
+
+func _full_worker_failed(request_id: int, index: int) -> void:
+	if index < 0 or index >= full_worker_jobs.size():
+		return
+	var request: Dictionary = full_worker_jobs[index]
+	if request.is_empty() or int(request["id"]) != request_id:
+		return
+	full_worker_jobs[index] = {}
+	if load_phase in ["artwork", "display"]:
+		_handle_artwork_failure(request, full_workers[index].last_poster_failure, Time.get_ticks_msec())
+	_schedule_full_pump()
+
+func _full_inspect(item: Dictionary) -> void:
+	_reset_phase3_navigation()
+	beta_continue_origin = false
+	_cancel_full_workers()
+	full_store.pause_room()
+	full_request_id = -1
+	plex_panel.visible = true
+	_show_details(item, true)
+
+func _load_tv_list(key: String, title: String) -> void:
+	tv_list_key = key
+	tv_list_title = title
+	tv_list_items = []
+	plex_screen = "store_children_loading"
+	plex_text.text = "Loading " + title + "…"
+	_clear_plex_list()
+	_browse_button("Back", _tv_list_back).grab_focus()
+	plex.load_store_children(key, title)
+
+
+func _store_children_ready(items: Array, title: String) -> void:
+	if plex_screen != "store_children_loading":
+		return
+	tv_list_items = items
+	tv_list_title = title
+	_render_tv_list()
+
+
+func _render_tv_list() -> void:
+	plex_screen = "tv_list"
+	_clear_plex_list()
+	plex_text.text = tv_list_title + "  •  " + str(tv_list_items.size()) + " titles"
+	_browse_button("Back", _tv_list_back).grab_focus()
+	for item in tv_list_items:
+		if not item is Dictionary:
+			continue
+		var kind := str(item.get("type", ""))
+		var key := str(item.get("ratingKey", ""))
+		var title := str(item.get("title", "Untitled"))
+		if kind == "episode":
+			title = "Episode " + str(item.get("index", "")) + "  •  " + title + "  •  " + _watch_status(item)
+		if kind in ["show", "season"] and key.is_valid_int():
+			_tv_thumbnail_row(title, item, _open_children.bind(key, title))
+		else:
+			_tv_thumbnail_row(title, item, _show_tv_episode.bind(item))
+	_next_tv_thumb.call_deferred()
+	if tv_list_items.is_empty():
+		plex_text.text += "\nNo seasons or episodes found."
+
+
+func _show_tv_episode(item: Dictionary) -> void:
+	_show_details(item, true)
+	plex_screen = "tv_episode"
+
+
+func _tv_list_back() -> void:
+	plex.invalidate_browse()
+	if not tv_list_stack.is_empty():
+		var previous: Dictionary = tv_list_stack.pop_back()
+		tv_list_key = previous["key"]
+		tv_list_title = previous["title"]
+		tv_list_items = previous["items"]
+		_render_tv_list()
+	else:
+		tv_list_key = ""
+		tv_list_items.clear()
+		if not phase3_entry.is_empty():
+			_phase3_render()
+		else:
+			_return_store()
+
+
+func _full_exit() -> void:
+	_cancel_full_workers()
+	plex.cancel_poster()
+	full_request_id = -1
+	plex_panel.visible = false
+	if not full_stack.is_empty():
+		var previous: Dictionary = full_stack.pop_back()
+		full_sections = previous["sections"]
+		full_store.show_catalog(full_sections)
+		full_store.camera.position = previous["position"]
+		full_store.camera.rotation = previous["rotation"]
+		full_store.pool_start = -1
+		full_store.nearby_bays.clear()
+		full_store._refresh_window()
+		full_store._update_info()
+		_schedule_full_pump()
+		return
+	full_store.hide_room()
+	full_queue.clear()
+	full_background.clear()
+	if int(device_preferences["cache_budget_mb"]) > 0:
+		plex.cache.trim_artwork(int(device_preferences["cache_budget_mb"]) * 1048576)
+	if not is_instance_valid(full_logout_button):
+		full_logout_button = _button("Log out of Plex", _logout)
+	full_logout_button.visible = true
+	if not is_instance_valid(beta_continue_button):
+		beta_continue_button = _button("Browse library & rentals", _open_phase3_menu)
+		beta_manage_button = _button("Manage Plex & storage", _show_beta_manage)
+		menu.move_child(beta_continue_button, 1)
+		menu.move_child(beta_manage_button, 2)
+	beta_continue_button.show()
+	beta_manage_button.show()
+	_set_original_scene_visible(true)
+	main_canvas.visible = true
+	(get_node("Camera3D") as Camera3D).current = true
+	connect_button.text = "Return to store"
+	status.text = "Your store is ready."
+	connect_button.grab_focus()
+
+func _build_store() -> void:
+	full_store = preload("res://scripts/full_store.gd").new()
+	add_child(full_store)
+	full_store.cover_requested.connect(_full_cover_requested)
+	full_store.inspect_requested.connect(_full_inspect)
+	full_store.station_requested.connect(_open_store_station)
+	full_store.exit_requested.connect(_full_exit)
+	full_store.settings_requested.connect(_open_settings)
+	store_room = preload("res://scripts/store_shelf.gd").new()
+	add_child(store_room)
+	store_room.inspect_requested.connect(_store_inspect)
+	store_room.exit_requested.connect(_store_exit)
+	store_room.settings_requested.connect(_open_settings)
+
+func _set_original_scene_visible(value: bool) -> void:
+	for child in get_children():
+		if child is MeshInstance3D or child is Label3D or child is Sprite3D or child is DirectionalLight3D:
+			child.visible = value
+
+func _open_store() -> void:
+	if page_items.is_empty():
+		return
+	_clear_plex_list()
+	plex_panel.visible = false
+	main_canvas.visible = false
+	_set_original_scene_visible(false)
+	get_viewport().gui_release_focus()
+	store_room.show_room(page_items)
+	_start_shelf_posters()
+
+func _start_page_preload() -> void:
+	page_preloading = true
+	shelf_queue.clear()
+	shelf_request_id = -1
+	for i in range(mini(page_items.size(), 40)):
+		if page_items[i] is Dictionary and not str(page_items[i].get("thumb", "")).is_empty():
+			shelf_queue.append(i)
+	if not ("--smoke-test" in OS.get_cmdline_user_args()):
+		_next_shelf_poster()
+
+func _start_shelf_posters() -> void:
+	shelf_queue.clear()
+	shelf_request_id = -1
+	for i in range(mini(page_items.size(), 40)):
+		if page_items[i] is Dictionary and not str(page_items[i].get("thumb", "")).is_empty() and (store_room.cover_meshes[i].material_override as StandardMaterial3D).albedo_texture == null:
+			shelf_queue.append(i)
+	if not ("--smoke-test" in OS.get_cmdline_user_args()):
+		_next_shelf_poster()
+
+func _next_shelf_poster() -> void:
+	if (not store_room.active and not page_preloading) or shelf_request_id != -1 or shelf_queue.is_empty():
+		return
+	shelf_slot = shelf_queue.pop_front()
+	poster_request_id += 1
+	shelf_request_id = poster_request_id
+	plex.load_poster(str(page_items[shelf_slot].get("thumb", "")), shelf_request_id)
+
+func _poster_failed(request_id: int) -> void:
+	if request_id == detail_background_request_id:
+		detail_background_request_id = -1
+		return
+	if request_id == poster_request_id and plex_screen in ["detail", "store_detail", "tv_episode"] and is_instance_valid(poster_status):
+		poster_status.text = "Cover unavailable"
+		_next_detail_background.call_deferred(request_id)
+		return
+	if request_id == poster_request_id and is_instance_valid(tv_thumb_button):
+		tv_thumb_button = null
+		_next_tv_thumb.call_deferred()
+		return
+	if (store_room.active or page_preloading) and request_id == shelf_request_id:
+		shelf_request_id = -1
+		_next_shelf_poster.call_deferred()
+
+func _store_inspect(index: int) -> void:
+	if index < 0 or index >= page_items.size() or not page_items[index] is Dictionary:
+		return
+	store_room.pause_room()
+	shelf_request_id = -1
+	shelf_queue.clear()
+	plex_panel.visible = true
+	_show_details(page_items[index], true)
+
+func _return_store() -> void:
+	_clear_plex_list()
+	if full_store_session and full_store.visible:
+		plex_panel.visible = false
+		get_viewport().gui_release_focus()
+		full_request_id = -1
+		full_store.resume_room()
+		_schedule_full_pump()
+		return
+	plex_panel.visible = false
+	get_viewport().gui_release_focus()
+	store_room.resume_room()
+	_start_shelf_posters()
+
+func _hide_store() -> void:
+	shelf_request_id = -1
+	shelf_queue.clear()
+	plex.cancel_poster()
+	store_room.hide_room()
+	_set_original_scene_visible(true)
+	main_canvas.visible = true
+	(get_node("Camera3D") as Camera3D).current = true
+
+func _store_exit() -> void:
+	_hide_store()
+	plex_panel.visible = true
+	_render_page()
+
+func _format_year(value) -> String:
+	if value == null:
+		return "Unknown"
+	if value is int or value is float:
+		return str(int(value)) if int(value) > 0 else "Unknown"
+	var year := str(value).strip_edges()
+	if year.is_valid_float() and float(year) > 0.0:
+		return str(int(float(year)))
+	return "Unknown"
+
+func _cache_report_text() -> String:
+	var report: Dictionary = plex.cache.storage_report()
+	var metadata: int = report.get("metadata", 0)
+	var artwork: int = report.get("artwork", 0)
+	return "Total cache: %s (%d bytes)\nArtwork: %s | Metadata: %s | Files: %d" % [String.humanize_size(metadata + artwork), metadata + artwork, String.humanize_size(artwork), String.humanize_size(metadata), int(report.get("files", 0))] + _artwork_profile_report()
+
+func _select_artwork(items: Array, collections: Array, tv_artwork: Array) -> Dictionary:
+	var selected: Dictionary = {}
+	var entries := items.duplicate()
+	entries.append_array(tv_artwork)
+	for collection in collections:
+		if collection is Dictionary:
+			var entry: Dictionary = collection.duplicate()
+			entry["type"] = "collection"
+			entries.append(entry)
+			if collection.get("items") is Array:
+				entries.append_array(collection["items"])
+	for item in entries:
+		if not item is Dictionary:
+			continue
+		var kind := str(item.get("type", item.get("_library_type", "")))
+		var fields := ["thumb"] if kind in ["episode", "collection"] else ["thumb", "art"]
+		for field in fields:
+			var path := str(item.get(field, "")).split("?")[0]
+			if not path.is_empty():
+				var profile := "background" if field == "art" else ("episode" if kind == "episode" else "cover")
+				if not selected.has(path) or selected[path] == "episode":
+					selected[path] = profile
+	return selected
+
+func _artwork_profile_report() -> String:
+	var counts := {"cover": 0, "background": 0, "episode": 0}
+	for profile in plex.artwork_profiles.values():
+		if counts.has(profile):
+			counts[profile] += 1
+	return "\nSelected covers: %d | Backgrounds: %d | Episode thumbnails: %d" % [counts["cover"], counts["background"], counts["episode"]]
+
+var playback_status: Label
+var playback_requesting := false
+var resume_button: Button
+var watch_button: Button
+var resume_position := 0
+var resume_preview: Dictionary = {}
+var resume_key := ""
+var resume_kind := ""
+
+func _playback_caption(item: Dictionary, trailer: bool) -> String:
+	var title := str(item.get("title", "")).strip_edges()
+	if title.is_empty():
+		title = "Retro Rental"
+	if trailer:
+		return title + " — Trailer" if not title.to_lower().contains("trailer") else title
+	if str(item.get("type", "")) == "episode":
+		var series := str(item.get("grandparentTitle", "")).strip_edges()
+		if not series.is_empty():
+			var season := int(item.get("parentIndex", 0))
+			var episode := int(item.get("index", 0))
+			var number := "  S%02dE%02d" % [season, episode] if episode > 0 else ""
+			return series + number + " — " + title
+	return title
+
+func _safe_media_path(path: String, prefix: String) -> bool:
+	if not path.begins_with(prefix) or path.length() <= prefix.length():
+		return false
+	# Plex external subtitle keys are numeric resources; accept no encoded
+	# alternate path forms (URI decoding differs across Godot versions).
+	if prefix == "/library/streams/":
+		var id := path.trim_prefix(prefix)
+		return id.is_valid_int() and id.to_int() > 0 and str(id.to_int()) == id
+	var lowered := path.to_lower()
+	for encoded in ["%2e", "%2f", "%5c", "%3f", "%23", "%0d", "%0a", "%25"]:
+		if encoded in lowered:
+			return false
+	var decoded := path.uri_decode()
+	return not (".." in decoded or "?" in decoded or "#" in decoded or "\r" in decoded or "\n" in decoded or "\\" in decoded)
+
+func _playback_milliseconds(value) -> int:
+	if value is int or value is float:
+		return clampi(int(value), 0, 2147483647)
+	if value is String and value.is_valid_int():
+		return clampi(int(value), 0, 2147483647)
+	return 0
+
+func _plex_rating_key(value) -> String:
+	if value is String and value.is_valid_int() and value.to_int() > 0:
+		return str(value.to_int())
+	if (value is int or value is float) and value > 0 and value == int(value):
+		return str(int(value))
+	return ""
+
+func _item_duration(item: Dictionary, media: Dictionary = {}, part: Dictionary = {}) -> int:
+	for value in [item.get("duration", 0), media.get("duration", 0), part.get("duration", 0)]:
+		var duration := _playback_milliseconds(value)
+		if duration > 0:
+			return duration
+	return 0
+
+func _resume_descriptor(item: Dictionary, media: Dictionary = {}, part: Dictionary = {}) -> Dictionary:
+	return {"resume_ms": _playback_milliseconds(item.get("viewOffset", 0)),
+		"duration_ms": _item_duration(item, media, part),
+		"view_count": _playback_milliseconds(item.get("viewCount", 0)),
+		"viewed_at": _playback_milliseconds(item.get("lastViewedAt", 0))}
+
+func _resume_offset(offset: int, duration: int) -> int:
+	return offset if offset >= 1000 and (duration <= 0 or offset < duration) else 0
+
+func _resume_time_label(ms: int) -> String:
+	var seconds := int(ms / 1000.0)
+	var minutes := int(seconds / 60.0)
+	return "%d:%02d:%02d" % [int(minutes / 60.0), minutes % 60, seconds % 60] if minutes >= 60 else "%d:%02d" % [minutes, seconds % 60]
+
+# Java plugin methods are dynamically registered on JNISingleton; Object.has_method
+# does not reliably enumerate them. Godot 4.6 exposes has_java_method specifically
+# for this purpose. Ordinary Object reflection remains useful for desktop test doubles.
+func _native_has_method(bridge, method: StringName) -> bool:
+	if not is_instance_valid(bridge):
+		return false
+	if bridge.is_class("JNISingleton") or bridge.has_method(&"has_java_method"):
+		return bridge.has_java_method(method)
+	return bridge.has_method(method)
+
+func _playback_bridge_mode(bridge, mode: String) -> String:
+	if _native_has_method(bridge, &"playAdvancedMedia"):
+		return "advanced"
+	# Never silently restart from zero when a user explicitly requests Resume.
+	if mode != "resume" and _native_has_method(bridge, &"playMediaWithTitle"):
+		return "basic"
+	return "unavailable"
+
+# Model the JNI bridge's separate Java method table: these Java methods are
+# deliberately absent from the ordinary GDScript method table of this fixture.
+class PlaybackBridgeFixture extends RefCounted:
+	var java_methods: Array[StringName] = []
+	func has_java_method(method: StringName) -> bool:
+		return method in java_methods
+
+func _test_playback_bridge() -> void:
+	var bridge := PlaybackBridgeFixture.new()
+	bridge.java_methods = [&"playAdvancedMedia", &"previewResume", &"playMediaWithTitle"]
+	assert(not bridge.has_method(&"playAdvancedMedia"), "Fixture must reproduce the JNI reflection mismatch")
+	assert(_native_has_method(bridge, &"playAdvancedMedia") and _native_has_method(bridge, &"previewResume"), "Registered Java methods were not recognized")
+	assert(_playback_bridge_mode(bridge, "restart") == "advanced" and _playback_bridge_mode(bridge, "resume") == "advanced", "Advanced playback must not be bypassed")
+	bridge.java_methods = [&"playAdvancedMedia"]
+	assert(_playback_bridge_mode(bridge, "restart") == "advanced", "Optional resume preview must not block playback")
+	bridge.java_methods = [&"playMediaWithTitle"]
+	assert(_playback_bridge_mode(bridge, "restart") == "basic", "Basic playback recovery unavailable")
+	assert(_playback_bridge_mode(bridge, "resume") == "unavailable", "Resume must not silently restart through basic playback")
+	assert(not _native_has_method(null, &"previewResume"), "Missing bridge must be handled")
+	print("RETRO_RENTAL_PLAYBACK_BRIDGE_OK")
+
+func _update_resume_button() -> void:
+	if not is_instance_valid(resume_button):
+		return
+	var descriptor := _resume_descriptor(resume_preview)
+	var media = resume_preview.get("Media", [])
+	if media is Array and not media.is_empty():
+		var has_known_parts := false
+		var single_part := false
+		for entry in media:
+			if not entry is Dictionary:
+				continue
+			var parts = entry.get("Part", [])
+			if not parts is Array or parts.is_empty():
+				continue
+			has_known_parts = true
+			if parts.size() == 1 and parts[0] is Dictionary:
+				single_part = true
+				descriptor = _resume_descriptor(resume_preview, entry, parts[0])
+				break
+		if has_known_parts and not single_part:
+			_set_resume_display(0)
+			return
+	var position := _resume_offset(descriptor["resume_ms"], descriptor["duration_ms"])
+	if Engine.has_singleton("RetroRentalVault"):
+		var vault = Engine.get_singleton("RetroRentalVault")
+		if _native_has_method(vault, &"previewResume"):
+			position = vault.previewResume(_playback_scope(), resume_key, JSON.stringify(descriptor))
+	_set_resume_display(position)
+
+func _playback_scope() -> String:
+	if not plex.cache.scope.is_empty():
+		return plex.cache.scope
+	# Keep the private identity stable even if catalog caching is unavailable.
+	if not plex.server_url.is_empty() and not plex.server_token.is_empty():
+		return (plex.server_url + ":" + plex.server_token.sha256_text()).sha256_text()
+	return ""
+
+func _set_resume_display(position: int) -> void:
+	var had_progress := resume_position > 0
+	resume_position = position
+	var has_progress := position > 0
+	resume_button.disabled = not has_progress
+	var caption := "Resume from " + _resume_time_label(position) if has_progress else "Resume (no saved position)"
+	if resume_button.text != caption:
+		resume_button.text = caption
+	if is_instance_valid(watch_button):
+		var watch_caption := "Start from beginning" if has_progress else ("Watch movie" if resume_kind == "movie" else "Watch episode")
+		if watch_button.text != watch_caption:
+			watch_button.text = watch_caption
+		if had_progress != has_progress:
+			RetroTheme.button(resume_button, has_progress)
+			RetroTheme.button(watch_button, not has_progress)
+
+func _detail_request_current(status: Label, server: String, token: String) -> bool:
+	return is_instance_valid(status) and status == playback_status and plex_panel.visible and plex_screen in ["detail", "store_detail", "tv_episode"] and server == plex.server_url and token == plex.server_token
+
+# Trailer discovery is scoped to the visible detail card and signed-in server.
+var detail_trailer_button: Button
+var detail_trailer_notice: Label
+var detail_trailer_source: Dictionary = {}
+var plex_trailer_path := RegEx.create_from_string("^/services/iva/assets/[0-9]{1,18}/video[.]mp4([?](fmt|bitrate)=[0-9]{1,8}(&(fmt|bitrate)=[0-9]{1,8})?)?$")
+
+func _plex_online_trailer_path(path: String) -> bool:
+	var match_value := plex_trailer_path.search(path)
+	return match_value != null and match_value.get_string() == path
+
+func _is_trailer_extra(extra) -> bool:
+	return extra is Dictionary and (str(extra.get("subtype", "")).to_lower() == "trailer" or str(extra.get("extraType", "")) in ["1", "1.0"])
+
+func _trailer_detail_current(button: Button, server: String, token: String) -> bool:
+	return is_instance_valid(button) and button == detail_trailer_button and plex_panel.visible and plex_screen in ["detail", "store_detail"] and server == plex.server_url and token == plex.server_token
+
+func _trailer_rating_key(path: String) -> String:
+	var key := _plex_rating_key(path.trim_prefix("/library/metadata/"))
+	return key if path == "/library/metadata/" + key else ""
+
+func _trailer_candidates(container: Dictionary, key: String, title: String) -> Dictionary:
+	var result := {"sources": [], "keys": []}
+	var candidates: Array = []
+	var entries = container.get("Metadata")
+	if not entries is Array:
+		return result
+	for entry in entries:
+		if _is_trailer_extra(entry):
+			candidates.append(entry)
+		elif entry is Dictionary and _plex_rating_key(entry.get("ratingKey", key)) == key:
+			var extras = entry.get("Extras")
+			if extras is Dictionary and extras.get("Metadata") is Array:
+				candidates.append_array(extras["Metadata"])
+			var primary := _trailer_rating_key(str(entry.get("primaryExtraKey", "")))
+			if not primary.is_empty() and primary != key:
+				result["keys"].append(primary)
+	for candidate in candidates:
+		if not _is_trailer_extra(candidate):
+			continue
+		var extra_key := _trailer_rating_key(str(candidate.get("key", "")))
+		if not extra_key.is_empty() and extra_key != key and not result["keys"].has(extra_key):
+			result["keys"].append(extra_key)
+	result["sources"] = _playback_sources({"Metadata": [{"title": title, "Extras": {"Metadata": candidates}}]}, true)
+	return result
+
+func _trailer_container(response: Array) -> Dictionary:
+	if response[0] and response[1] is Dictionary:
+		var container = response[1].get("MediaContainer")
+		if container is Dictionary:
+			return container
+	return {}
+
+func _set_detail_trailer(source: Dictionary, server: String, token: String) -> void:
+	detail_trailer_source = {"media": source, "server": server, "token": token}
+	detail_trailer_button.show()
+
+func _refresh_detail_trailer(key: String, title: String, button: Button) -> void:
+	var server: String = plex.server_url
+	var token: String = plex.server_token
+	if server.is_empty() or token.is_empty() or not _trailer_detail_current(button, server, token):
+		return
+	var extra_keys: Array = []
+	for route in ["?includeExtras=1", "/extras"]:
+		var response: Array = await plex._request(server + "/library/metadata/" + key + route, HTTPClient.METHOD_GET, token)
+		if not _trailer_detail_current(button, server, token):
+			return
+		var found := _trailer_candidates(_trailer_container(response), key, title)
+		if not found["sources"].is_empty():
+			_set_detail_trailer(found["sources"][0], server, token)
+			return
+		for extra_key in found["keys"]:
+			if not extra_keys.has(extra_key):
+				extra_keys.append(extra_key)
+	for index in range(mini(2, extra_keys.size())):
+		var extra_key: String = extra_keys[index]
+		var response: Array = await plex._request(server + "/library/metadata/" + extra_key, HTTPClient.METHOD_GET, token)
+		if not _trailer_detail_current(button, server, token):
+			return
+		var extra := _metadata_item(response, extra_key)
+		var found := _trailer_candidates({"Metadata": [extra]}, key, title)
+		if not found["sources"].is_empty():
+			_set_detail_trailer(found["sources"][0], server, token)
+			return
+
+func _play_detail_trailer() -> void:
+	if detail_trailer_source.is_empty():
+		return
+	var server: String = detail_trailer_source["server"]
+	var token: String = detail_trailer_source["token"]
+	if not _trailer_detail_current(detail_trailer_button, server, token):
+		return
+	var player = Engine.get_singleton("RetroRentalVault") if Engine.has_singleton("RetroRentalVault") else null
+	var source: Dictionary = detail_trailer_source["media"].duplicate()
+	source.merge({"rating_key": "", "resume_mode": "restart", "quality": "direct", "autoplay": false, "is_trailer": true}, true)
+	var opened: bool = _native_has_method(player, &"playAdvancedMedia") and player.playAdvancedMedia(server, token, plex.client_id, JSON.stringify(source))
+	detail_trailer_notice.text = "Couldn’t open the trailer in the Android player." if not opened else ""
+	detail_trailer_notice.visible = not opened
+
+func _metadata_item(result: Array, key: String) -> Dictionary:
+	if not result[0] or not result[1] is Dictionary:
+		return {}
+	var container = result[1].get("MediaContainer", {})
+	if not container is Dictionary:
+		return {}
+	var entries = container.get("Metadata", [])
+	if not entries is Array or entries.is_empty() or not entries[0] is Dictionary:
+		return {}
+	var item: Dictionary = entries[0]
+	if _plex_rating_key(item.get("ratingKey", key)) != key:
+		return {}
+	return item
+
+func _refresh_resume_preview(key: String, status: Label) -> void:
+	var server: String = plex.server_url
+	var token: String = plex.server_token
+	if not _detail_request_current(status, server, token) or server.is_empty():
+		return
+	var result: Array = await plex._request(server + "/library/metadata/" + key, HTTPClient.METHOD_GET, token)
+	if not _detail_request_current(status, server, token):
+		return
+	var item := _metadata_item(result, key)
+	if not item.is_empty():
+		resume_preview = item
+		_update_resume_button()
+
+func _external_subtitle_sources(part: Dictionary) -> Array[Dictionary]:
+	var result: Array[Dictionary] = []
+	var streams = part.get("Stream", [])
+	if not streams is Array:
+		return result
+	var seen := {}
+	for stream in streams:
+		if not stream is Dictionary or str(stream.get("streamType", "")) not in ["3", "3.0"]:
+			continue
+		var path := str(stream.get("key", ""))
+		var codec := str(stream.get("codec", "")).to_lower()
+		if not _safe_media_path(path, "/library/streams/") or seen.has(path) or codec not in ["srt", "subrip", "vtt", "webvtt", "ass", "ssa"]:
+			continue
+		seen[path] = true
+		result.append({"path": path, "codec": codec, "language": str(stream.get("languageTag", stream.get("languageCode", ""))), "label": str(stream.get("displayTitle", stream.get("language", ""))),
+			"release": str(stream.get("title", "")), "selected": str(stream.get("selected", false)).to_lower() in ["true", "1", "1.0"]})
+	return result
+
+func _playback_sources(container: Dictionary, trailer: bool, requested_key: String = "", requested_kind: String = "") -> Array[Dictionary]:
+	var entries = container.get("Metadata", [])
+	var sources: Array[Dictionary] = []
+	if not entries is Array or entries.is_empty() or not entries[0] is Dictionary:
+		return sources
+	var item: Dictionary = entries[0]
+	var candidates: Array = []
+	if trailer:
+		var extras = item.get("Extras", {})
+		if extras is Dictionary and extras.get("Metadata", []) is Array:
+			for extra in extras.get("Metadata", []):
+				if _is_trailer_extra(extra):
+					candidates.append(extra)
+	else:
+		candidates.append(item)
+	var seen := {}
+	for candidate in candidates:
+		var media_entries = candidate.get("Media", [])
+		if not media_entries is Array:
+			continue
+		for media_index in range(media_entries.size()):
+			var media = media_entries[media_index]
+			if not media is Dictionary or not media.get("Part") is Array:
+				continue
+			for part_index in range(media["Part"].size()):
+				var part = media["Part"][part_index]
+				if not part is Dictionary:
+					continue
+				var path := str(part.get("key", ""))
+				# Keep the existing same-server direct-play allowlist and header-only token.
+				if seen.has(path) or not (_safe_media_path(path, "/library/parts/") or (trailer and _plex_online_trailer_path(path))):
+					continue
+				seen[path] = true
+				var caption: String = _playback_caption(candidate, trailer)
+				if trailer and str(candidate.get("title", "")).strip_edges().is_empty():
+					caption = _playback_caption(item, true)
+				# Whole-item progress is valid only for one-part movie/episode sources.
+				var kind := str(candidate.get("type", requested_kind))
+				var rating_key := _plex_rating_key(candidate.get("ratingKey", requested_key))
+				var sync_allowed: bool = not trailer and kind in ["movie", "episode"] and not rating_key.is_empty() and (requested_key.is_empty() or rating_key == requested_key) and media["Part"].size() == 1
+				var progress := _resume_descriptor(candidate, media, part)
+				sources.append({"path": path, "title": caption, "rating_key": rating_key if sync_allowed else "",
+					"duration_ms": progress["duration_ms"], "resume_ms": progress["resume_ms"] if sync_allowed else 0,
+					"view_count": progress["view_count"], "viewed_at": progress["viewed_at"],
+					"subtitles": _external_subtitle_sources(part), "media_index": media_index, "part_index": part_index})
+	return sources
+
+func _test_playback_sources() -> void:
+	var sample := {"Metadata": [{"title": "Example", "type": "movie", "ratingKey": "42", "duration": 600000, "viewOffset": 120000, "Media": [
+		{"Part": [{"key": "/library/parts/1/file.mp4"}, {"key": "/library/parts/1/file.mp4"},
+			{"key": "https://example.com/video"}, {"key": "/library/parts/../private"}, {"key": "/library/parts/2?token=invalid"}]}],
+		"Extras": {"Metadata": [
+			{"title": "Behind the scenes", "subtype": "featurette", "Media": [{"Part": [{"key": "/library/parts/3/extra.mp4"}]}]},
+			{"title": "Official preview", "subtype": "trailer", "Media": [{"Part": [{"key": "/library/parts/4/trailer.mp4"}]}]}
+		]}}]}
+	var movies := _playback_sources(sample, false)
+	assert(movies.size() == 1 and movies[0]["path"] == "/library/parts/1/file.mp4" and movies[0]["title"] == "Example", "Direct playback source safety or title changed")
+	var trailers := _playback_sources(sample, true)
+	assert(trailers.size() == 1 and trailers[0]["path"] == "/library/parts/4/trailer.mp4" and trailers[0]["title"] == "Official preview — Trailer", "Trailer caption or selection changed")
+	assert(_playback_caption({"title": "Pilot", "type": "episode", "grandparentTitle": "Example Series", "parentIndex": 1, "index": 2}, false) == "Example Series  S01E02 — Pilot", "Episode caption missing")
+	assert(_playback_sources({"Metadata": null}, false).is_empty(), "Malformed metadata must not launch playback")
+	var single := {"Metadata": [{"type": "episode", "title": "Episode", "ratingKey": "123", "duration": 600000, "viewOffset": 120000, "Media": [
+		{"Part": [{"key": "/library/parts/5/file.mkv", "Stream": [
+			{"streamType": 3, "key": "/library/streams/5", "codec": "srt", "languageCode": "eng", "displayTitle": "English"},
+			{"streamType": 3, "key": "/library/streams/5", "codec": "srt"},
+			{"streamType": 3, "key": "/library/streams/%2e%2e/private", "codec": "srt"},
+			{"streamType": 3, "key": "/library/streams/6", "codec": "pgs"},
+			{"streamType": 3, "key": "https://other.example/stream", "codec": "vtt"},
+			{"streamType": 2, "key": "/library/streams/7", "codec": "srt"}
+		]}]}]}]}
+	var episode := _playback_sources(single, false)
+	assert(episode.size() == 1 and episode[0]["rating_key"] == "123" and episode[0]["resume_ms"] == 120000 and episode[0]["duration_ms"] == 600000, "Live Plex resume metadata missing")
+	assert(episode[0]["subtitles"].size() == 1 and episode[0]["subtitles"][0]["path"] == "/library/streams/5", "External subtitle safety or deduplication failed")
+	assert(movies[0]["rating_key"] == "" and trailers[0]["rating_key"] == "" and trailers[0]["resume_ms"] == 0, "Multi-part sources and trailers must not update whole-title progress")
+	assert(_plex_rating_key(123.0) == "123" and _plex_rating_key(1.5) == "", "Numeric Plex keys must be canonical")
+	assert(_resume_offset(6000, 0) == 6000 and _resume_offset(590000, 600000) == 590000 and _resume_offset(600000, 600000) == 0, "Resume threshold mismatch")
+	assert(_item_duration({"duration": 0}, {"duration": 12000}) == 12000, "Duration fallback missing")
+	var omitted := _playback_sources({"Metadata": [{"title": "Example", "Media": [{"Part": [{"key": "/library/parts/12/file.mp4"}]}]}]}, false, "123", "movie")
+	assert(omitted.size() == 1 and omitted[0]["rating_key"] == "123", "Requested identity must survive omitted optional fields")
+	var mismatched := _playback_sources(single, false, "456", "episode")
+	assert(mismatched[0]["rating_key"] == "", "Mismatched title must not record progress")
+	var online := {"title": "Series preview", "extraType": 1.0, "ratingKey": "88", "key": "/library/metadata/88",
+		"Media": [{"Part": [{"key": "/services/iva/assets/419842/video.mp4?fmt=4&bitrate=2500"},
+			{"key": "/services/iva/assets/419842/video.mp4?X-Plex-Token=secret"},
+			{"key": "https://untrusted.invalid/video.mp4"}]}, {}]}
+	var discovered := _trailer_candidates({"Metadata": [online]}, "9", "Example Series")
+	assert(discovered["sources"].size() == 1 and discovered["keys"] == ["88"], "Expected one authenticated Plex-hosted trailer")
+	assert(discovered["sources"][0]["rating_key"].is_empty() and discovered["sources"][0]["title"] == "Series preview — Trailer", "Trailer must not write title progress")
+	assert(_trailer_candidates({"Metadata": [{"ratingKey": "9", "primaryExtraKey": "/library/metadata/88"}]}, "9", "")["keys"] == ["88"], "Primary extra lookup missing")
+	assert(_trailer_candidates({"Metadata": [{"ratingKey": "10", "primaryExtraKey": "/library/metadata/88", "Extras": {"Metadata": [online]}}]}, "9", "")["sources"].is_empty(), "Other title's extras must be ignored")
+	assert(_trailer_candidates({"Metadata": [{"subtype": "featurette", "Media": online["Media"]}]}, "9", "")["sources"].is_empty(), "Non-trailers must not be offered")
+	assert(_trailer_candidates({}, "9", "")["sources"].is_empty(), "Unavailable extras must not offer playback")
+	assert(DeviceSettings.validate({"store_promos": true}).has("store_promos") == false, "Retired lobby animation restores from an old setting")
+	print("RETRO_RENTAL_PLAYBACK_SOURCES_OK")
+
+func _play_selected_media(key: String, mode: String = "auto") -> void:
+	var status := playback_status
+	if playback_requesting or not is_instance_valid(status) or not key.is_valid_int():
+		return
+	if not Engine.has_singleton("RetroRentalVault"):
+		status.text = "Native playback is available in the Android app."
+		return
+	var requested_position := resume_position
+	playback_requesting = true
+	status.text = "Preparing playback…"
+	var server: String = plex.server_url
+	var token: String = plex.server_token
+	var result: Array = await plex._request(server + "/library/metadata/" + key + "?includeMarkers=1", HTTPClient.METHOD_GET, token)
+	if not is_instance_valid(status) or status != playback_status:
+		return
+	playback_requesting = false
+	if plex_screen not in ["detail", "store_detail", "tv_episode"] or server != plex.server_url or token != plex.server_token:
+		return
+	if not result[0] or not result[1] is Dictionary:
+		status.text = "Unable to retrieve playback information from Plex."
+		return
+	var container = result[1].get("MediaContainer", {})
+	if not container is Dictionary:
+		status.text = "Unable to retrieve playback information from Plex."
+		return
+	var player = Engine.get_singleton("RetroRentalVault")
+	var live_item := _metadata_item(result, key)
+	if live_item.is_empty():
+		status.text = "Plex did not return the selected title. Please try again."
+		return
+	if not live_item.is_empty():
+		resume_preview = live_item
+		_update_resume_button()
+	var bridge_mode := _playback_bridge_mode(player, mode)
+	if bridge_mode == "unavailable":
+		status.text = "Resume is unavailable in the installed playback bridge." if mode == "resume" else "Native playback is unavailable in this installation."
+		return
+	var sources := _playback_sources(container, false, key, resume_kind)
+	# Prefer a complete single-part version with a stable identity if available.
+	sources.sort_custom(func(a, b): return not str(a["rating_key"]).is_empty() and str(b["rating_key"]).is_empty())
+	for source in sources:
+		if mode == "resume" and source["rating_key"] != key:
+			continue
+		if source["rating_key"] != key:
+			source["rating_key"] = ""
+			source["resume_ms"] = 0
+		source["scope"] = _playback_scope()
+		for option in ["quality", "autoplay", "audio_language", "subtitle_language", "subtitle_size", "subtitle_color", "subtitle_position"]:
+			source[option] = device_preferences[option]
+		source["markers"] = live_item.get("Marker", [])
+		var neighbors: Dictionary = beta_neighbors.get(key, {})
+		source["previous_key"] = neighbors.get("previous", "")
+		source["next_key"] = neighbors.get("next", "")
+		source["resume_mode"] = mode
+		source["preview_ms"] = requested_position if mode == "resume" and not source["rating_key"].is_empty() else 0
+		var opened: bool = false
+		if bridge_mode == "advanced":
+			opened = player.playAdvancedMedia(server, token, plex.client_id, JSON.stringify(source))
+		else:
+			# Only use basic playback if the actual Java method table lacks the
+			# advanced entry point, never on a false Object.has_method result.
+			opened = player.playMediaWithTitle(server + source["path"], token, source["title"])
+		if opened:
+			status.text = "" if bridge_mode == "advanced" else "Basic playback only — progress and online subtitles are unavailable."
+			return
+	status.text = "No compatible media source was found."
+
+
+func _poster_worker_limit() -> int:
+	match load_phase:
+		"artwork":
+			return artwork_concurrency
+		"display":
+			return int(device_preferences["display_workers"])
+		_:
+			return int(device_preferences["background_workers"])
+
+var tv_thumb_queue: Array[Dictionary] = []
+var tv_thumb_button: Button
+var tv_thumb_episode := false
+
+func _tv_thumbnail_row(title: String, item: Dictionary, action: Callable, parent: Container = null) -> Button:
+	var button := _browse_button(title, action, parent)
+	var episode := str(item.get("type", "")) == "episode"
+	button.custom_minimum_size.y = 84 if episode else 196
+	button.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	button.icon_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	var placeholder := Image.create(120, 68 if episode else 180, false, Image.FORMAT_RGB8)
+	placeholder.fill(Color(0.13, 0.16, 0.22))
+	button.icon = ImageTexture.create_from_image(placeholder)
+	var path := str(item.get("thumb", ""))
+	if not path.is_empty():
+		tv_thumb_queue.append({"button": button, "path": path, "episode": episode})
+	return button
+
+func _next_tv_thumb() -> void:
+	if plex_screen not in ["tv_list", "page", "continue_watching", "phase3_search", "phase3_checkout"] or is_instance_valid(tv_thumb_button) or "--smoke-test" in OS.get_cmdline_user_args():
+		return
+	while not tv_thumb_queue.is_empty():
+		var entry: Dictionary = tv_thumb_queue.pop_front()
+		if not is_instance_valid(entry["button"]):
+			continue
+		tv_thumb_button = entry["button"]
+		tv_thumb_episode = entry["episode"]
+		poster_request_id += 1
+		plex.load_poster(str(entry["path"]), poster_request_id)
+		return
+
+func _brand_button(button: Button) -> void:
+	RetroTheme.button(button)
+
+func _index_beta_catalog(items: Array, children: Array) -> void:
+	beta_items.clear()
+	beta_neighbors.clear()
+	var shows := {}
+	for item in items + children:
+		if not item is Dictionary:
+			continue
+		var key := _plex_rating_key(item.get("ratingKey", ""))
+		if key.is_empty():
+			continue
+		beta_items[key] = item
+		if str(item.get("type", "")) == "episode":
+			var show := _plex_rating_key(item.get("grandparentRatingKey", ""))
+			if show.is_empty():
+				continue
+			if not shows.has(show):
+				shows[show] = []
+			shows[show].append(item)
+	for show in shows:
+		var episodes: Array = shows[show]
+		episodes.sort_custom(func(a, b): return int(a.get("parentIndex", 0)) * 100000 + int(a.get("index", 0)) < int(b.get("parentIndex", 0)) * 100000 + int(b.get("index", 0)))
+		for i in range(episodes.size()):
+			var key := _plex_rating_key(episodes[i].get("ratingKey", ""))
+			beta_neighbors[key] = {"previous": _plex_rating_key(episodes[i-1].get("ratingKey", "")) if i > 0 else "", "next": _plex_rating_key(episodes[i+1].get("ratingKey", "")) if i + 1 < episodes.size() else ""}
+
+func _watch_status(item: Dictionary) -> String:
+	var offset := _resume_offset(_playback_milliseconds(item.get("viewOffset", 0)), _item_duration(item))
+	var key := _plex_rating_key(item.get("ratingKey", ""))
+	if not key.is_empty() and Engine.has_singleton("RetroRentalVault"):
+		var bridge = Engine.get_singleton("RetroRentalVault")
+		if _native_has_method(bridge, &"previewResume"):
+			offset = bridge.previewResume(_playback_scope(), key, JSON.stringify(_resume_descriptor(item)))
+	if offset > 0:
+		return "In progress"
+	return "Watched" if _playback_milliseconds(item.get("viewCount", 0)) > 0 else "Unwatched"
+
+func _poll_episode_navigation() -> void:
+	if not Engine.has_singleton("RetroRentalVault") or playback_requesting:
+		return
+	var bridge = Engine.get_singleton("RetroRentalVault")
+	if not _native_has_method(bridge, &"takePlaybackNavigation"):
+		return
+	var action: String = bridge.takePlaybackNavigation()
+	var parts := action.split(":")
+	if parts.size() != 4 or parts[0] != _playback_scope() or parts[1] != resume_key or not beta_items.has(parts[2]):
+		return
+	_show_details(beta_items[parts[2]], true)
+	if not beta_continue_origin:
+		plex_screen = "tv_episode" if not tv_list_key.is_empty() else "store_detail"
+	_play_selected_media.call_deferred(parts[2], parts[3])
+
+func _beta_return_menu() -> void:
+	_reset_phase3_navigation()
+	beta_continue_origin = false
+	_clear_plex_list()
+	plex_panel.hide()
+	main_canvas.show()
+	connect_button.grab_focus()
+
+func _show_continue_watching() -> void:
+	beta_continue_origin = true
+	main_canvas.hide()
+	plex_panel.show()
+	plex_screen = "continue_watching"
+	_clear_plex_list()
+	plex_text.text = "Continue Watching — checking Plex…"
+	_browse_button("Back" if not phase3_entry.is_empty() else "Back to menu", _phase3_back if not phase3_entry.is_empty() else _beta_return_menu).grab_focus()
+	phase3_continue_request += 1
+	var request := phase3_continue_request
+	if "--smoke-test" in OS.get_cmdline_user_args():
+		plex_text.text = "Continue Watching"
+		return
+	var server: String = plex.server_url
+	var token: String = plex.server_token
+	var response: Array = await plex._request(server + "/hubs/continueWatching?X-Plex-Container-Size=50", HTTPClient.METHOD_GET, token)
+	if request != phase3_continue_request or not plex_panel.visible or plex_screen != "continue_watching" or server != plex.server_url or token != plex.server_token:
+		return
+	var found: Dictionary = {}
+	if response[0] and response[1] is Dictionary:
+		var container: Dictionary = response[1].get("MediaContainer", {})
+		var entries: Array = container.get("Metadata", [])
+		for hub in container.get("Hub", []):
+			if hub is Dictionary:
+				entries.append_array(hub.get("Metadata", []))
+		for item in entries:
+			if item is Dictionary and str(item.get("type", "")) in ["movie", "episode"]:
+				var key := _plex_rating_key(item.get("ratingKey", ""))
+				if not key.is_empty() and beta_items.has(key):
+					found[key] = item
+	if Engine.has_singleton("RetroRentalVault"):
+		var bridge = Engine.get_singleton("RetroRentalVault")
+		if _native_has_method(bridge, &"listResume"):
+			var local = JSON.parse_string(bridge.listResume(_playback_scope()))
+			if local is Array:
+				for entry in local:
+					var key := str(entry.get("ratingKey", ""))
+					if not found.has(key) and beta_items.has(key):
+						var item: Dictionary = beta_items[key]
+						if _watch_status(item) == "In progress":
+							found[key] = item
+	plex_text.text = "Continue Watching" + (" — local progress only" if not response[0] else "")
+	if found.is_empty():
+		plex_text.text += "
+No saved titles yet. Start watching a movie or episode."
+	for key in found:
+		var item: Dictionary = found[key]
+		_tv_thumbnail_row(_playback_caption(item, false) + "  •  " + _watch_status(item), item, _show_continue_detail.bind(item))
+	_next_tv_thumb.call_deferred()
+
+func _show_continue_detail(item: Dictionary) -> void:
+	beta_continue_origin = true
+	_show_details(item, true)
+
+func _show_beta_manage() -> void:
+	beta_continue_origin = false
+	main_canvas.hide()
+	plex_panel.show()
+	plex_screen = "beta_manage"
+	_clear_plex_list()
+	plex_text.text = "Manage Plex & storage
+" + _cache_report_text()
+	_browse_button("Back to menu", _beta_return_menu).grab_focus()
+	_browse_button("Change libraries", _show_beta_libraries)
+	_browse_button("Change server", _show_beta_servers)
+	_browse_button("Switch account / sign out", _logout)
+	_browse_button("Reload catalog & apply store layout", _beta_reload)
+	_browse_button("Clear metadata cache", _confirm_beta_clear.bind("metadata"))
+	_browse_button("Clear artwork cache (re-download required)", _confirm_beta_clear.bind("poster"))
+
+func _show_beta_servers() -> void:
+	plex_screen = "beta_servers"
+	_clear_plex_list()
+	plex_text.text = "Choose a Plex server"
+	_browse_button("Back", _show_beta_manage).grab_focus()
+	_browse_button("Refresh server list", _refresh_plex_servers)
+	for i in range(plex.servers.size()):
+		_browse_button(str(plex.servers[i]["name"]), _beta_switch_server.bind(i))
+
+func _beta_switch_server(index: int) -> void:
+	plex.select_server(index)
+
+func _show_beta_libraries() -> void:
+	plex_screen = "beta_libraries"
+	_clear_plex_list()
+	plex_text.text = "Choose libraries for this store"
+	var config := ConfigFile.new()
+	config.load(BETA_LIBRARY_PATH)
+	var excluded = config.get_value("libraries", _playback_scope(), [])
+	for item in beta_libraries:
+		beta_library_filter[str(item["key"])] = not str(item["key"]) in excluded
+	_browse_button("Back without saving", _show_beta_manage).grab_focus()
+	for item in beta_libraries:
+		var key: String = str(item["key"])
+		var toggle := CheckButton.new()
+		toggle.text = str(item["title"])
+		toggle.button_pressed = bool(beta_library_filter.get(key, true))
+		toggle.toggled.connect(func(enabled): beta_library_filter[key] = enabled)
+		plex_list.add_child(toggle)
+	_browse_button("Save & reload store", _save_beta_libraries)
+
+func _save_beta_libraries() -> void:
+	var excluded: Array = []
+	for key in beta_library_filter:
+		if not beta_library_filter[key]:
+			excluded.append(key)
+	if excluded.size() == beta_libraries.size():
+		plex_text.text = "Select at least one library."
+		return
+	var config := ConfigFile.new()
+	config.load(BETA_LIBRARY_PATH)
+	config.set_value("libraries", _playback_scope(), excluded)
+	if config.save(BETA_LIBRARY_PATH) != OK:
+		plex_text.text = "Could not save library selection."
+		return
+	_beta_reload()
+
+func _beta_reload() -> void:
+	full_store_session = false
+	_load_libraries()
+
+func _confirm_beta_clear(kind: String) -> void:
+	_clear_plex_list()
+	plex_text.text = "Clear this server's " + ("artwork" if kind == "poster" else "metadata") + " cache? Your Plex login and playback bookmarks will not be removed."
+	_browse_button("Cancel", _show_beta_manage).grab_focus()
+	_browse_button("Confirm clear & reload", _beta_clear.bind(kind))
+
+func _beta_clear(kind: String) -> void:
+	plex.cache.clear_kind(kind)
+	_beta_reload()
+
+func _test_beta_features() -> void:
+	var safe := DeviceSettings.validate({"download_workers": 70, "display_workers": 32, "quality": "720p", "invert_y": true, "cache_budget_mb": -1})
+	assert(safe["download_workers"] == 70 and safe["display_workers"] == 32 and safe["quality"] == "720p" and safe["invert_y"] and safe["cache_budget_mb"] == 0, "Beta settings validation failed")
+	var episodes := [
+		{"ratingKey": "4", "type": "episode", "grandparentRatingKey": "99", "parentIndex": 2, "index": 1},
+		{"ratingKey": "2", "type": "episode", "grandparentRatingKey": "99", "parentIndex": 1, "index": 2},
+		{"ratingKey": "1", "type": "episode", "grandparentRatingKey": "99", "parentIndex": 1, "index": 1},
+		{"ratingKey": "6", "type": "episode", "grandparentRatingKey": "100", "parentIndex": 1, "index": 1}]
+	_index_beta_catalog([], episodes)
+	assert(beta_neighbors["1"]["next"] == "2" and beta_neighbors["2"]["next"] == "4" and beta_neighbors["4"]["next"] == "" and beta_neighbors["6"]["previous"] == "", "Episode ordering crossed a show boundary")
+	assert(_watch_status({"viewOffset": 12345, "duration": 60000}) == "In progress" and _watch_status({"viewCount": 1}) == "Watched", "Watch status failed")
+	beta_items.clear()
+	beta_neighbors.clear()
+	var cache = preload("res://scripts/plex_cache.gd").new()
+	cache.directory = "user://plex_beta_smoke"
+	cache.poster_directory = "user://plex_beta_smoke_posters"
+	cache.configure("beta-a")
+	cache.clear_scope()
+	cache.put_entry("cover", "poster", PackedByteArray([1,2,3]))
+	cache.put_entry("page", "metadata", PackedByteArray([1,2,3]))
+	assert(cache.trim_artwork(1) == 1 and cache.get_entry("page", "metadata", -1).size() == 3, "Artwork limit touched metadata")
+	cache.put_entry("cover", "poster", PackedByteArray([1,2,3]))
+	cache.clear_kind("metadata")
+	assert(cache.get_entry("cover", "poster", -1).size() == 3 and cache.get_entry("page", "metadata", -1).is_empty(), "Selective clear touched artwork")
+	cache.clear_scope()
+	print("RETRO_RENTAL_BETA_FEATURES_OK")
+
+func _sync_rental_scope() -> void:
+	var scope := _playback_scope()
+	if scope != rental_scope:
+		rental_scope = scope
+		rental_keys = RentalQueue.load_queue(scope, rental_path)
+	full_store.set_rental_count(rental_keys.size())
+
+func _save_rentals(values: Array) -> bool:
+	if rental_scope != _playback_scope() or RentalQueue.save_queue(rental_scope, values, rental_path) != OK:
+		return false
+	rental_keys = RentalQueue.normalize(values)
+	full_store.set_rental_count(rental_keys.size())
+	return true
+
+func _toggle_rental(key: String, button: Button, notice: Label) -> void:
+	_sync_rental_scope()
+	var values := rental_keys.duplicate()
+	if values.has(key):
+		values.erase(key)
+	elif not beta_items.has(key) or values.size() >= RentalQueue.LIMIT:
+		notice.text = "Rental queue is full or the title is unavailable."
+		return
+	else:
+		values.append(key)
+	if _save_rentals(values):
+		button.text = "Remove from rental queue" if rental_keys.has(key) else "Add to rental queue"
+		notice.text = "Saved to your rental queue." if rental_keys.has(key) else "Removed from your rental queue."
+	else:
+		notice.text = "Could not save the rental queue. Try again."
+
+func _reset_phase3_navigation() -> void:
+	phase3_entry = ""
+	phase3_station = ""
+	phase3_section = ""
+	phase3_continue_request += 1
+	phase3_keyboard = false
+
+func _phase3_begin(entry: String, section: String) -> void:
+	phase3_entry = entry
+	phase3_station = section if entry == "store" else ""
+	phase3_section = section
+	beta_continue_origin = false
+	tv_list_key = ""
+	tv_list_stack.clear()
+	tv_list_items.clear()
+	phase3_query = ""
+	phase3_filter = "all"
+	phase3_offset = 0
+	phase3_keyboard = false
+	_sync_rental_scope()
+	main_canvas.hide()
+	plex_panel.show()
+	_phase3_render()
+
+func _open_phase3_menu() -> void:
+	if full_store_session:
+		_phase3_begin("menu", "hub")
+
+func _open_store_station(station: String) -> void:
+	if not full_store.active or not full_store_session or not station in ["search", "checkout", "continue"]:
+		return
+	_cancel_full_workers()
+	full_store.pause_room()
+	full_request_id = -1
+	_phase3_begin("store", station)
+
+func _phase3_back() -> void:
+	if phase3_entry == "menu" and phase3_section != "hub":
+		phase3_section = "hub"
+		_phase3_render()
+		return
+	if phase3_entry == "store":
+		if phase3_station == "checkout" and phase3_section == "search":
+			_phase3_choose("checkout")
+			return
+		_reset_phase3_navigation()
+		beta_continue_origin = false
+		_return_store()
+		return
+	_beta_return_menu()
+
+func _phase3_choose(section: String) -> void:
+	phase3_section = section
+	phase3_offset = 0
+	_phase3_render()
+
+func _phase3_render() -> void:
+	beta_continue_origin = false
+	if phase3_section == "continue":
+		_show_continue_watching()
+		return
+	_clear_plex_list()
+	if phase3_section == "search":
+		_render_directory()
+	elif phase3_section == "checkout":
+		_render_checkout()
+	else:
+		plex_screen = "phase3_hub"
+		plex_text.text = "Retro Rental • Library & rentals"
+		_browse_button("Back to menu", _phase3_back).grab_focus()
+		_browse_button("Search or browse library", _phase3_choose.bind("search"))
+		_browse_button("Rental queue (%d)" % rental_keys.size(), _phase3_choose.bind("checkout"))
+		_browse_button("Continue Watching", _phase3_choose.bind("continue"))
+
+func _phase3_detail(item: Dictionary) -> void:
+	_show_details(item, true)
+
+func _render_directory() -> void:
+	plex_screen = "phase3_search"
+	plex_text.text = "Find a movie • Store directory"
+	_browse_button("Back to checkout" if phase3_station == "checkout" else "Back", _phase3_back).grab_focus()
+	var bar := HBoxContainer.new()
+	plex_list.add_child(bar)
+	phase3_search_input = LineEdit.new()
+	phase3_search_input.placeholder_text = "Title, genre, or year"
+	phase3_search_input.text = phase3_query
+	phase3_search_input.max_length = 80
+	phase3_search_input.custom_minimum_size.y = 54
+	phase3_search_input.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	phase3_search_input.add_theme_font_size_override("font_size", 22)
+	phase3_search_input.text_changed.connect(func(value): phase3_query = value)
+	phase3_search_input.text_submitted.connect(func(_value): _directory_submit())
+	bar.add_child(phase3_search_input)
+	_browse_button("Search", _directory_submit, bar)
+	_browse_button("Keyboard", _directory_toggle_keyboard, bar)
+	if phase3_keyboard:
+		var keyboard := GridContainer.new()
+		keyboard.columns = 10
+		plex_list.add_child(keyboard)
+		for letter in "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789":
+			var key_button := _browse_button(letter, _directory_type.bind(letter), keyboard)
+			key_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_browse_button("Space", _directory_type.bind(" "), keyboard)
+		_browse_button("Delete", _directory_type.bind("DELETE"), keyboard)
+		_browse_button("Done", _directory_submit, keyboard)
+	var filters := HBoxContainer.new()
+	plex_list.add_child(filters)
+	for key in ["all", "movie", "show", "episode", "recommended"]:
+		var caption: String = {"all": "All", "movie": "Movies", "show": "TV shows", "episode": "Episodes", "recommended": "Recommendations"}[key]
+		var button := _browse_button(caption, _directory_filter.bind(key), filters)
+		RetroTheme.button(button, phase3_filter == key)
+	# Walking directions are only launched from a live search at a front desk.
+	var can_guide := _front_search_can_guide()
+	if can_guide:
+		for department in full_store.find_departments(phase3_query):
+			_browse_button("Guide to " + str(department) + " section", _guide_to_department.bind(str(department)))
+	var results := StoreDirectory.find_titles(beta_items, phase3_query, phase3_filter)
+	phase3_offset = clampi(phase3_offset, 0, maxi(0, ((results.size() - 1) / DIRECTORY_PAGE_SIZE) * DIRECTORY_PAGE_SIZE))
+	var last := mini(phase3_offset + DIRECTORY_PAGE_SIZE, results.size())
+	plex_text.text += "  •  %d result%s" % [results.size(), "" if results.size() == 1 else "s"]
+	if results.is_empty():
+		plex_text.text += " — no matching titles"
+	_directory_pagination(results.size())
+	for i in range(phase3_offset, last):
+		var item: Dictionary = results[i]
+		var row := HBoxContainer.new()
+		plex_list.add_child(row)
+		var caption := _playback_caption(item, false)
+		var year := _format_year(item.get("year", null))
+		if year != "Unknown":
+			caption += "  •  " + year
+		var title := _tv_thumbnail_row(caption, item, _phase3_detail.bind(item), row)
+		title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		title.clip_text = true
+		if can_guide and not full_store.find_shelf(_guide_key(item)).is_empty():
+			_browse_button("Guide", _guide_to_item.bind(item), row)
+	_next_tv_thumb.call_deferred()
+
+func _directory_filter(key: String) -> void:
+	phase3_filter = key
+	phase3_offset = 0
+	phase3_keyboard = false
+	_phase3_render()
+
+func _directory_submit() -> void:
+	phase3_offset = 0
+	phase3_keyboard = false
+	_phase3_render()
+
+func _directory_toggle_keyboard() -> void:
+	phase3_keyboard = not phase3_keyboard
+	_phase3_render()
+
+func _directory_type(letter: String) -> void:
+	if letter == "DELETE":
+		phase3_query = phase3_query.substr(0, maxi(0, phase3_query.length() - 1))
+	elif phase3_query.length() < 80:
+		phase3_query += letter
+	if is_instance_valid(phase3_search_input):
+		phase3_search_input.text = phase3_query
+
+func _directory_page(offset: int) -> void:
+	phase3_offset = offset
+	_phase3_render()
+
+func _directory_pagination(total: int) -> void:
+	if total <= DIRECTORY_PAGE_SIZE:
+		return
+	var row := HBoxContainer.new()
+	plex_list.add_child(row)
+	var previous := _browse_button("Previous", _directory_page.bind(maxi(0, phase3_offset - DIRECTORY_PAGE_SIZE)), row)
+	previous.disabled = phase3_offset <= 0
+	var page := Label.new()
+	page.text = "%d–%d of %d" % [phase3_offset + 1, mini(total, phase3_offset + DIRECTORY_PAGE_SIZE), total]
+	page.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	page.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	row.add_child(page)
+	var next := _browse_button("Next", _directory_page.bind(phase3_offset + DIRECTORY_PAGE_SIZE), row)
+	next.disabled = phase3_offset + DIRECTORY_PAGE_SIZE >= total
+
+func _render_checkout() -> void:
+	plex_screen = "phase3_checkout"
+	plex_text.text = "Checkout • %d title%s in your rental queue" % [rental_keys.size(), "" if rental_keys.size() == 1 else "s"]
+	_browse_button("Back", _phase3_back).grab_focus()
+	for key in rental_keys:
+		if beta_items.has(key):
+			_browse_button("Play next rental", _play_next_rental.bind(key))
+			break
+	_browse_button("Find a title", _phase3_choose.bind("search"))
+	if rental_keys.is_empty():
+		plex_text.text += " — add movies or episodes from their details"
+		return
+	phase3_offset = clampi(phase3_offset, 0, maxi(0, ((rental_keys.size() - 1) / DIRECTORY_PAGE_SIZE) * DIRECTORY_PAGE_SIZE))
+	_directory_pagination(rental_keys.size())
+	for i in range(phase3_offset, mini(phase3_offset + DIRECTORY_PAGE_SIZE, rental_keys.size())):
+		var key := rental_keys[i]
+		var row := HBoxContainer.new()
+		plex_list.add_child(row)
+		if beta_items.has(key):
+			var item: Dictionary = beta_items[key]
+			var title := _tv_thumbnail_row("%d. %s" % [i + 1, _playback_caption(item, false)], item, _phase3_detail.bind(item), row)
+			title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			title.clip_text = true
+		else:
+			var missing := Label.new()
+			missing.text = "Title unavailable in selected libraries"
+			missing.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			row.add_child(missing)
+		if i > 0:
+			_browse_button("Move first", _checkout_edit.bind(key, true), row)
+		_browse_button("Remove", _checkout_edit.bind(key, false), row)
+	_next_tv_thumb.call_deferred()
+
+func _checkout_edit(key: String, move_first: bool) -> void:
+	var values := rental_keys.duplicate()
+	values.erase(key)
+	if move_first:
+		values.push_front(key)
+	if _save_rentals(values):
+		_phase3_render()
+	else:
+		plex_text.text = "Unable to save rental queue. Try again."
+
+func _play_next_rental(key: String) -> void:
+	if not beta_items.has(key):
+		return
+	_phase3_detail(beta_items[key])
+	_play_selected_media.call_deferred(key, "auto")
+
+func _guide_key(item: Dictionary) -> String:
+	return _plex_rating_key(item.get("grandparentRatingKey", "")) if str(item.get("type", "")) == "episode" else _plex_rating_key(item.get("ratingKey", ""))
+
+func _front_search_can_guide() -> bool:
+	return full_store_session and plex_panel.visible and phase3_entry == "store" and phase3_station in ["search", "checkout"] and plex_screen == "phase3_search" and not phase3_query.strip_edges().is_empty()
+
+func _guide_to_item(item: Dictionary) -> void:
+	if not _front_search_can_guide():
+		return
+	var target: Dictionary = full_store.find_shelf(_guide_key(item))
+	if not target.is_empty() and full_store.guide_to(target):
+		_resume_guided_store()
+	else:
+		plex_text.text = "A walkable route to this title could not be found."
+
+func _guide_to_department(department: String) -> void:
+	if not _front_search_can_guide():
+		return
+	var target: Dictionary = full_store.find_department(department)
+	if not target.is_empty() and full_store.guide_to(target):
+		_resume_guided_store()
+	else:
+		plex_text.text = "A walkable route to this department could not be found."
+
+func _resume_guided_store() -> void:
+	_reset_phase3_navigation()
+	beta_continue_origin = false
+	tv_list_key = ""
+	tv_list_stack.clear()
+	tv_list_items.clear()
+	_clear_plex_list()
+	plex_panel.hide()
+	main_canvas.hide()
+	_set_original_scene_visible(false)
+	get_viewport().gui_release_focus()
+	full_store.resume_room()
+	_schedule_full_pump()
+
+func _test_button_with_text(caption: String) -> Button:
+	for button in plex_list.find_children("*", "Button", true, false):
+		if button.text == caption:
+			return button
+	return null
+
+func _test_phase3_features(fixtures: Array) -> void:
+	var original_position: Vector3 = full_store.camera.position
+	var original_rotation: Vector3 = full_store.camera.rotation
+	var original_scope: String = plex.cache.scope
+	var old_path := rental_path
+	rental_path = "user://retro_rental_queue_smoke.cfg"
+	DirAccess.remove_absolute(rental_path)
+	plex.cache.scope = "a".repeat(64)
+	_index_beta_catalog(fixtures, [])
+	_sync_rental_scope()
+	assert(RentalQueue.normalize(["42", "42", "-1", "not-a-title", "43"]) == ["42", "43"], "Rental queue validation failed")
+	assert(_save_rentals(["42", "43"]) and RentalQueue.load_queue(plex.cache.scope, rental_path) == ["42", "43"], "Rental queue did not persist in order")
+	assert(RentalQueue.load_queue("b".repeat(64), rental_path).is_empty(), "Rental queue leaked across account/server scopes")
+	assert(StoreDirectory.find_titles(beta_items, "test movie 42")[0]["ratingKey"] == "42" and not StoreDirectory.find_titles(beta_items, "action").is_empty(), "Local title or genre search failed")
+	assert(full_store.find_departments("action").has("ACTION"), "Genre search did not find the store department")
+	# Both station-facing controls must use the same actual screen ray.
+	full_store_session = true
+	for station in full_store.interactive_stations:
+		assert(station["station"] in ["search", "checkout", "continue"], "Retired kiosk still present")
+		var position_value: Vector3 = station["position"]
+		var side: float = station["side"]
+		full_store.camera.position = Vector3(position_value.x, 3.4, position_value.z + side * 3.0)
+		full_store.camera.rotation = Vector3(0, 0.0 if side > 0 else PI, 0)
+		full_store.camera.force_update_transform()
+		assert(full_store._station_hit(full_store.camera.global_position, -full_store.camera.global_transform.basis.z).get("station", "") == station["station"], "Remote could not aim at station")
+		var picked: Dictionary = full_store._touch_target(full_store.camera.unproject_position(position_value))
+		assert(picked.get("station", "") == station["station"], "Touch could not pick station")
+	# Start at the entrance; all test routes must remain walkable along each
+	# segment and reach real title locations on different sides of the store.
+	full_store.camera.position = Vector3(0, 3.4, 15)
+	full_store.camera.rotation = Vector3.ZERO
+	for key in ["42", "82", "175", "399"]:
+		var target: Dictionary = full_store.find_shelf(key)
+		assert(not target.is_empty(), "Missing destination from catalog")
+		assert(full_store.guide_to(target), "Could not route from entrance to movie " + key)
+		assert(full_store.route_points.size() > 1 and is_instance_valid(full_store.route_marker), "Route missing path or highlighted destination")
+		for i in range(full_store.route_points.size() - 1):
+			assert(full_store._walkable_segment(full_store.route_points[i], full_store.route_points[i+1]), "Route intersects store fixture")
+		var endpoint: Vector3 = full_store.route_points[-1]
+		var goal: Vector3 = target["position"]
+		assert(Vector2(endpoint.x - goal.x, endpoint.z - goal.z).length() < 1.1, "Route did not reach shelf")
+		full_store.clear_route()
+	assert(full_store.guide_to(full_store.find_department("ACTION")) and not full_store.route_target.has("slot"), "Department guidance failed")
+	full_store.go_back()
+	assert(full_store.active and full_store.route_target.is_empty(), "Back did not clear guidance")
+	# Open the actual search station, filter, and start a guide from a result.
+	_open_store_station("search")
+	assert(plex_screen == "phase3_search" and not full_store.active, "Search station did not open")
+	assert(_test_button_with_text("Guide") == null, "An empty search should not offer walking directions")
+	phase3_query = "action"
+	_directory_submit()
+	assert(is_instance_valid(_test_button_with_text("Guide to ACTION section")), "Front search lost department directions")
+	phase3_query = "test movie 399"
+	_directory_submit()
+	assert(plex_text.text.contains("1 result"), "Search screen did not show matching result")
+	_directory_toggle_keyboard()
+	assert(phase3_keyboard, "TV keyboard did not open")
+	_directory_type("DELETE")
+	assert(phase3_query.ends_with("39"), "TV keyboard delete did not edit search query")
+	_directory_type("9")
+	_directory_submit()
+	_phase3_detail(beta_items["399"])
+	assert(_test_button_with_text("Guide to shelf") == null and _test_button_with_text("Compare Plex title") == null, "Unwanted actions remain on movie details")
+	_guide_to_item(beta_items["399"])
+	_guide_to_department("ACTION")
+	assert(full_store.route_target.is_empty() and plex_screen == "store_detail", "Detail screen could launch guidance")
+	_plex_back()
+	var guide := _test_button_with_text("Guide")
+	assert(is_instance_valid(guide), "Front search result lost shelf directions")
+	guide.pressed.emit()
+	assert(full_store.active and not plex_panel.visible and full_store.route_target.get("title", "") == "Test Movie 399", "Guide action did not resume store at correct destination")
+	# Deliberately wander away from the trail and confirm a fresh walkable path.
+	var farthest := Vector3.ZERO
+	var greatest := 0.0
+	for candidate in [Vector3(-40, 3.4, 15), Vector3(40, 3.4, 15)]:
+		var nearest := INF
+		for point in full_store.route_points:
+			nearest = minf(nearest, Vector2(candidate.x - point.x, candidate.z - point.z).length())
+		if nearest > greatest:
+			farthest = candidate
+			greatest = nearest
+	assert(greatest > 2.2, "Reroute fixture was not off the trail")
+	full_store.camera.position = farthest
+	full_store.route_last_recalculate = -1000
+	full_store._update_guide()
+	assert(Vector2(full_store.route_points[0].x - farthest.x, full_store.route_points[0].z - farthest.z).length() < 0.1, "Route did not recalculate after leaving the trail")
+	full_store.clear_route()
+	_open_store_station("checkout")
+	assert(plex_screen == "phase3_checkout" and plex_text.text.contains("2 titles"), "Checkout did not display saved queue")
+	var find_at_checkout := _test_button_with_text("Find a title")
+	assert(is_instance_valid(find_at_checkout), "Checkout with rentals did not offer search")
+	find_at_checkout.pressed.emit()
+	phase3_query = "test movie 42"
+	_directory_submit()
+	assert(is_instance_valid(_test_button_with_text("Guide")), "Checkout search lost shelf directions")
+	_plex_back()
+	assert(plex_screen == "phase3_checkout", "Back from checkout search did not return to checkout")
+	_phase3_detail(beta_items["42"])
+	assert(plex_screen == "store_detail", "Checkout title could not be inspected")
+	_plex_back()
+	assert(plex_screen == "phase3_checkout", "Back from rental detail did not return to checkout")
+	_checkout_edit("43", true)
+	assert(rental_keys == ["43", "42"], "Checkout reorder did not persist")
+	_checkout_edit("42", false)
+	assert(rental_keys == ["43"], "Checkout remove did not persist")
+	_phase3_back()
+	assert(full_store.active and not plex_panel.visible, "Checkout did not return to store")
+	_open_store_station("continue")
+	assert(plex_screen == "continue_watching", "Continue Watching terminal did not open")
+	_plex_back()
+	assert(full_store.active and not plex_panel.visible, "Continue Watching terminal did not return to store")
+	_open_phase3_menu()
+	_phase3_choose("search")
+	phase3_query = "action"
+	_directory_submit()
+	assert(_test_button_with_text("Guide") == null and _test_button_with_text("Guide to ACTION section") == null, "2D directory should not offer walking directions")
+	_guide_to_department("ACTION")
+	assert(plex_screen == "phase3_search" and full_store.route_target.is_empty(), "2D search could start a physical route")
+	_plex_back()
+	_plex_back()
+	full_store_session = false
+	_reset_phase3_navigation()
+	beta_items.clear()
+	beta_neighbors.clear()
+	rental_keys.clear()
+	rental_scope = ""
+	full_store.set_rental_count(0)
+	plex.cache.scope = original_scope
+	DirAccess.remove_absolute(rental_path)
+	rental_path = old_path
+	full_store.camera.position = original_position
+	full_store.camera.rotation = original_rotation
+	print("RETRO_RENTAL_PHASE3_GUIDANCE_OK")

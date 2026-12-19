@@ -1,0 +1,807 @@
+extends Node
+var http_timeout := 10.0
+var artwork_quality := "standard"
+## Session secrets are kept in memory and optionally in Android Keystore.
+signal message(text: String)
+signal pin_ready(code: String)
+signal servers_ready(servers: Array)
+signal connected(name: String)
+signal server_connection_failed(text: String)
+signal libraries_ready(items: Array)
+signal store_inventory_ready(items: Array, collections: Array, tv_artwork: Array)
+signal store_inventory_preview(items: Array)
+signal store_inventory_error(text: String)
+signal store_inventory_progress(text: String)
+signal store_children_ready(items: Array, title: String)
+signal page_ready(items: Array, offset: int, total: int)
+signal browse_error(text: String)
+signal poster_ready(request_id: int, image: Image)
+signal poster_failed(request_id: int)
+signal restore_started
+signal restore_problem(text: String)
+var client_id := ""
+var token := ""
+var servers: Array = []
+var generation := 0
+var browse_generation := 0
+var inventory_generation := 0
+var server_url := ""
+var server_token := ""
+var poster_request: HTTPRequest
+var poster_generation := 0
+# Per-request diagnostics are safe to expose: no URLs, tokens, or file paths.
+var last_poster_failure: Dictionary = {}
+var last_poster_from_cache := false
+var decode_active := false
+var decode_thread: Thread
+var pending_poster: Dictionary = {}
+var transfer_bytes: int = 0
+var metadata_requests: Array[HTTPRequest] = []
+
+func downloaded_bytes() -> int:
+	var total := transfer_bytes
+	for req in metadata_requests:
+		if is_instance_valid(req):
+			total += req.get_downloaded_bytes()
+	if is_instance_valid(poster_request):
+		total += poster_request.get_downloaded_bytes()
+	return total
+
+var cache = preload("res://scripts/plex_cache.gd").new()
+var account_id := ""
+var preferred_server := ""
+var selection_generation := 0
+var connection_budget_seconds := 12.0
+var pending_library_probe: Array = []
+var library_sections_path := "/library/sections"
+var storage_warning := ""
+const PAGE_SIZE := 40
+const RESOURCE_PATH := "/api/v2/resources?includeHttps=1&includeRelay=1&includeIPv6=1"
+const REDIRECT_CODES := [301, 302, 303, 307, 308]
+
+func _ready() -> void:
+	var file := FileAccess.open("user://plex_client_id.txt", FileAccess.READ)
+	if file:
+		client_id = file.get_as_text().strip_edges()
+	if client_id.length() != 32:
+		client_id = Crypto.new().generate_random_bytes(16).hex_encode()
+		file = FileAccess.open("user://plex_client_id.txt", FileAccess.WRITE)
+		if file:
+			file.store_string(client_id)
+
+func cancel() -> void:
+	cancel_server_selection()
+	pending_library_probe.clear()
+	library_sections_path = "/library/sections"
+	inventory_generation += 1
+	generation += 1
+	token = ""
+	account_id = ""
+	preferred_server = ""
+	server_url = ""
+	server_token = ""
+	cancel_poster()
+	browse_generation += 1
+	servers.clear()
+
+func _headers(auth: String = "") -> PackedStringArray:
+	var h := PackedStringArray(["Accept: application/json", "X-Plex-Product: Retro Rental", "X-Plex-Client-Identifier: " + client_id])
+	if not auth.is_empty():
+		h.append("X-Plex-Token: " + auth)
+	return h
+
+func _request(url: String, method: HTTPClient.Method, auth: String = "", timeout_override: float = 0.0) -> Array:
+	var req := HTTPRequest.new()
+	req.timeout = timeout_override if timeout_override > 0.0 else http_timeout
+	req.max_redirects = 0
+	add_child(req)
+	var err := req.request(url, _headers(auth), method)
+	if err != OK:
+		req.queue_free()
+		return [false, null, 0, HTTPRequest.RESULT_CANT_CONNECT if err == ERR_CANT_CONNECT else -1]
+	metadata_requests.append(req)
+	var result: Array = await req.request_completed
+	transfer_bytes += (result[3] as PackedByteArray).size()
+	metadata_requests.erase(req)
+	req.queue_free()
+	var status: int = result[1]
+	if result[0] != HTTPRequest.RESULT_SUCCESS or status < 200 or status >= 300:
+		return [false, null, status, int(result[0])]
+	var body := (result[3] as PackedByteArray).get_string_from_utf8()
+	var parsed := JSON.new()
+	return [true, parsed.data if not body.strip_edges().is_empty() and parsed.parse(body) == OK else null, status, HTTPRequest.RESULT_SUCCESS]
+
+func _vault():
+	if OS.get_name() == "Android" and Engine.has_singleton("RetroRentalVault"):
+		return Engine.get_singleton("RetroRentalVault")
+	return null
+
+func resume_or_signin() -> void:
+	var vault = _vault()
+	if vault == null:
+		start()
+		return
+	var saved = JSON.parse_string(str(vault.loadSession()))
+	if saved is Dictionary and saved.get("state") == "ok":
+		restore_session()
+	elif saved is Dictionary and saved.get("state") == "missing":
+		start()
+	else:
+		restore_started.emit()
+		restore_problem.emit("Stored session cannot be unlocked. Clear it and sign in again.")
+
+func restore_session() -> void:
+	var vault = _vault()
+	if vault == null:
+		return
+	var saved = JSON.parse_string(str(vault.loadSession()))
+	if saved is Dictionary and saved.get("state") == "missing":
+		return
+	restore_started.emit()
+	if not saved is Dictionary or saved.get("state") != "ok":
+		restore_problem.emit("Stored session cannot be unlocked. Clear it and sign in again.")
+		return
+	cancel()
+	token = str(saved.get("token", ""))
+	preferred_server = str(saved.get("serverId", ""))
+	if token.is_empty() or preferred_server.is_empty():
+		restore_problem.emit("Stored session is incomplete. Clear it and sign in again.")
+		return
+	var run := generation
+	message.emit("Restoring your Plex session…")
+	var reply := await _request("https://plex.tv/api/v2/user", HTTPClient.METHOD_GET, token)
+	if run != generation:
+		return
+	if not reply[0]:
+		if reply.size() > 2 and reply[2] == 401:
+			if vault.clearSession():
+				token = ""
+				preferred_server = ""
+				restore_problem.emit("Plex rejected the saved session. Sign in again.")
+			else:
+				restore_problem.emit("Plex rejected the saved session, but the device could not remove it.")
+		else:
+			restore_problem.emit("Cannot reach Plex. Your saved session is retained; retry when connected.")
+		return
+	if reply[1] is Dictionary:
+		account_id = str(reply[1].get("id", ""))
+	await discover(run)
+
+func forget_session() -> bool:
+	var vault = _vault()
+	if vault != null and not vault.clearSession():
+		return false
+	cache.clear_scope()
+	cancel()
+	return true
+
+func start() -> void:
+	cancel()
+	var run := generation
+	message.emit("Requesting a Plex PIN…")
+	if "--smoke-test" in OS.get_cmdline_user_args():
+		return
+	var reply := await _request("https://plex.tv/api/v2/pins", HTTPClient.METHOD_POST)
+	if run != generation:
+		return
+	if not reply[0] or not reply[1] is Dictionary or not reply[1].has("id") or not reply[1].has("code"):
+		message.emit("Could not obtain a PIN. Check your network and retry.")
+		return
+	var pin: Dictionary = reply[1]
+	pin_ready.emit(str(pin["code"]))
+	var seconds: int = clampi(int(pin.get("expiresIn", 300)), 1, 900)
+	var end := Time.get_ticks_msec() + seconds * 1000
+	while Time.get_ticks_msec() < end:
+		await get_tree().create_timer(2.0).timeout
+		if run != generation:
+			return
+		reply = await _request("https://plex.tv/api/v2/pins/" + str(pin["id"]), HTTPClient.METHOD_GET)
+		if run != generation:
+			return
+		if not reply[0] or not reply[1] is Dictionary:
+			message.emit("Authorization check failed. Check your network and retry.")
+			return
+		var value = reply[1].get("authToken")
+		if value is String and not value.is_empty():
+			token = value
+			var user_reply := await _request("https://plex.tv/api/v2/user", HTTPClient.METHOD_GET, token)
+			if run != generation:
+				return
+			if user_reply[0] and user_reply[1] is Dictionary:
+				account_id = str(user_reply[1].get("id", ""))
+			await discover(run)
+			return
+	message.emit("PIN expired. Select Connect Plex to retry.")
+
+func discover(run: int) -> void:
+	message.emit("Finding Plex servers…")
+	var updated = await _fetch_resources(run)
+	if run != generation:
+		return
+	if updated == null:
+		message.emit("Could not discover servers. Check your connection and retry.")
+		return
+	servers = updated
+	if servers.is_empty():
+		message.emit("No Plex servers found. Connect Plex to retry.")
+	else:
+		if not preferred_server.is_empty():
+			for i in range(servers.size()):
+				if str(servers[i]["id"]) == preferred_server:
+					select_server(i)
+					return
+		servers_ready.emit(servers)
+
+func _fetch_resources(run: int):
+	# Use Plex's documented resource service; retain the original host as a fallback.
+	for host in ["https://clients.plex.tv", "https://plex.tv"]:
+		var reply := await _request(host + RESOURCE_PATH, HTTPClient.METHOD_GET, token)
+		if run != generation:
+			return null
+		if not reply[0] or not reply[1] is Array:
+			continue
+		var found: Array = []
+		for resource in reply[1]:
+			if not resource is Dictionary or not "server" in str(resource.get("provides", "")).split(","):
+				continue
+			var server_access = resource.get("accessToken")
+			found.append({"id": str(resource.get("clientIdentifier", "")), "name": str(resource.get("name", "Plex server")), "token": server_access.strip_edges() if server_access is String else "", "connections": _secure_connections(resource.get("connections", []))})
+		return found
+	return null
+
+func refresh_server_routes() -> bool:
+	cancel_server_selection()
+	if token.is_empty():
+		return false
+	var selection := selection_generation
+	var run := generation
+	var updated = await _fetch_resources(run)
+	if run != generation or selection != selection_generation or updated == null:
+		return false
+	servers = updated
+	return true
+
+func _route_failure(reply: Array) -> String:
+	var status: int = reply[2]
+	var result: int = reply[3] if reply.size() > 3 else -1
+	if status in REDIRECT_CODES or result == HTTPRequest.RESULT_REDIRECT_LIMIT_REACHED:
+		return "redirect blocked"
+	if result not in [HTTPRequest.RESULT_SUCCESS, -1]:
+		match result:
+			HTTPRequest.RESULT_CANT_RESOLVE: return "DNS lookup failed"
+			HTTPRequest.RESULT_TLS_HANDSHAKE_ERROR: return "TLS check failed"
+			HTTPRequest.RESULT_TIMEOUT: return "timed out"
+			HTTPRequest.RESULT_CANT_CONNECT, HTTPRequest.RESULT_CONNECTION_ERROR, HTTPRequest.RESULT_NO_RESPONSE:
+				return "unreachable"
+			_: return "network error"
+	if not reply[0]:
+		return "HTTP %d" % status if status > 0 else "no response"
+	return "invalid library response"
+
+func _secure_connections(connections) -> Array:
+	var candidates: Array = []
+	if not connections is Array:
+		return candidates
+	for connection in connections:
+		if not connection is Dictionary:
+			continue
+		var uri := str(connection.get("uri", "")).strip_edges().trim_suffix("/")
+		if not uri.begins_with("https://") or uri.length() <= 8 or uri.contains("@") or uri.contains("?") or uri.contains("#"):
+			continue
+		candidates.append({"uri": uri, "rank": 2 if connection.get("relay") == true else (0 if connection.get("local") == true else 1)})
+	candidates.sort_custom(func(a, b): return a["rank"] < b["rank"])
+	var seen := {}
+	return candidates.filter(func(candidate):
+		var uri: String = candidate["uri"]
+		if seen.has(uri):
+			return false
+		seen[uri] = true
+		return true)
+
+func cancel_server_selection() -> void:
+	selection_generation += 1
+
+func _selection_current(run: int, selection: int) -> bool:
+	return run == generation and selection == selection_generation
+
+func _probe_library(state: Dictionary, access: String, run: int, selection: int, deadline: int) -> void:
+	var base: String = state["uri"]
+	var path := "/library/sections"
+	var allowance := clampf(float(deadline - Time.get_ticks_msec()) / 1000.0, 0.1, 8.0)
+	var reply := await _request(base + path, HTTPClient.METHOD_GET, access, allowance)
+	if not _selection_current(run, selection):
+		return
+	var redirected: bool = reply[2] in REDIRECT_CODES or (reply.size() > 3 and reply[3] == HTTPRequest.RESULT_REDIRECT_LIMIT_REACHED)
+	var remaining := float(deadline - Time.get_ticks_msec()) / 1000.0
+	if redirected and remaining >= 0.15:
+		# Retry the known path on the same secure origin, not the Location header.
+		path += "/"
+		reply = await _request(base + path, HTTPClient.METHOD_GET, access, minf(remaining, 8.0))
+		if not _selection_current(run, selection):
+			return
+	state["path"] = path
+	state["reply"] = reply
+	state["finished_at"] = Time.get_ticks_msec()
+
+func _is_library_reply(reply: Array) -> bool:
+	return not reply.is_empty() and reply[0] and reply[1] is Dictionary and reply[1].get("MediaContainer") is Dictionary
+
+func _activate_server(server: Dictionary, probe: Dictionary) -> void:
+	server_url = probe["uri"]
+	server_token = server["token"]
+	library_sections_path = probe["path"]
+	var account_scope := account_id if not account_id.is_empty() else token.sha256_text()
+	var server_scope := str(server["id"]) if not str(server["id"]).is_empty() else server_url
+	cache.configure(account_scope + ":" + server_scope)
+	var vault = _vault()
+	storage_warning = ""
+	if vault == null or str(server["id"]).is_empty() or not vault.saveSession(token, str(server["id"])):
+		storage_warning = "Could not save this session securely; a previously saved session may be restored next time."
+	preferred_server = ""
+	pending_library_probe = probe["reply"]
+	connected.emit(server["name"])
+
+func select_server(index: int) -> void:
+	if index < 0 or index >= servers.size():
+		return
+	cancel_server_selection()
+	var selection := selection_generation
+	var run := generation
+	var server: Dictionary = servers[index]
+	var access: String = server["token"]
+	var started := Time.get_ticks_msec()
+	var deadline := started + int(connection_budget_seconds * 1000.0)
+	var probes: Array[Dictionary] = []
+	var count_by_rank := [0, 0, 0]
+	if not access.is_empty():
+		for connection in server["connections"]:
+			var rank: int = connection["rank"]
+			if count_by_rank[rank] >= 4:
+				continue
+			count_by_rank[rank] += 1
+			probes.append({"uri": connection["uri"], "rank": rank, "reply": [], "finished_at": 0, "launched": false})
+	message.emit("Testing secure connections to " + server["name"] + "…")
+	var last_finished := -1
+	while not probes.is_empty():
+		var now := Time.get_ticks_msec()
+		var finished := 0
+		var best: Dictionary = {}
+		var pending_rank := 3
+		for probe in probes:
+			# Hedge with Relay only if the direct checks have not succeeded yet.
+			if not probe["launched"] and (probe["rank"] != 2 or (best.is_empty() and (now - started >= 800 or finished == count_by_rank[0] + count_by_rank[1]))) and now < deadline:
+				probe["launched"] = true
+				_probe_library(probe, access, run, selection, deadline)
+			var reply: Array = probe["reply"]
+			if reply.is_empty():
+				pending_rank = mini(pending_rank, probe["rank"])
+				continue
+			finished += 1
+			if best.is_empty() and _is_library_reply(reply):
+				best = probe
+		if not best.is_empty():
+			var grace := 750 if best["rank"] == 2 else 250
+			if pending_rank >= best["rank"] or now - int(best["finished_at"]) >= grace or now >= deadline:
+				cancel_server_selection()
+				_activate_server(server, best)
+				return
+		if finished == probes.size() or now >= deadline:
+			break
+		if finished != last_finished:
+			last_finished = finished
+			message.emit("Testing secure connections to %s…\n%d of %d routes checked. Up to %d seconds." % [server["name"], finished, probes.size(), ceili(connection_budget_seconds)])
+		await get_tree().process_frame
+		if not _selection_current(run, selection):
+			return
+	cancel_server_selection()
+	preferred_server = ""
+	var reason := ""
+	if access.is_empty():
+		reason = "Plex didn't give Retro Rental a server access token."
+	elif probes.is_empty():
+		reason = "Plex didn't advertise an HTTPS route for this server."
+	else:
+		var route_errors := {}
+		var route_names := ["Local", "Remote", "Relay"]
+		for probe in probes:
+			var route: String = route_names[probe["rank"]]
+			var reply: Array = probe["reply"]
+			var failure := "timed out" if reply.is_empty() else _route_failure(reply)
+			var errors: Array = route_errors.get(route, [])
+			if not failure in errors:
+				errors.append(failure)
+			route_errors[route] = errors
+		var summary := PackedStringArray()
+		for route in route_names:
+			if route_errors.has(route):
+				summary.append(route + ": " + ", ".join(PackedStringArray(route_errors[route].slice(0, 3))))
+		reason = "\n".join(summary)
+	server_connection_failed.emit("Couldn't open " + server["name"] + " securely.\n" + reason)
+
+func invalidate_browse() -> void:
+	browse_generation += 1
+
+func load_libraries() -> void:
+	browse_generation += 1
+	var request_id := browse_generation
+	var run := generation
+	if server_url.is_empty():
+		browse_error.emit("No server is connected. Reconnect Plex.")
+		return
+	var reply := pending_library_probe
+	pending_library_probe = []
+	if reply.is_empty():
+		reply = await _cached_metadata(library_sections_path)
+	if run != generation or request_id != browse_generation:
+		return
+	if not reply[0] or not reply[1] is Dictionary or not reply[1].get("MediaContainer") is Dictionary:
+		browse_error.emit("Could not load libraries. Check the server connection and retry.")
+		return
+	var result: Array = []
+	var directories = reply[1]["MediaContainer"].get("Directory", [])
+	if directories is Array:
+		for item in directories:
+			if item is Dictionary and str(item.get("type", "")) in ["movie", "show"] and str(item.get("key", "")).is_valid_int():
+				result.append({"key": str(item["key"]), "title": str(item.get("title", "Library")), "type": str(item["type"])})
+	libraries_ready.emit(result)
+
+func _store_cached_metadata(path: String) -> Array:
+	var cache_key := "v2:" + path
+	var cached := cache.get_entry(cache_key, "metadata", 300)
+	if not cached.is_empty():
+		var saved = JSON.parse_string(cached.get_string_from_utf8())
+		if saved is Dictionary and saved.get("MediaContainer") is Dictionary:
+			return [true, saved]
+	var run := generation
+	var request_id := inventory_generation
+	var reply := await _request(server_url + path, HTTPClient.METHOD_GET, server_token)
+	if run != generation or request_id != inventory_generation:
+		return [false, null]
+	if reply[0] and reply[1] is Dictionary and reply[1].get("MediaContainer") is Dictionary:
+		var sanitized := _sanitize_container(reply[1]["MediaContainer"])
+		if not cache.put_entry(cache_key, "metadata", JSON.stringify({"MediaContainer": sanitized}).to_utf8_buffer()):
+			return [false, null, 0]
+		return [true, {"MediaContainer": sanitized}]
+	return reply
+
+func load_store_inventory(libraries: Array) -> void:
+	inventory_generation += 1
+	var request_id := inventory_generation
+	var run := generation
+	var inventory: Array = []
+	var collections: Array = []
+	var preview_sent := false
+	for library in libraries:
+		if not library is Dictionary or not str(library.get("key", "")).is_valid_int():
+			continue
+		var key := str(library["key"])
+		var offset := 0
+		while true:
+			store_inventory_progress.emit("Loading " + str(library.get("title", "library")) + "… " + str(offset) + " titles")
+			var path := "/library/sections/" + key + "/all?X-Plex-Container-Start=" + str(offset) + "&X-Plex-Container-Size=" + str(PAGE_SIZE)
+			var reply := await _store_cached_metadata(path)
+			if run != generation or request_id != inventory_generation:
+				return
+			if not reply[0] or not reply[1] is Dictionary or not reply[1].get("MediaContainer") is Dictionary:
+				store_inventory_error.emit("Could not load the complete library. Check the server connection and retry.")
+				return
+			var container: Dictionary = reply[1]["MediaContainer"]
+			var batch = container.get("Metadata", [])
+			if not batch is Array:
+				store_inventory_error.emit("Plex returned invalid library metadata.")
+				return
+			for item in batch:
+				if item is Dictionary:
+					item["_library_type"] = str(library.get("type", ""))
+					inventory.append(item)
+			if not preview_sent and not inventory.is_empty():
+				preview_sent = true
+				store_inventory_preview.emit(inventory.duplicate())
+			offset += batch.size()
+			var total := int(container.get("totalSize", -1))
+			if batch.is_empty() or (total >= 0 and offset >= total) or (total < 0 and batch.size() < PAGE_SIZE):
+				break
+		if str(library.get("type", "")) != "movie":
+			continue
+		var collection_offset := 0
+		while true:
+			var list_path := "/library/sections/" + key + "/collections?X-Plex-Container-Start=" + str(collection_offset) + "&X-Plex-Container-Size=" + str(PAGE_SIZE)
+			var list_reply := await _store_cached_metadata(list_path)
+			if run != generation or request_id != inventory_generation:
+				return
+			if not list_reply[0] or not list_reply[1] is Dictionary or not list_reply[1].get("MediaContainer") is Dictionary:
+				store_inventory_error.emit("Could not load Plex collections. Check the connection and retry.")
+				return
+			var listed: Dictionary = list_reply[1]["MediaContainer"]
+			var batch = listed.get("Metadata", [])
+			if not batch is Array or batch.is_empty():
+				break
+			for collection in batch:
+				if not collection is Dictionary or not str(collection.get("ratingKey", "")).is_valid_int():
+					continue
+				var group_items: Array = []
+				var item_offset := 0
+				while true:
+					var group_path := "/library/collections/" + str(collection["ratingKey"]) + "/items?X-Plex-Container-Start=" + str(item_offset) + "&X-Plex-Container-Size=" + str(PAGE_SIZE)
+					var group_reply := await _store_cached_metadata(group_path)
+					if run != generation or request_id != inventory_generation:
+						return
+					if not group_reply[0] or not group_reply[1] is Dictionary or not group_reply[1].get("MediaContainer") is Dictionary:
+						store_inventory_error.emit("Could not load every collection. Check the connection and retry.")
+						return
+					var group_container: Dictionary = group_reply[1]["MediaContainer"]
+					var group_batch = group_container.get("Metadata", [])
+					if not group_batch is Array or group_batch.is_empty():
+						break
+					group_items.append_array(group_batch)
+					item_offset += group_batch.size()
+					var group_total := int(group_container.get("totalSize", -1))
+					if (group_total >= 0 and item_offset >= group_total) or (group_total < 0 and group_batch.size() < PAGE_SIZE):
+						break
+				if not group_items.is_empty():
+					collections.append({"title": str(collection.get("title", "Collection")), "items": group_items, "thumb": collection.get("thumb", ""), "art": collection.get("art", "")})
+			collection_offset += batch.size()
+			var collection_total := int(listed.get("totalSize", -1))
+			if (collection_total >= 0 and collection_offset >= collection_total) or (collection_total < 0 and batch.size() < PAGE_SIZE):
+				break
+	# Include every season and episode so the loading screen warms their covers too.
+	var tv_artwork: Array = []
+	for show in inventory:
+		if not show is Dictionary or str(show.get("_library_type", "")) != "show" or not str(show.get("ratingKey", "")).is_valid_int():
+			continue
+		var parents: Array = [{"key": str(show["ratingKey"]), "level": 0}]
+		while not parents.is_empty():
+			var parent: Dictionary = parents.pop_front()
+			var child_offset := 0
+			while true:
+				store_inventory_progress.emit("Loading TV details: " + str(show.get("title", "show")) + "…")
+				var child_path := "/library/metadata/" + str(parent["key"]) + "/children?X-Plex-Container-Start=" + str(child_offset) + "&X-Plex-Container-Size=" + str(PAGE_SIZE)
+				var child_reply := await _store_cached_metadata(child_path)
+				if run != generation or request_id != inventory_generation:
+					return
+				if not child_reply[0] or not child_reply[1] is Dictionary or not child_reply[1].get("MediaContainer") is Dictionary:
+					store_inventory_error.emit("Could not load every TV season and episode. Check the connection and retry.")
+					return
+				var child_container: Dictionary = child_reply[1]["MediaContainer"]
+				var children = child_container.get("Metadata", [])
+				if not children is Array:
+					store_inventory_error.emit("Plex returned invalid TV metadata.")
+					return
+				for child in children:
+					if child is Dictionary:
+						tv_artwork.append(child)
+						if int(parent["level"]) == 0 and str(child.get("type", "")) == "season" and str(child.get("ratingKey", "")).is_valid_int():
+							parents.append({"key": str(child["ratingKey"]), "level": 1})
+				child_offset += children.size()
+				var child_total := int(child_container.get("totalSize", -1))
+				if children.is_empty() or (child_total >= 0 and child_offset >= child_total) or (child_total < 0 and children.size() < PAGE_SIZE):
+					break
+	store_inventory_ready.emit(inventory, collections, tv_artwork)
+
+func load_store_children(key: String, title: String) -> void:
+	browse_generation += 1
+	var request_id := browse_generation
+	var run := generation
+	if server_url.is_empty() or not key.is_valid_int():
+		browse_error.emit("This TV title is unavailable.")
+		return
+	var items: Array = []
+	var offset := 0
+	while true:
+		var path := "/library/metadata/" + key + "/children?X-Plex-Container-Start=" + str(offset) + "&X-Plex-Container-Size=" + str(PAGE_SIZE)
+		var reply := await _cached_metadata(path)
+		if run != generation or request_id != browse_generation:
+			return
+		if not reply[0] or not reply[1] is Dictionary or not reply[1].get("MediaContainer") is Dictionary:
+			browse_error.emit("Could not load seasons or episodes. Check the connection and retry.")
+			return
+		var container: Dictionary = reply[1]["MediaContainer"]
+		var batch = container.get("Metadata", [])
+		if not batch is Array:
+			browse_error.emit("Plex returned invalid TV metadata.")
+			return
+		items.append_array(batch)
+		offset += batch.size()
+		var total := int(container.get("totalSize", -1))
+		if batch.is_empty() or (total >= 0 and offset >= total) or (total < 0 and batch.size() < PAGE_SIZE):
+			break
+	store_children_ready.emit(items, title)
+
+func _page_sort_query(children: bool, sort_key: String) -> String:
+	if not children and sort_key in ["addedAt:desc", "originallyAvailableAt:desc"]:
+		return "&sort=" + sort_key.uri_encode()
+	return ""
+
+func load_page(key: String, offset: int, children: bool = false, sort_key: String = "") -> void:
+	browse_generation += 1
+	var request_id := browse_generation
+	var run := generation
+	if server_url.is_empty() or not key.is_valid_int() or offset < 0:
+		browse_error.emit("Library is unavailable. Reconnect Plex.")
+		return
+	var path := ("/library/metadata/" + key + "/children") if children else ("/library/sections/" + key + "/all")
+	var sort_query := _page_sort_query(children, sort_key)
+	var url := server_url + path + "?X-Plex-Container-Start=" + str(offset) + "&X-Plex-Container-Size=" + str(PAGE_SIZE) + sort_query
+	var reply := await _cached_metadata(url.trim_prefix(server_url))
+	if run != generation or request_id != browse_generation:
+		return
+	if not reply[0] or not reply[1] is Dictionary or not reply[1].get("MediaContainer") is Dictionary:
+		browse_error.emit("Could not load titles. Check the server connection and retry.")
+		return
+	var container: Dictionary = reply[1]["MediaContainer"]
+	var items = container.get("Metadata", [])
+	if not items is Array:
+		browse_error.emit("The server returned an invalid library response.")
+		return
+	var total := int(container.get("totalSize", -1))
+	page_ready.emit(items, offset, total)
+
+func cancel_poster() -> void:
+	poster_generation += 1
+	pending_poster.clear()
+	if is_instance_valid(poster_request):
+		poster_request.cancel_request()
+		poster_request.queue_free()
+		poster_request = null
+
+var artwork_profiles: Dictionary = {}
+
+func _poster_http_failure(result: int, status: int) -> Dictionary:
+	if result == HTTPRequest.RESULT_TIMEOUT:
+		return {"kind": "Request timeout", "retryable": true, "pressure": true}
+	if result == HTTPRequest.RESULT_BODY_SIZE_LIMIT_EXCEEDED:
+		return {"kind": "Response too large", "retryable": false, "pressure": false}
+	if result != HTTPRequest.RESULT_SUCCESS:
+		return {"kind": "Network/HTTP error %d" % result, "retryable": true, "pressure": true}
+	var transient := status == 408 or status == 429 or status >= 500
+	return {"kind": "HTTP %d" % status, "retryable": transient, "pressure": transient}
+
+func _fail_poster(request_id: int, kind: String, retryable: bool, pressure: bool = false) -> void:
+	last_poster_failure = {"kind": kind, "retryable": retryable, "pressure": pressure}
+	poster_failed.emit(request_id)
+
+func load_poster(path: String, request_id: int) -> void:
+	cancel_poster()
+	last_poster_failure.clear()
+	last_poster_from_cache = false
+	if server_url.is_empty() or not path.begins_with("/library/metadata/") or ".." in path or "\r" in path or "\n" in path:
+		_fail_poster(request_id, "Invalid artwork request", false)
+		return
+	var run := generation
+	var poster_run := poster_generation
+	var cached := cache.get_entry(path, "poster", 2147483647)
+	if not cached.is_empty():
+		last_poster_from_cache = true
+		_decode_poster_async(cached, path, request_id, run, poster_run, false)
+		return
+	var req := HTTPRequest.new()
+	req.use_threads = true
+	poster_request = req
+	req.timeout = http_timeout
+	req.max_redirects = 0
+	req.body_size_limit = 8388608
+	add_child(req)
+	var profile := str(artwork_profiles.get(path, "cover"))
+	var dimensions := Vector2i(400, 600)
+	if profile == "background" or (not artwork_profiles.has(path) and "/art" in path):
+		dimensions = Vector2i(1280, 720)
+	elif profile == "episode":
+		dimensions = Vector2i(320, 180)
+	var quality_scale := 0.65 if artwork_quality == "compact" else (1.25 if artwork_quality == "high" else 1.0)
+	dimensions = Vector2i(Vector2(dimensions) * quality_scale)
+	var resized_path := "/photo/:/transcode?width=%d&height=%d&minSize=0&upscale=0&url=%s" % [dimensions.x, dimensions.y, path.uri_encode()]
+	var error := req.request(server_url + resized_path, _headers(server_token), HTTPClient.METHOD_GET)
+	if error != OK:
+		cancel_poster()
+		_fail_poster(request_id, "Request start error %d" % error, true, true)
+		return
+	var result: Array = await req.request_completed
+	if not is_instance_valid(req) or req != poster_request or run != generation:
+		return
+	transfer_bytes += (result[3] as PackedByteArray).size()
+	poster_request = null
+	req.queue_free()
+	if result[0] != HTTPRequest.RESULT_SUCCESS or result[1] < 200 or result[1] >= 300:
+		var failure := _poster_http_failure(int(result[0]), int(result[1]))
+		_fail_poster(request_id, failure["kind"], failure["retryable"], failure["pressure"])
+		return
+	var bytes: PackedByteArray = result[3]
+	_decode_poster_async(bytes, path, request_id, run, poster_run)
+
+func _decode_poster_async(bytes: PackedByteArray, path: String, request_id: int, run: int, poster_run: int, persist: bool = true) -> void:
+	if decode_active:
+		pending_poster = {"bytes": bytes, "path": path, "request_id": request_id, "run": run, "poster_run": poster_run, "persist": persist}
+		return
+	decode_active = true
+	var thread := Thread.new()
+	decode_thread = thread
+	var result := thread.start(_decode_poster.bind(bytes, path, request_id, run, poster_run, thread, persist))
+	if result != OK:
+		decode_active = false
+		decode_thread = null
+		_fail_poster(request_id, "Image decoder start error %d" % result, true)
+
+func _decode_poster(bytes: PackedByteArray, path: String, request_id: int, run: int, poster_run: int, thread: Thread, persist: bool) -> void:
+	var image := Image.new()
+	var decoded := image.load_png_from_buffer(bytes) if bytes.size() >= 8 and bytes[0] == 137 and bytes[1] == 80 else image.load_jpg_from_buffer(bytes)
+	if decoded == OK and image.get_width() <= 4096 and image.get_height() <= 4096:
+		var largest := maxi(image.get_width(), image.get_height())
+		if largest > 600:
+			var scale_factor := 600.0 / largest
+			image.resize(maxi(1, int(image.get_width() * scale_factor)), maxi(1, int(image.get_height() * scale_factor)), Image.INTERPOLATE_BILINEAR)
+		_finish_poster.call_deferred(request_id, run, poster_run, image, bytes, path, thread, persist)
+	else:
+		_finish_poster.call_deferred(request_id, run, poster_run, null, bytes, path, thread, persist)
+
+func _finish_poster(request_id: int, run: int, poster_run: int, image: Image, bytes: PackedByteArray, path: String, thread: Thread, persist: bool) -> void:
+	if thread.is_started():
+		thread.wait_to_finish()
+	decode_thread = null
+	decode_active = false
+	if run == generation and poster_run == poster_generation:
+		if image != null:
+			if persist and not cache.put_entry(path, "poster", bytes):
+				_fail_poster(request_id, "Cache write failed", false)
+			else:
+				poster_ready.emit(request_id, image)
+		else:
+			cache.remove_entry(path, "poster")
+			_fail_poster(request_id, "Image decode failed", true)
+	if not pending_poster.is_empty():
+		var next := pending_poster.duplicate()
+		pending_poster.clear()
+		if next["run"] == generation and next["poster_run"] == poster_generation:
+			_decode_poster_async(next["bytes"], next["path"], next["request_id"], next["run"], next["poster_run"], next["persist"])
+
+func _exit_tree() -> void:
+	cancel_poster()
+	if is_instance_valid(decode_thread) and decode_thread.is_started():
+		decode_thread.wait_to_finish()
+
+func refresh_cache() -> void:
+	invalidate_browse()
+	cancel_poster()
+	cache.clear_scope()
+
+func _cached_metadata(path: String) -> Array:
+	var cached := cache.get_entry("v2:" + path, "metadata", 300)
+	if not cached.is_empty():
+		var saved = JSON.parse_string(cached.get_string_from_utf8())
+		if saved is Dictionary and saved.get("MediaContainer") is Dictionary:
+			return [true, saved]
+	var run := generation
+	var request_id := browse_generation
+	var reply := await _request(server_url + path, HTTPClient.METHOD_GET, server_token)
+	if run != generation or request_id != browse_generation:
+		return [false, null]
+	if reply[0] and reply[1] is Dictionary and reply[1].get("MediaContainer") is Dictionary:
+		var sanitized := _sanitize_container(reply[1]["MediaContainer"])
+		cache.put_entry("v2:" + path, "metadata", JSON.stringify({"MediaContainer": sanitized}).to_utf8_buffer())
+		return [true, {"MediaContainer": sanitized}]
+	return reply
+
+func _sanitize_container(source: Dictionary) -> Dictionary:
+	var clean := {}
+	for key in ["size", "totalSize", "offset"]:
+		if source.has(key):
+			clean[key] = source[key]
+	for collection in ["Directory", "Metadata"]:
+		if not source.get(collection) is Array:
+			continue
+		var items: Array = []
+		for item in source[collection]:
+			if not item is Dictionary:
+				continue
+			var filtered := {}
+			for key in ["key", "title", "type", "ratingKey", "year", "summary", "thumb", "art", "rating", "audienceRating", "contentRating", "duration", "parentRatingKey", "grandparentRatingKey", "index", "parentIndex", "grandparentTitle", "addedAt", "originallyAvailableAt", "viewOffset", "viewCount", "lastViewedAt"]:
+				if item.has(key):
+					filtered[key] = str(item[key]).split("?")[0] if key in ["thumb", "art"] else item[key]
+			var genres: Array = []
+			if item.get("Genre") is Array:
+				for genre in item["Genre"]:
+					if genre is Dictionary and genre.has("tag"):
+						genres.append({"tag": str(genre["tag"])})
+			filtered["Genre"] = genres
+			items.append(filtered)
+		clean[collection] = items
+	return clean
