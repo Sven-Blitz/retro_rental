@@ -74,6 +74,19 @@ var tv_list_key := ""
 var full_workers: Array = []
 var full_worker_jobs: Array = []
 var full_background: Array[String] = []
+
+# Keep sync and display rotation independent: a slow server should not
+# prevent rotating artwork already available in the catalog.
+const CATALOG_SYNC_MS := 15 * 60 * 1000
+const FEATURE_ROTATE_MS := 8 * 60 * 1000
+var catalog_libraries: Array = []
+var catalog_sync_at := 0
+var catalog_sync_busy := false
+var warm_catalog_start := false
+var staged_catalog: Array = []
+var feature_rotate_at := 0
+var feature_rotation := 0
+
 var load_phase := ""
 var preload_total := 0
 var preload_done := 0
@@ -942,6 +955,22 @@ func _test_lobby_displays() -> void:
 	for display in full_store.lobby_displays:
 		assert(not per_department[display["department"]].has(display["key"]), "Title repeated on the same stand")
 		per_department[display["department"]][display["key"]] = true
+	var saved_layout: Array = full_store.bays.duplicate(true)
+	var new_titles: Array = []
+	for n in range(80, 92):
+		new_titles.append({"title": "Newly synced %d" % n, "ratingKey": str(n), "type": "movie",
+			"thumb": "/library/metadata/%d/thumb" % n, "addedAt": n + 100,
+			"originallyAvailableAt": Time.get_date_string_from_system()})
+	var paths: Array = full_store.queue_feature_rotation(items + new_titles, 0)
+	assert(full_store.featured_posters.size() == 8, "Four additional posters should be mounted away from the entrance")
+	var display: Dictionary = full_store.lobby_displays.filter(func(slot): return slot["department"] == "NEW RELEASES")[0]
+	assert(paths.has(str(display["pending"]["thumb"])), "Recently released title not queued")
+	assert(int(display["item"]["ratingKey"]) < 80, "Promotion changed before the replacement cover was ready")
+	for path in paths:
+		full_store.set_feature_cover(path, image)
+	assert(int(display["item"]["ratingKey"]) >= 80 and display["material"].albedo_texture != null, "Artwork and the selectable title must change together")
+	assert(full_store.bays == saved_layout, "Feature rotation must not move any regular shelves")
+	print("RETRO_RENTAL_ROTATING_FEATURES_OK")
 	# Libraries with no movie artwork do not retain stale stands or collision.
 	full_store.show_catalog([{"title": "TV SHOWS", "items": [{"title": "Show", "type": "show"}]}])
 	assert(full_store.lobby_displays.is_empty() and full_store.featured_materials.is_empty(), "Catalog rebuild retained stale promotional artwork")
@@ -1538,6 +1567,7 @@ func _process(delta: float) -> void:
 			if int(request["due_ms"]) <= Time.get_ticks_msec():
 				_schedule_full_pump()
 				break
+	_tick_catalog_sync()
 	if pending_store_update:
 		_apply_store_inventory()
 	elapsed += delta
@@ -1582,6 +1612,8 @@ func _build_plex_interface() -> void:
 	plex.connected.connect(_plex_connected)
 	plex.libraries_ready.connect(_libraries_for_store)
 	plex.store_inventory_ready.connect(_store_inventory_ready)
+	plex.background_inventory_ready.connect(_background_catalog_ready)
+	plex.background_inventory_failed.connect(_background_catalog_failed)
 	plex.store_inventory_preview.connect(_store_inventory_preview)
 	plex.store_inventory_error.connect(_store_inventory_error)
 	plex.store_inventory_progress.connect(_store_inventory_progress)
@@ -1686,6 +1718,7 @@ func _open_plex(pick_servers: bool = false) -> void:
 		main_canvas.visible = false
 		_set_original_scene_visible(false)
 		full_request_id = -1
+		_adopt_staged_catalog()
 		full_store.show_catalog(full_sections)
 		_open_store_overview()
 		if not ("--smoke-test" in OS.get_cmdline_user_args()):
@@ -1698,6 +1731,7 @@ func _open_plex(pick_servers: bool = false) -> void:
 	plex.resume_or_signin(pick_servers)
 
 func _close_plex() -> void:
+	_reset_catalog_sync()
 	store_overview.hide()
 	_reset_phase3_navigation()
 	beta_continue_origin = false
@@ -1755,6 +1789,7 @@ func _clear_and_signin() -> void:
 	plex.start()
 
 func _logout() -> void:
+	_reset_catalog_sync()
 	_reset_phase3_navigation()
 	load_phase = ""
 	if loading_bar:
@@ -1922,6 +1957,7 @@ func _browse_button(text: String, action: Callable, parent: Container = null) ->
 	return button
 
 func _load_libraries() -> void:
+	_reset_catalog_sync()
 	if not ("--smoke-test" in OS.get_cmdline_user_args()):
 		load_phase = "catalog"
 		_begin_download_stats()
@@ -1954,7 +1990,73 @@ func _libraries_for_store(items: Array) -> void:
 	loading_bar.visible = false
 	plex_text.text = "Loading your Plex libraries and collections…"
 	_browse_button("Cancel", _close_plex).grab_focus()
+	catalog_libraries = items.duplicate()
+	var snapshot: Array = plex.load_inventory_snapshot(catalog_libraries)
+	if snapshot.size() == 3 and not snapshot[0].is_empty():
+		warm_catalog_start = true
+		_store_inventory_ready(snapshot[0], snapshot[1], snapshot[2])
+		return
 	plex.load_store_inventory(items)
+
+func _reset_catalog_sync() -> void:
+	if catalog_sync_busy:
+		plex.inventory_generation += 1
+	catalog_libraries.clear()
+	staged_catalog.clear()
+	catalog_sync_at = 0
+	feature_rotate_at = 0
+	catalog_sync_busy = false
+	warm_catalog_start = false
+
+func _tick_catalog_sync() -> void:
+	var in_store: bool = full_store_session and full_store.active and full_store.interaction_enabled and not plex_panel.visible and load_phase.is_empty() and not main_canvas.visible
+	plex.background_inventory_paused = not in_store
+	if catalog_libraries.is_empty() or not in_store:
+		return
+	var now := Time.get_ticks_msec()
+	if feature_rotate_at > 0 and now >= feature_rotate_at:
+		feature_rotate_at = now + FEATURE_ROTATE_MS
+		_refresh_feature_artwork()
+	if not catalog_sync_busy and catalog_sync_at > 0 and now >= catalog_sync_at and _full_active_count() == 0 and full_queue.is_empty() and full_background.is_empty():
+		catalog_sync_busy = true
+		catalog_sync_at = now + CATALOG_SYNC_MS
+		plex.load_store_inventory(catalog_libraries, true)
+
+func _background_catalog_failed() -> void:
+	catalog_sync_busy = false
+	# Keep the usable store and retry quietly rather than interrupt browsing.
+	catalog_sync_at = Time.get_ticks_msec() + 60000
+
+func _background_catalog_ready(items: Array, collections: Array, tv: Array) -> void:
+	if not catalog_sync_busy or catalog_libraries.is_empty():
+		return
+	catalog_sync_busy = false
+	# Do not replace the scene with an empty catalog while someone browses.
+	# Invalidate its old snapshot so a later reconnect can see the empty result.
+	plex.save_inventory_snapshot(catalog_libraries, items, collections, tv)
+	if items.is_empty():
+		return
+	staged_catalog = [items, collections, tv]
+	feature_rotate_at = Time.get_ticks_msec() + 50
+
+func _adopt_staged_catalog() -> void:
+	if staged_catalog.is_empty():
+		return
+	store_catalog_items = staged_catalog[0]
+	store_catalog_collections = staged_catalog[1]
+	_index_beta_catalog(store_catalog_items, staged_catalog[2])
+	plex.artwork_profiles = _select_artwork(store_catalog_items, store_catalog_collections, staged_catalog[2])
+	full_sections = _sections_for_current_layout()
+	staged_catalog.clear()
+
+func _refresh_feature_artwork() -> void:
+	var items: Array = store_catalog_items if staged_catalog.is_empty() else staged_catalog[0]
+	for path in full_store.queue_feature_rotation(items, feature_rotation):
+		if not full_background.has(path):
+			full_background.push_front(path)
+	feature_rotation += 1
+	if not full_background.is_empty():
+		_schedule_full_pump()
 
 func _store_inventory_progress(message: String) -> void:
 	if plex_screen == "store_loading":
@@ -1981,6 +2083,7 @@ func _sections_for_current_layout() -> Array:
 	return sections
 
 func _refresh_store_layout() -> void:
+	_adopt_staged_catalog()
 	var sections := _sections_for_current_layout()
 	if sections.is_empty():
 		return
@@ -2005,6 +2108,8 @@ func _refresh_store_layout() -> void:
 func _store_inventory_ready(items: Array, collections: Array, tv_artwork: Array = []) -> void:
 	if plex_screen != "store_loading":
 		return
+	if not warm_catalog_start:
+		plex.save_inventory_snapshot(catalog_libraries, items, collections, tv_artwork)
 	_index_beta_catalog(items, tv_artwork)
 	_sync_rental_scope()
 	store_catalog_items = items.duplicate()
@@ -2023,6 +2128,14 @@ func _store_inventory_ready(items: Array, collections: Array, tv_artwork: Array 
 	fallback_paths.clear()
 	var seen := _select_artwork(items, collections, tv_artwork)
 	plex.artwork_profiles = seen
+	var now := Time.get_ticks_msec()
+	catalog_sync_at = now + (1000 if warm_catalog_start else CATALOG_SYNC_MS)
+	feature_rotate_at = now + 100
+	if warm_catalog_start:
+		load_phase = "building"
+		plex_text.text = "Opening your saved rental store…"
+		_prepare_store_display.call_deferred()
+		return
 	plex.cache.retain_artwork(seen)
 	for path in seen:
 		full_background.append(str(path))
@@ -2107,7 +2220,17 @@ func _prepare_store_display() -> void:
 	full_store.show_catalog(full_sections)
 	display_total = full_queue.size()
 	display_geometry_ready = true
-	_update_loading_progress()
+	if warm_catalog_start:
+		warm_catalog_start = false
+		load_phase = ""
+		loading_bar.visible = false
+		_clear_plex_list()
+		plex_screen = "store_active"
+		download_overlay.hide()
+		plex_panel.visible = false
+		_open_store_overview()
+	else:
+		_update_loading_progress()
 	_schedule_full_pump()
 
 func _check_loading_complete() -> void:
@@ -2817,6 +2940,7 @@ func _full_worker_ready(request_id: int, image: Image, index: int) -> void:
 		return
 	full_worker_jobs[index] = {}
 	if full_store.active:
+		full_store.set_feature_cover(str(request["path"]), image)
 		for key in request["keys"]:
 			full_store.set_cover(key, image)
 	if load_phase in ["artwork", "display"] and int(request.get("attempt", 0)) > 0:

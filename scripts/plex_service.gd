@@ -9,6 +9,8 @@ signal connected(name: String)
 signal server_connection_failed(text: String)
 signal libraries_ready(items: Array)
 signal store_inventory_ready(items: Array, collections: Array, tv_artwork: Array)
+signal background_inventory_ready(items: Array, collections: Array, tv_artwork: Array)
+signal background_inventory_failed
 signal store_inventory_preview(items: Array)
 signal store_inventory_error(text: String)
 signal store_inventory_progress(text: String)
@@ -710,9 +712,9 @@ func load_libraries() -> void:
 				result.append({"key": str(item["key"]), "title": str(item.get("title", "Library")), "type": str(item["type"])})
 	libraries_ready.emit(result)
 
-func _store_cached_metadata(path: String, source: String = "") -> Array:
+func _store_cached_metadata(path: String, source: String = "", fresh: bool = false) -> Array:
 	var cache_key := "v2:" + source + (":" if not source.is_empty() else "") + path
-	var cached := cache.get_entry(cache_key, "metadata", 300)
+	var cached := PackedByteArray() if fresh else cache.get_entry(cache_key, "metadata", 300)
 	if not cached.is_empty():
 		var saved = JSON.parse_string(cached.get_string_from_utf8())
 		if saved is Dictionary and saved.get("MediaContainer") is Dictionary:
@@ -735,9 +737,12 @@ func _store_cached_metadata(path: String, source: String = "") -> Array:
 const INVENTORY_START := 8
 const INVENTORY_MIN := 2
 const INVENTORY_MAX := 70
+const BACKGROUND_INVENTORY_MAX := 32
+const SNAPSHOT_MAX_BYTES := 64 * 1024 * 1024
 const INVENTORY_ATTEMPTS := 3
 # Includes pages still draining from a cancelled load.
 var _inventory_inflight := 0
+var background_inventory_paused := false
 
 func _inventory_current(state: Dictionary) -> bool:
 	return state["run"] == generation and state["id"] == inventory_generation
@@ -752,7 +757,7 @@ func _inventory_feedback(state: Dictionary, elapsed: int, retryable: bool, now: 
 			return
 		state["good"] += 1
 		if int(state["good"]) >= 12:
-			state["limit"] = mini(INVENTORY_MAX, int(state["limit"]) + 5)
+			state["limit"] = mini(int(state.get("ceiling", INVENTORY_MAX)), int(state["limit"]) + 5)
 			state["good"] = 0
 		return
 	state["good"] = 0
@@ -770,7 +775,7 @@ func _inventory_page(state: Dictionary, stage: Dictionary, job: Dictionary) -> v
 	stage["active"] += 1
 	var started := Time.get_ticks_msec()
 	var path := str(job["path"]) + "?X-Plex-Container-Start=%d&X-Plex-Container-Size=%d" % [job["offset"], PAGE_SIZE]
-	var reply := await _store_cached_metadata(path, str(job["source"]))
+	var reply := await _store_cached_metadata(path, str(job["source"]), bool(state["background"]))
 	_inventory_inflight -= 1
 	stage["active"] -= 1
 	if not _inventory_current(state) or stage["failed"]:
@@ -831,12 +836,14 @@ func _load_inventory_stage(state: Dictionary, jobs: Array, label: String, previe
 		var progress := "%s… %d/%d • %d/%d workers" % [label, stage["done"], jobs.size(), stage["active"], state["limit"]]
 		if paused:
 			progress += " • Waiting to retry"
-		if progress != previous:
+		if not state["background"] and progress != previous:
 			previous = progress
 			store_inventory_progress.emit(progress)
 		# Limit even cache hits per frame. Never wait on a single slow page to
 		# schedule unrelated pages, but keep each endpoint's offsets sequential.
 		for slot in range(8):
+			if state["background"] and background_inventory_paused:
+				break
 			if not _inventory_current(state) or stage["failed"] or index >= stage["queue"].size() or _inventory_inflight >= int(state["limit"]) or Time.get_ticks_msec() < int(state["resume_at"]):
 				break
 			var job: Dictionary = stage["queue"][index]
@@ -852,14 +859,18 @@ func _load_inventory_stage(state: Dictionary, jobs: Array, label: String, previe
 	if not _inventory_current(state):
 		return false
 	if stage["failed"]:
-		store_inventory_error.emit("Could not finish %s. Check the Plex server connection and retry." % label.to_lower())
+		if state["background"]:
+			background_inventory_failed.emit()
+		else:
+			store_inventory_error.emit("Could not finish %s. Check the Plex server connection and retry." % label.to_lower())
 		return false
 	return true
 
-func load_store_inventory(libraries: Array) -> void:
+func load_store_inventory(libraries: Array, background: bool = false) -> void:
 	inventory_generation += 1
 	var state := {"run": generation, "id": inventory_generation, "limit": INVENTORY_START,
-		"good": 0, "slow": 0, "hold": 0, "reduce_after": 0, "resume_at": 0, "preview_sent": false}
+		"good": 0, "slow": 0, "hold": 0, "reduce_after": 0, "resume_at": 0, "preview_sent": false,
+		"background": background, "ceiling": BACKGROUND_INVENTORY_MAX if background else INVENTORY_MAX}
 	var library_jobs: Array = []
 	var collection_lists: Array = []
 	for library in libraries:
@@ -870,7 +881,7 @@ func load_store_inventory(libraries: Array) -> void:
 		library_jobs.append(_inventory_job(key, prefix + "/all", library))
 		if str(library.get("type", "")) == "movie":
 			collection_lists.append(_inventory_job(key, prefix + "/collections", library))
-	if not await _load_inventory_stage(state, library_jobs, "Loading library titles", true):
+	if not await _load_inventory_stage(state, library_jobs, "Loading library titles", not background):
 		return
 	var inventory: Array = []
 	var show_jobs: Array = []
@@ -914,7 +925,67 @@ func load_store_inventory(libraries: Array) -> void:
 		tv_artwork.append_array(show_job["items"].filter(func(item): return item is Dictionary))
 		for season_job in show_job.get("seasons", []):
 			tv_artwork.append_array(season_job["items"].filter(func(item): return item is Dictionary))
-	store_inventory_ready.emit(inventory, collections, tv_artwork)
+	if background:
+		background_inventory_ready.emit(inventory, collections, tv_artwork)
+	else:
+		store_inventory_ready.emit(inventory, collections, tv_artwork)
+
+func _snapshot_path(libraries: Array) -> String:
+	if cache.scope.is_empty() or libraries.is_empty():
+		return ""
+	for library in libraries:
+		if not valid_media_key(str(library.get("key", ""))):
+			return ""
+	# One saved selection per account/server scope. The library fingerprint
+	# inside the file prevents displaying a different selection's titles.
+	return cache.directory + "/" + cache.scope + "_inventory.cache"
+
+func _snapshot_signature(libraries: Array) -> String:
+	var keys: Array[String] = []
+	for library in libraries:
+		keys.append(str(library["key"]))
+	keys.sort()
+	return JSON.stringify(keys).sha256_text()
+
+func load_inventory_snapshot(libraries: Array) -> Array:
+	var path := _snapshot_path(libraries)
+	if path.is_empty() or not FileAccess.file_exists(path):
+		return []
+	var file := FileAccess.open(path, FileAccess.READ)
+	if not file or file.get_length() > SNAPSHOT_MAX_BYTES:
+		return []
+	var raw := file.get_buffer(file.get_length()).decompress_dynamic(SNAPSHOT_MAX_BYTES, FileAccess.COMPRESSION_GZIP)
+	if raw.is_empty():
+		return []
+	var snapshot = bytes_to_var(raw)
+	if not snapshot is Array or snapshot.size() != 4 or snapshot[0] != _snapshot_signature(libraries):
+		return []
+	for index in range(1, 4):
+		if not snapshot[index] is Array:
+			return []
+	return snapshot.slice(1)
+
+func save_inventory_snapshot(libraries: Array, items: Array, collections: Array, tv: Array) -> void:
+	var path := _snapshot_path(libraries)
+	if path.is_empty():
+		return
+	if items.is_empty():
+		if FileAccess.file_exists(path):
+			DirAccess.remove_absolute(path)
+		return
+	var raw := var_to_bytes([_snapshot_signature(libraries), items, collections, tv])
+	if raw.size() > SNAPSHOT_MAX_BYTES:
+		return
+	var compressed := raw.compress(FileAccess.COMPRESSION_GZIP)
+	var temporary := path + ".tmp"
+	var file := FileAccess.open(temporary, FileAccess.WRITE)
+	if not file:
+		return
+	file.store_buffer(compressed)
+	var result := file.get_error()
+	file.close()
+	if result != OK or DirAccess.rename_absolute(temporary, path) != OK:
+		DirAccess.remove_absolute(temporary)
 
 func load_store_children(key: String, title: String) -> void:
 	browse_generation += 1

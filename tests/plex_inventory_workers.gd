@@ -74,6 +74,25 @@ func _run() -> void:
 	plex.calls.clear()
 	await plex.load_store_inventory(libs)
 	assert(response["ready"] == 2 and plex.calls.is_empty(), "Warm cached pages should avoid HTTP")
+	plex.save_inventory_snapshot(libs, response["items"], response["groups"], response["tv"])
+	var snapshot: Array = plex.load_inventory_snapshot(libs)
+	assert(snapshot.size() == 3 and snapshot[0] == response["items"] and snapshot[2] == response["tv"])
+	assert(plex.load_inventory_snapshot(libs.slice(0, 1)).is_empty(), "A snapshot cannot mix library selections")
+
+	var refreshed := {"count": 0, "first_title": ""}
+	plex.background_inventory_ready.connect(func(items, _groups, _tv):
+		refreshed["count"] += 1
+		refreshed["first_title"] = items[0]["title"])
+	plex.requests[BASE + "/library/sections/1/all" + QUERY % 0] = _response([{"title": "Updated", "ratingKey": 5000, "type": "movie"}], 1)
+	plex.peak = 0
+	plex.background_inventory_paused = true
+	plex.load_store_inventory(libs, true)
+	await create_timer(0.10).timeout
+	assert(plex.calls.is_empty(), "Do not start background pages while playback or a modal is in front")
+	plex.background_inventory_paused = false
+	await plex.background_inventory_ready
+	assert(plex.peak == 32 and refreshed["count"] == 1 and refreshed["first_title"] == "Updated" and response["ready"] == 2)
+	plex.calls.clear()
 	plex.cache.clear_scope()
 	plex.load_store_inventory(libs)
 	plex.cancel()
