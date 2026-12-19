@@ -621,6 +621,11 @@ func _test_store_entry_and_layout() -> void:
 	assert(get_viewport().gui_get_focus_owner() == store_overview.enter_button, "TV Select must reach Enter store")
 	_notification(NOTIFICATION_WM_GO_BACK_REQUEST)
 	assert(not store_overview.visible and full_store.active and full_store.navigation.enabled)
+	var marquee := full_store.geometry.find_child("VideoStore1991Marquee", true, false) as MeshInstance3D
+	assert(is_instance_valid(marquee) and marquee.position.y > full_store.camera.position.y, "The new marquee must sit above the aisle")
+	assert(full_store.geometry.find_children("VideoStore1991Mural*", "Sprite3D", true, false).size() == 4, "Lobby graphic missing")
+	assert((full_store.geometry.find_child("Finish_carpet", true, false).mesh.material.albedo_texture as ImageTexture).get_width() == 128)
+	assert(full_store.case_body_mesh.size.is_equal_approx(Vector3(0.91, 1.10, 0.14)), "Remodel changed the DVD case dimensions")
 	var target: Vector3 = full_store.SETTINGS_DESK + Vector3(0, 2.25, 0)
 	var seat := target + Vector3(-4.0, 1.15, 0)
 	full_store.camera.position = seat
@@ -644,6 +649,7 @@ func _test_store_entry_and_layout() -> void:
 	settings_panel.apply_button.pressed.emit()
 	assert(not settings_panel.visible and not store_overview.visible and full_store.navigation.enabled and full_store.camera.position.is_equal_approx(seat))
 	assert(device_preferences["departments"] == "genres only" and full_sections.size() == 1 and full_sections[0]["title"] == "ACTION")
+	assert(full_store.geometry.find_children("VideoStore1991Mural*", "Sprite3D", true, false).size() == 4, "Lobby graphics duplicated or disappeared during the rebuild")
 	assert(full_sections[0]["items"].size() == 2 and full_store.find_shelf("7001")["bay"] == 0)
 	var key: int = full_store.find_shelf("7001")["slot"]
 	var index: int = full_store.pool_keys.find(key)

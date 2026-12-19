@@ -8,7 +8,7 @@ static func texture(kind: String) -> ImageTexture:
 		return textures[kind]
 	var image := Image.create(128, 128, false, Image.FORMAT_RGB8)
 	var rng := RandomNumberGenerator.new()
-	rng.seed = 1995 + kind.hash()
+	rng.seed = 1991 + kind.hash()
 	for y in range(128):
 		for x in range(128):
 			var u := float(x) / 128.0
@@ -23,28 +23,30 @@ static func texture(kind: String) -> ImageTexture:
 					color = Color("d2bb96").lightened(maxf(0.0, grain))
 					color = color.darkened(maxf(0.0, -grain))
 				"vinyl":
-					# Commercial cream/blue-gray vinyl tiles and narrow seams.
-					var quadrant := (x / 64 + y / 64) % 2
-					color = Color("c7c2aa") if quadrant == 0 else Color("a6b6bf")
-					var fleck := sin(TAU * (u * 7.0 + v * 5.0)) * sin(TAU * (u * 4.0 - v * 9.0))
-					noise += fleck * 0.025
+					# Checkerboard linoleum and a soft terrazzo fleck in the lobby.
+					var light_tile := (x / 64 == y / 64)
+					color = Color("e3cbae") if light_tile else Color("6a344b")
+					if rng.randf() < 0.13:
+						noise += 0.058
 					if x % 64 < 1 or y % 64 < 1:
-						color = Color("71808a")
+						color = Color("593c4a")
 				"ceiling":
-					color = Color("dfded4")
+					color = Color("e7decf")
 					if rng.randf() < 0.09:
 						noise -= 0.055
 				"carpet":
-					color = Color("263951")
-					# Discrete flecks and a sparse repeating zig-zag in the original
-					# navy, teal and gold palette rather than a noisy photo pattern.
-					var dx := posmod(x + (y / 32) * 16, 32) - 16
-					var dy := posmod(y, 32) - 16
-					if abs(dx) + abs(dy) < 3:
-						color = Color("ac925c")
-					elif abs(dx) + abs(dy) < 6:
-						color = Color("3d6472")
-					noise += (0.006 if (x + y) % 2 == 0 else -0.006)
+					# Low-contrast Memphis shapes on plum carpet; legible covers
+					# stay the focus. Tile motifs are sparse to limit TV shimmer.
+					color = Color("372a43")
+					if x >= 9 and x <= 28 and absf(float(y - 23) - sin(float(x - 9) * 0.33) * 4.0) < 1.7:
+						color = Color("668b87")
+					elif y >= 43 and y <= 57 and abs(x - 86) <= (y - 43) / 2:
+						if y >= 55 or abs(x - 86) >= (y - 43) / 2 - 1:
+							color = Color("ad7188")
+					elif Vector2(x - 44, y - 100).length_squared() <= 15.0:
+						color = Color("b49b7d")
+					elif x >= 101 and x <= 113 and absi(y - 100 - (x - 101) / 2) <= 1:
+						color = Color("698491")
 			image.set_pixel(x, y, Color(clampf(color.r + noise, 0, 1), clampf(color.g + noise, 0, 1), clampf(color.b + noise, 0, 1)))
 	image.generate_mipmaps()
 	var result := ImageTexture.create_from_image(image)

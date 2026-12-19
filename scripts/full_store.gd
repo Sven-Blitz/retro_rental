@@ -2,6 +2,15 @@ extends Node3D
 const BannerSettings = preload("res://scripts/device_settings.gd")
 const RetroTheme = preload("res://scripts/retro_theme.gd")
 const StoreSurfaces = preload("res://scripts/store_surfaces.gd")
+const ERA_TEAL := Color("23696a")
+const ERA_BURGUNDY := Color("663249")
+const ERA_PLUM := Color("382638")
+const ERA_MINT := Color("8bd3bf")
+const ERA_ROSE := Color("e99eb0")
+const ERA_CREAM := Color("f6e4c9")
+const ERA_GOLD := Color("f3c88a")
+const VIDEO_STORE_ART = preload("res://assets/video_store_1991.svg")
+var staff_lettering: FontVariation
 ## A walkable rental store with double-sided racks and resident cover art.
 signal cover_requested(slot: int, item: Dictionary)
 signal inspect_requested(item: Dictionary)
@@ -387,10 +396,7 @@ func show_catalog(sections: Array, reuse_cover_textures: bool = false) -> void:
 	_box(Vector3(0.2, 8.2, depth), Vector3(-ROOM_HALF_WIDTH, 4.1, center_z), Color("e1e6ee"))
 	_box(Vector3(0.2, 8.2, depth), Vector3(ROOM_HALF_WIDTH, 4.1, center_z), Color("e1e6ee"))
 	_surface_plane("ceiling", Vector2(ROOM_HALF_WIDTH * 2.0, depth), Vector3(0, 8.12, center_z), true, Vector2(ROOM_HALF_WIDTH / 2.0, depth / 4.0))
-	# Blue wall bands and luminous ceiling panels establish the store interior.
-	_box(Vector3(ROOM_HALF_WIDTH * 2.0 - 0.2, 0.42, 0.24), Vector3(0, 6.8, back_z + 0.16), Color("244a80"))
-	_box(Vector3(0.24, 0.42, depth), Vector3(-ROOM_HALF_WIDTH + 0.12, 6.8, center_z), Color("244a80"))
-	_box(Vector3(0.24, 0.42, depth), Vector3(ROOM_HALF_WIDTH - 0.12, 6.8, center_z), Color("244a80"))
+	_add_era_wall_bands(back_z, depth, center_z)
 	var light_panels: Array[Vector3] = []
 	for row in range(rack_rows + 1):
 		for x in [-32.0, -16.0, 0.0, 16.0, 32.0]:
@@ -398,24 +404,22 @@ func show_catalog(sections: Array, reuse_cover_textures: bool = false) -> void:
 	_repeat_fixture(Vector3(4.8, 0.06, 2.2), light_panels, Color("fff5dc"), true)
 	# A simple checkout counter near the entrance.
 	_box(Vector3(6.5, 2.0, 2.2), Vector3(19.0, 1.0, 12.0), Color("edf1f7"))
-	_box(Vector3(6.7, 0.18, 2.4), Vector3(19.0, 2.05, 12.0), Color("193b89"))
-	_box(Vector3(6.5, 0.48, 0.12), Vector3(19.0, 1.3, 10.85), Color("244a80"))
+	_box(Vector3(6.7, 0.18, 2.4), Vector3(19.0, 2.05, 12.0), ERA_TEAL)
+	_box(Vector3(6.5, 0.48, 0.12), Vector3(19.0, 1.3, 10.85), ERA_BURGUNDY)
 	# Front lobby, entrance portal, checkout and promotional display.
 	_box(Vector3(40, 0.18, 0.25), Vector3(-24, 4.5, FRONT_Z), Color("193b89"))
 	_box(Vector3(40, 0.18, 0.25), Vector3(24, 4.5, FRONT_Z), Color("193b89"))
 	_box(Vector3(40, 4.5, 0.2), Vector3(-24, 2.25, FRONT_Z), Color("eee4d1"))
 	_box(Vector3(40, 4.5, 0.2), Vector3(24, 2.25, FRONT_Z), Color("eee4d1"))
-	_box(Vector3(8, 3.7, 0.2), Vector3(0, 6.35, FRONT_Z), Color("193b89"))
+	_box(Vector3(8, 3.7, 0.2), Vector3(0, 6.35, FRONT_Z), ERA_PLUM)
 	_store_sign("RETRO RENTAL", Vector3(0, 6.4, FRONT_Z - 0.16), PI, 64)
 	_store_sign("MOVIE COLLECTION", Vector3(0, 7.65, back_z + 0.35), 0.0, 56)
-	# Warm gold trim, carpet runner and branded checkout fixtures.
-	_box(Vector3(ROOM_HALF_WIDTH * 2.0 - 0.2, 0.12, 0.25), Vector3(0, 6.49, back_z + 0.17), Color("efbd56"))
+	# Plum runner and vintage checkout fixtures.
 	for side in [-1.0, 1.0]:
-		_box(Vector3(0.25, 0.12, depth), Vector3(side * (ROOM_HALF_WIDTH - 0.12), 6.49, center_z), Color("efbd56"))
 		_box(Vector3(0.22, 0.3, depth), Vector3(side * (ROOM_HALF_WIDTH - 0.12), 0.15, center_z), Color("142541"))
-	_box(Vector3(7.0, 0.015, 12.0), Vector3(0, 0.012, 10), Color("19304f"))
-	_box(Vector3(0.10, 0.018, 12.0), Vector3(-3.5, 0.016, 10), Color("efbd56"))
-	_box(Vector3(0.10, 0.018, 12.0), Vector3(3.5, 0.016, 10), Color("efbd56"))
+	_box(Vector3(7.0, 0.015, 12.0), Vector3(0, 0.012, 10), ERA_PLUM)
+	_box(Vector3(0.10, 0.018, 12.0), Vector3(-3.5, 0.016, 10), ERA_MINT)
+	_box(Vector3(0.10, 0.018, 12.0), Vector3(3.5, 0.016, 10), ERA_ROSE)
 	_box(Vector3(6.5, 0.12, 0.14), Vector3(19, 1.62, 10.83), Color("efbd56"))
 	_box(Vector3(0.8, 0.15, 0.65), Vector3(18, 2.2, 12), Color("30343b"))
 	_box(Vector3(0.72, 0.62, 0.48), Vector3(18, 2.55, 12), Color("30343b"))
@@ -442,12 +446,12 @@ func show_catalog(sections: Array, reuse_cover_textures: bool = false) -> void:
 	_add_wayfinding()
 	if rack_count > 0:
 		_rack_meshes()
-	# Blue end panels on both ends of every freestanding rack.
+	# Teal end panels on both ends of every freestanding rack.
 	var endcaps := MultiMesh.new()
 	endcaps.transform_format = MultiMesh.TRANSFORM_3D
 	var end_mesh := _tapered_endcap()
 	var end_material := StandardMaterial3D.new()
-	RetroTheme.paint(end_material, "albedo_color", Color("244a80"))
+	RetroTheme.paint(end_material, "albedo_color", ERA_TEAL)
 	end_mesh.surface_set_material(0, end_material)
 	endcaps.mesh = end_mesh
 	endcaps.instance_count = rack_count * 2
@@ -476,7 +480,7 @@ func show_catalog(sections: Array, reuse_cover_textures: bool = false) -> void:
 		var yaw: float = bays[i]["yaw"]
 		var basis := Basis(Vector3.UP, yaw)
 		var accent := _department_accent(str(bays[i]["title"]))
-		_wall_fixture(Vector3(10.5, 0.62, 0.12), origin + basis * Vector3(0, 5.95, 0.72), yaw, Color("244a80"))
+		_wall_fixture(Vector3(10.5, 0.62, 0.12), origin + basis * Vector3(0, 5.95, 0.72), yaw, ERA_TEAL)
 		_wall_fixture(Vector3(10.5, 0.065, 0.16), origin + basis * Vector3(0, 6.29, 0.74), yaw, accent)
 		_wall_fixture(Vector3(10.5, 0.065, 0.16), origin + basis * Vector3(0, 5.61, 0.74), yaw, accent)
 		var caption: String = str(bays[i]["title"])
@@ -976,7 +980,7 @@ func _store_sign(caption: String, location: Vector3, yaw: float, font: int, outl
 	sign_label.text = caption
 	sign_label.font_size = font
 	sign_label.pixel_size = 0.012
-	sign_label.modulate = Color("fff1cf")
+	sign_label.modulate = ERA_CREAM
 	sign_label.outline_size = outline
 	# Never draw mirrored letters through the reverse side of a sign.
 	sign_label.double_sided = false
@@ -986,16 +990,30 @@ func _store_sign(caption: String, location: Vector3, yaw: float, font: int, outl
 	geometry.add_child(sign_label)
 	return sign_label
 
+func _era_sign_color(caption: String) -> Color:
+	if caption == "STAFF PICKS":
+		return ERA_BURGUNDY
+	if caption in ["CHECKOUT", "NEW RELEASES"]:
+		return ERA_TEAL
+	return ERA_PLUM
+
 func _double_sided_sign(caption: String, location: Vector3, width: float, height: float, font: int, subtitle: String = "") -> void:
 	var sign_id := caption.to_lower().replace(" ", "_")
-	var backing := _box(Vector3(width, height, 0.22), location, Color("142541"))
+	var backing := _box(Vector3(width, height, 0.22), location, _era_sign_color(caption))
 	backing.name = "SignBacking_" + sign_id
 	for y in [-1.0, 1.0]:
-		_box(Vector3(width + 0.08, 0.06, 0.27), location + Vector3(0, float(y) * (height * 0.5), 0), RetroTheme.GOLD)
+		_box(Vector3(width + 0.08, 0.06, 0.27), location + Vector3(0, float(y) * (height * 0.5), 0), ERA_ROSE if y < 0 else ERA_MINT)
 	for side in [1.0, -1.0]:
 		var yaw := 0.0 if side > 0.0 else PI
 		var face := location + Vector3(0, 0.13 if not subtitle.is_empty() else 0.0, float(side) * 0.15)
 		var label := _store_sign(caption, face, yaw, font, 4)
+		if caption == "STAFF PICKS":
+			if staff_lettering == null:
+				staff_lettering = FontVariation.new()
+				staff_lettering.base_font = ThemeDB.fallback_font
+				staff_lettering.variation_transform = Transform2D(Vector2(1.0, 0.0), Vector2(-0.22, 1.0), Vector2.ZERO)
+			label.font = staff_lettering
+			label.modulate = ERA_GOLD
 		label.name = ("SignFront_" if side > 0.0 else "SignBack_") + sign_id
 		if not subtitle.is_empty():
 			var sublabel := _store_sign(subtitle, location + Vector3(0, -0.25, float(side) * 0.15), yaw, 21, 3)
@@ -1042,7 +1060,7 @@ func _build_store_finish(back_z: float, depth: float, center_z: float) -> void:
 	_repeat_fixture(Vector3(0.055, 0.045, depth), longbars, Color("aeb5bf"))
 	_repeat_fixture(Vector3(5.0, 0.10, 2.4), housings, Color("a6afbd"))
 	_repeat_fixture(Vector3(4.8, 0.035, 0.045), louvers, Color("c4c8bd"))
-	# Gold shelf lips, navy kickplates and matching rack crowns.
+	# Warm shelf lips, plum kickplates and teal rack crowns.
 	var lips: Array[Vector3] = []
 	var bases: Array[Vector3] = []
 	var crowns: Array[Vector3] = []
@@ -1053,9 +1071,9 @@ func _build_store_finish(back_z: float, depth: float, center_z: float) -> void:
 		for side in [-1.0, 1.0]:
 			for level in range(4):
 				lips.append(center + Vector3(0, 0.38 + float(level) * 1.2, side * (1.22 + float(3 - level) * 0.09)))
-	_repeat_fixture(Vector3(10.8, 0.065, 0.055), lips, Color("efbd56"))
-	_repeat_fixture(Vector3(10.8, 0.30, 2.1), bases, Color("142541"))
-	_repeat_fixture(Vector3(10.9, 0.20, 1.6), crowns, Color("244a80"))
+	_repeat_fixture(Vector3(10.8, 0.065, 0.055), lips, ERA_GOLD)
+	_repeat_fixture(Vector3(10.8, 0.30, 2.1), bases, ERA_PLUM)
+	_repeat_fixture(Vector3(10.9, 0.20, 1.6), crowns, ERA_TEAL)
 	# A single opaque sign board with independent outward-facing text.
 	_double_sided_sign("CHECKOUT", Vector3(19, 4.10, 12), 6.50, 0.92, 48)
 	for x in [16.05, 21.95]:
@@ -1093,10 +1111,31 @@ func _add_lobby_details() -> void:
 	for side in [-1.0, 1.0]:
 		var x: float = float(side) * (ROOM_HALF_WIDTH - 0.18)
 		for z in [10.0]:
-			_box(Vector3(0.14, 3.6, 4.6), Vector3(x, 3.8, z), Color("efbd56"))
+			_box(Vector3(0.14, 3.6, 4.6), Vector3(x, 3.8, z), ERA_MINT)
 			_box(Vector3(0.16, 3.38, 4.38), Vector3(x - side * 0.09, 3.8, z), Color("142541"))
-			_store_sign("RETRO RENTAL", Vector3(x - side * 0.21, 4.25, z), -side * PI / 2.0, 36)
-			_store_sign("MOVIE NIGHT STARTS HERE", Vector3(x - side * 0.21, 3.45, z), -side * PI / 2.0, 22)
+			_video_store_mural(Vector3(x - side * 0.21, 4.0, z), -side * PI / 2.0, 0.009)
+			_store_sign("MOVIE NIGHT STARTS HERE", Vector3(x - side * 0.21, 2.60, z), -side * PI / 2.0, 19)
+
+func _video_store_mural(location: Vector3, yaw: float, pixel_size: float) -> void:
+	var mural := Sprite3D.new()
+	mural.name = "VideoStore1991Mural_%d_%d" % [roundi(location.x * 10.0), roundi(location.z * 10.0)]
+	mural.texture = VIDEO_STORE_ART
+	mural.pixel_size = pixel_size
+	mural.position = location
+	mural.rotation.y = yaw
+	mural.shaded = false
+	geometry.add_child(mural)
+
+func _add_era_wall_bands(back_z: float, depth: float, center_z: float) -> void:
+	# Wide painted stripes, not lights or an animated effect.
+	var colors := [ERA_BURGUNDY, ERA_TEAL, ERA_ROSE, ERA_MINT]
+	var heights := [0.23, 0.44, 0.07, 0.09]
+	var levels := [6.43, 6.80, 7.08, 7.17]
+	for i in range(colors.size()):
+		_box(Vector3(ROOM_HALF_WIDTH * 2.0 - 0.24, heights[i], 0.18), Vector3(0, levels[i], back_z + 0.14), colors[i])
+		for side in [-1.0, 1.0]:
+			_box(Vector3(0.18, heights[i], depth - 0.2), Vector3(side * (ROOM_HALF_WIDTH - 0.12), levels[i], center_z), colors[i])
+
 
 # Camera-local environment avoids changing the main menu lighting.
 func _add_store_lighting() -> void:
@@ -1229,7 +1268,7 @@ func _add_retail_finishes() -> void:
 		for x in [-5.61, 5.61]:
 			end_trim.append(center + Vector3(float(x), 2.5, 0))
 	_repeat_fixture(Vector3(0.38, 0.14, 0.38), feet, Color("30343b"))
-	_repeat_fixture(Vector3(0.045, 4.5, 0.12), end_trim, Color("efbd56"))
+	_repeat_fixture(Vector3(0.045, 4.5, 0.12), end_trim, ERA_ROSE)
 	# Branded checkout lane and entrance welcome mat.
 	_box(Vector3(5.8, 0.025, 2.5), Vector3(0, 0.035, 16.5), Color("142541"))
 	_box(Vector3(5.8, 0.028, 0.08), Vector3(0, 0.04, 15.3), Color("efbd56"))
@@ -1383,7 +1422,7 @@ func _build_display_cases(x: float, entries: Array, department: String) -> void:
 	# A slim two-sided display: five titles face each aisle in a full stand.
 	# All centers remain at eye level for a TV remote with no pitch controls.
 	var stem := Vector3(x, 0, DISPLAY_Z)
-	var base := _box(Vector3(DISPLAY_WIDTH, 0.72, DISPLAY_DEPTH), stem + Vector3(0, 0.36, 0), Color("193b89"))
+	var base := _box(Vector3(DISPLAY_WIDTH, 0.72, DISPLAY_DEPTH), stem + Vector3(0, 0.36, 0), _era_sign_color(department))
 	base.name = "DisplayBase_" + department.to_lower().replace(" ", "_")
 	_box(Vector3(DISPLAY_WIDTH, 0.10, DISPLAY_DEPTH), stem + Vector3(0, 0.77, 0), RetroTheme.GOLD)
 	_box(Vector3(DISPLAY_WIDTH - 0.18, 3.10, 0.22), stem + Vector3(0, 2.35, 0), Color("142541"))
@@ -1511,13 +1550,16 @@ func _update_rental_banner() -> void:
 
 func _add_wayfinding() -> void:
 	# Front lobby overhead wayfinding, entirely above walking/selection height.
-	_box(Vector3(14.0, 0.86, 0.26), Vector3(0, 7.28, 5.2), Color("142541"))
-	_box(Vector3(14.1, 0.06, 0.32), Vector3(0, 7.76, 5.2), RetroTheme.GOLD)
-	_box(Vector3(14.1, 0.06, 0.32), Vector3(0, 6.82, 5.2), RetroTheme.GOLD)
-	rental_banner = _store_sign("", Vector3(0, 7.29, 5.37), 0, 43)
+	var banner_center := Vector3(0, 7.19, 5.2)
+	var header := _box(Vector3(16.8, 1.10, 0.26), banner_center, ERA_PLUM, true)
+	header.name = "VideoStore1991Marquee"
+	for side in [-1.0, 1.0]:
+		_box(Vector3(16.85, 0.075, 0.32), banner_center + Vector3(0, float(side) * 0.58, 0), ERA_MINT if side > 0 else ERA_ROSE, true)
+		_video_store_mural(banner_center + Vector3(float(side) * 7.45, 0, 0.14), 0.0, 0.0038)
+	rental_banner = _store_sign("", banner_center + Vector3(0, 0.04, 0.17), 0, 48, 4)
 	rental_banner.name = "ServerRentalsBanner"
 	_update_rental_banner()
-	_store_sign("←  CHECKOUT     •     FEATURED  →", Vector3(0, 7.29, 5.03), PI, 32)
+	_store_sign("←  CHECKOUT     •     FEATURED  →", banner_center - Vector3(0, 0, 0.17), PI, 32)
 	for x in [-6.2, 6.2]:
 		_box(Vector3(0.11, 0.34, 0.11), Vector3(float(x), 7.95, 5.2), Color("30343b"))
 	# Original shop branding at both customer-facing lobby wall ends.
