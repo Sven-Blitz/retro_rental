@@ -281,7 +281,7 @@ func _ready() -> void:
 		_test_server_banner()
 		_test_treats_stand()
 		assert(full_store.active and full_store.bays.size() > 4, "Full catalog did not create the required racks")
-		assert(full_store.covers.size() == full_store.bays.size() * full_store.SLOTS_PER_BAY and full_store.rack_count <= full_store.rack_rows * full_store.RACK_COLUMNS, "Rack count or resident poster pool is wrong")
+		assert(full_store.rack_count <= full_store.rack_rows * full_store.RACK_COLUMNS, "Rack count is wrong")
 		var expected_covers := 0
 		for bay_data in full_store.bays:
 			expected_covers += bay_data["items"].size()
@@ -289,7 +289,7 @@ func _ready() -> void:
 		for key in full_store.pool_keys:
 			if key >= 0:
 				actual_covers += 1
-		assert(actual_covers == expected_covers, "Not all catalog covers are assigned")
+		assert(actual_covers == expected_covers and full_store.covers.size() == expected_covers, "Resident pool must contain one cover per displayed title")
 		_test_visual_polish()
 		_test_device_settings()
 		_test_theme_preferences()
@@ -496,10 +496,71 @@ func _ready() -> void:
 		assert(plex_screen == "page" and current_library == "1", "Parent page restoration failed")
 		_close_plex()
 		assert(not plex_panel.visible, "Plex interface did not close")
+		await _test_compact_wire_racks()
 		print("RETRO_RENTAL_SMOKE_OK")
 		get_tree().quit(0)
 	else:
 		_open_source_picker.call_deferred()
+
+func _test_compact_wire_racks() -> void:
+	var fixture: Array = []
+	var collections: Array = []
+	for group in [["One", 1], ["Rare", 8], ["Set", 9], ["Action", 10]]:
+		var members: Array = []
+		for slot in range(group[1]):
+			var key := "%s-%d" % [group[0], slot]
+			members.append({"ratingKey": key, "title": key, "type": "movie", "Genre": [{"tag": str(group[0])}]})
+		fixture.append_array(members)
+		if group[0] in ["Set", "Action"]:
+			collections.append({"title": group[0], "items": members})
+	fixture.append({"type": "show", "title": "One show", "ratingKey": "show"})
+	var groups: Array = preload("res://scripts/store_catalog.gd").new().build(fixture, collections)
+	full_store.rack_fill = 6 # The rule must use full department size, not a sliced bay.
+	full_store.show_catalog(groups)
+	await get_tree().process_frame
+	full_store.rack_fill = 40
+	assert(full_store.compact_centers.size() == 3)
+	var compact_bay := -1
+	var checked := 0
+	for i in range(full_store.bays.size()):
+		var data: Dictionary = full_store.bays[i]
+		if data["compact"]:
+			assert(data["title"] in ["ONE", "RARE", "SET"] and not data["wall"])
+			assert(full_store._compact_tiers(i) <= 4)
+			assert(full_store._blocked(data["origin"]) and not full_store._blocked(full_store._bay_spot(i)))
+			checked += data["items"].size()
+			if data["title"] == "RARE":
+				compact_bay = i
+		else:
+			assert(data["title"] in ["ACTION", "TV SHOWS"])
+	assert(checked == 18 and compact_bay >= 0)
+	var batch := full_store.geometry.get_node_or_null("CompactWireRacks") as MultiMeshInstance3D
+	assert(is_instance_valid(batch) and batch.multimesh.instance_count > checked)
+	assert(full_store.geometry.get_node_or_null("SignFront_rare") is Label3D and full_store.geometry.get_node_or_null("SignBack_rare") is Label3D)
+	var target: Dictionary = full_store.find_shelf("Rare-7")
+	assert(target["bay"] == compact_bay and target["slot"] == 7 and full_store.guide_to(target))
+	full_store.clear_route()
+	var spot: Vector3 = full_store._bay_spot(compact_bay)
+	full_store.camera.position = spot + Vector3.UP * 3.4
+	full_store.camera.look_at(full_store._case_position(compact_bay, 0))
+	full_store.camera.force_update_transform()
+	full_store._inspect()
+	assert(full_store.browsing and full_store.selected_bay == compact_bay and full_store.selected_slot == 0)
+	full_store._horizontal(1)
+	full_store._vertical(1)
+	full_store._vertical(1)
+	assert(full_store.selected_slot == 7)
+	var cover: Vector3 = full_store._case_position(compact_bay, 7) + Vector3(0, 0, 0.085)
+	full_store.camera.force_update_transform()
+	assert(full_store._touch_target(full_store.camera.unproject_position(cover)).get("slot", -1) == 7)
+	var gap: Vector3 = (full_store._case_position(compact_bay, 6) + cover - Vector3(0, 0, 0.085)) * 0.5 + Vector3(0, 0, 0.085)
+	assert(full_store._touch_target(full_store.camera.unproject_position(gap)).is_empty())
+	full_store.go_back()
+	# A compact-only catalog should still build and remain reachable.
+	full_store.show_catalog([groups[1]])
+	assert(full_store.bays.size() == 1 and full_store.bays[0]["compact"] and full_store.rack_count == 0)
+	assert(full_store.guide_to(full_store.find_department("SET")))
+	print("RETRO_RENTAL_COMPACT_WIRE_RACKS_OK")
 
 func _test_device_settings() -> void:
 	var nav: Control = full_store.navigation

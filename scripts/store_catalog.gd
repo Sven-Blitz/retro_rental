@@ -31,7 +31,7 @@ func build(inventory: Array, collections: Array) -> Array:
 				members.append(movie_keys[key])
 				assigned[key] = true
 		if not members.is_empty():
-			sections.append({"title": str(group.get("title", "Collection")).to_upper(), "items": members})
+			sections.append({"title": str(group.get("title", "Collection")).to_upper(), "items": members, "kind": "collection"})
 	for item in movies:
 		if assigned.has(str(item.get("ratingKey", ""))):
 			continue
@@ -48,7 +48,7 @@ func build(inventory: Array, collections: Array) -> Array:
 	var genre_names := genres.keys()
 	genre_names.sort()
 	for genre in genre_names:
-		sections.append({"title": genre, "items": genres[genre]})
+		sections.append({"title": genre, "items": genres[genre], "kind": "genre" if genre != "OTHER MOVIES" else "other"})
 	if not shows.is_empty():
 		sections.append({"title": "TV SHOWS", "items": shows})
 	return sections
