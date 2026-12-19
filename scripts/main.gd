@@ -501,7 +501,8 @@ func _ready() -> void:
 		_close_plex()
 		assert(not plex_panel.visible, "Plex interface did not close")
 		await _test_compact_wire_racks()
-		_test_compact_rack_spacing()
+		_test_compact_rack_cutoff()
+	_test_compact_rack_spacing()
 		await _test_store_entry_and_layout()
 		print("RETRO_RENTAL_SMOKE_OK")
 		get_tree().quit(0)
@@ -509,7 +510,7 @@ func _ready() -> void:
 func _test_compact_wire_racks() -> void:
 	var fixture: Array = []
 	var collections: Array = []
-	for group in [["One", 1], ["Rare", 8], ["Set", 9], ["Action", 10]]:
+	for group in [["One", 1], ["Rare", 8], ["Set", 9], ["Action", 15]]:
 		var members: Array = []
 		for slot in range(group[1]):
 			var key := "%s-%d" % [group[0], slot]
@@ -581,6 +582,37 @@ func _test_compact_wire_racks() -> void:
 	assert(full_store.compact_centers.size() == 1 and full_store.bays.size() == 4 and full_store.rack_count == 0)
 	assert(full_store.guide_to(full_store.find_department("SET")))
 	print("RETRO_RENTAL_COMPACT_WIRE_RACKS_OK")
+
+func _test_compact_rack_cutoff() -> void:
+	var sections: Array = []
+	for kind in ["genre", "collection"]:
+		for count in [14, 15]:
+			var title := "%s-%d" % [kind, count]
+			var items: Array = []
+			for i in range(count):
+				var key := "%s-%d" % [title, i]
+				items.append({"title": key, "ratingKey": key})
+			sections.append({"title": title, "kind": kind, "items": items})
+	var saved_fill: int = full_store.rack_fill
+	full_store.rack_fill = 6
+	full_store.show_catalog(sections)
+	full_store.rack_fill = saved_fill
+	assert(full_store.compact_centers.size() == 2, "Only the 14-title groups should become wire racks")
+	for section in sections:
+		var title: String = section["title"]
+		var items: Array = section["items"]
+		var expect_compact := items.size() < 15
+		var last: Dictionary = {}
+		for item in items:
+			last = full_store.find_shelf(item["ratingKey"])
+			assert(not last.is_empty(), "A title was lost when building store shelves")
+			assert(full_store.bays[last["bay"]]["compact"] == expect_compact, "The cutoff must use the whole group, not a partial shelf")
+		if expect_compact:
+			var center: Vector3 = full_store._case_position(last["bay"], last["slot"])
+			assert(is_equal_approx(center.y, full_store._compact_row_y(2)), "The third row must hold titles above the old cutoff")
+			assert(full_store.guide_to(last), "The third row must remain reachable via shelf directions")
+			full_store.clear_route()
+	print("RETRO_RENTAL_COMPACT_CUTOFF_OK")
 
 func _test_compact_rack_spacing() -> void:
 	# Test sparse displays, even/odd pod sizes, and every aisle at capacity.
