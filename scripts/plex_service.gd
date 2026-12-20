@@ -21,6 +21,117 @@ signal poster_ready(request_id: int, image: Image)
 signal poster_failed(request_id: int)
 signal restore_started
 signal restore_problem(text: String)
+signal offline_store_ready(libraries: Array, items: Array, collections: Array, tv: Array)
+signal offline_changed(active: bool)
+var offline := false
+var saved_primary := ""
+var offline_pointer_directory := "user://retro_rental_offline"
+var _resources_unreachable := false
+
+func set_offline(active: bool) -> void:
+	if offline == active:
+		return
+	offline = active
+	cancel_poster()
+	offline_changed.emit(active)
+
+func _connection_unavailable(reply: Array) -> bool:
+	return reply.size() >= 4 and (int(reply[2]) in [408, 502, 503, 504] or (int(reply[2]) == 0 and _pin_poll_retryable(reply)))
+
+func _offline_pointer_path(auth: String, server_id: String) -> String:
+	if auth.is_empty() or server_id.is_empty():
+		return ""
+	return offline_pointer_directory + "/" + ("offline-v1:" + auth.sha256_text() + ":" + server_id).sha256_text() + ".json"
+
+func remember_offline_inventory(libraries: Array) -> void:
+	var path := _offline_pointer_path(token, saved_primary)
+	if path.is_empty() or offline or not storage_warning.is_empty() or not FileAccess.file_exists(_snapshot_path(libraries)):
+		return
+	if DirAccess.make_dir_recursive_absolute(offline_pointer_directory) != OK:
+		return
+	var temporary := path + ".tmp"
+	var file := FileAccess.open(temporary, FileAccess.WRITE)
+	if file == null:
+		return
+	var selected: Array = []
+	for library in libraries:
+		selected.append({"key": str(library["key"]), "title": str(library.get("title", "")), "type": str(library.get("type", ""))})
+	file.store_string(JSON.stringify({"scope": cache.scope, "libraries": selected,
+		"source_keys": active_sources.keys()}))
+	var result := file.get_error()
+	file.close()
+	if result != OK or DirAccess.rename_absolute(temporary, path) != OK:
+		DirAccess.remove_absolute(temporary)
+
+func _discard_offline_pointer(auth: String, server_id: String) -> void:
+	var path := _offline_pointer_path(auth, server_id)
+	if not path.is_empty() and FileAccess.file_exists(path):
+		DirAccess.remove_absolute(path)
+
+func _open_offline_inventory(auth: String, server_id: String, expected_server_ids: Array = []) -> bool:
+	var path := _offline_pointer_path(auth, server_id)
+	if path.is_empty() or not FileAccess.file_exists(path):
+		return false
+	var file := FileAccess.open(path, FileAccess.READ)
+	if file == null or file.get_length() > 262144:
+		return false
+	var reference = JSON.parse_string(file.get_as_text())
+	if not reference is Dictionary or not reference.get("libraries") is Array or not reference.get("source_keys") is Array:
+		return false
+	if not expected_server_ids.is_empty():
+		var wanted: Array = [] if expected_server_ids.size() == 1 else expected_server_ids.map(func(id): return str(id).sha256_text())
+		var found: Array = reference["source_keys"].duplicate()
+		wanted.sort()
+		found.sort()
+		if wanted != found or not server_id in expected_server_ids:
+			return false
+	var scope := str(reference.get("scope", ""))
+	if not _offline_hash(scope):
+		return false
+	var routes := {}
+	for key in reference["source_keys"]:
+		if not key is String or not _offline_hash(key):
+			return false
+		# Cache-only routes validate qualified media IDs; never authorize a request.
+		routes[key] = {}
+	var previous_scope: String = cache.scope
+	var previous_routes := active_sources
+	cache.scope = scope
+	active_sources = routes
+	var libraries: Array = reference["libraries"]
+	if libraries.any(func(item): return not item is Dictionary or not item.has("key")):
+		cache.scope = previous_scope
+		active_sources = previous_routes
+		return false
+	var snapshot := load_inventory_snapshot(libraries)
+	if snapshot.size() != 3 or snapshot[0].is_empty():
+		cache.scope = previous_scope
+		active_sources = previous_routes
+		return false
+	set_offline(true)
+	offline_store_ready.emit(libraries, snapshot[0], snapshot[1], snapshot[2])
+	return true
+
+func _offline_hash(value: String) -> bool:
+	return value.length() == 64 and value == value.to_lower() and value.is_valid_hex_number(false)
+
+func check_active_connection() -> int:
+	# Use the same HTTPS library route that was authenticated at connect time.
+	# A 401/403 or TLS error is not mistaken for an offline network.
+	var routes: Array = active_sources.values() if not active_sources.is_empty() else [_source_route("")]
+	var usable := false
+	for route in routes:
+		var uri := str(route.get("uri", ""))
+		if uri.is_empty():
+			continue
+		usable = true
+		var reply := await _request(uri + str(route.get("path", "/library/sections")), HTTPClient.METHOD_GET, str(route.get("token", "")), 3.0)
+		if _is_library_reply(reply):
+			return 1
+		if not _connection_unavailable(reply):
+			return 0
+	return -1 if usable else 0
+
 var client_id := ""
 var token := ""
 var servers: Array = []
@@ -82,6 +193,7 @@ var _batch_generation := 0
 var _batch_selecting := false
 var _batch_probe: Dictionary = {}
 var _last_probe_error := ""
+var _last_probe_unreachable := false
 
 func native_key(key: String) -> String:
 	return key.get_slice("~", 1) if "~" in key else key
@@ -149,6 +261,13 @@ func select_servers(indices: Array) -> void:
 	var first_server: Dictionary = {}
 	var first_probe: Dictionary = {}
 	var names: PackedStringArray = []
+	var requested_ids: Array = []
+	var saved_id := preferred_server
+	for idx in indices:
+		if idx is int and idx >= 0 and idx < servers.size():
+			var requested_id := str(servers[idx].get("id", ""))
+			if not requested_id.is_empty() and not requested_id in requested_ids:
+				requested_ids.append(requested_id)
 	for index in indices:
 		if not index is int or index < 0 or index >= servers.size():
 			continue
@@ -158,11 +277,14 @@ func select_servers(indices: Array) -> void:
 			continue
 		_batch_probe = {}
 		_last_probe_error = ""
+		_last_probe_unreachable = false
 		await select_server(index)
 		if batch != _batch_generation or run != generation:
 			return
 		if _batch_probe.is_empty():
 			stop_source_selection()
+			if server_url.is_empty() and _last_probe_unreachable and _open_offline_inventory(token, saved_id, requested_ids):
+				return
 			server_connection_failed.emit(_last_probe_error if not _last_probe_error.is_empty() else "Couldn't connect to all selected Plex servers.")
 			return
 		if first_server.is_empty():
@@ -201,6 +323,8 @@ func _qualified_metadata(container: Dictionary, source: String) -> Dictionary:
 	return copy
 
 func cancel() -> void:
+	set_offline(false)
+	saved_primary = ""
 	stop_source_selection()
 	active_sources.clear()
 	active_server_ids.clear()
@@ -293,17 +417,21 @@ func restore_session(pick_servers: bool = false) -> void:
 		return
 	var run := generation
 	message.emit("Restoring your Plex session…")
-	var reply := await _request("https://plex.tv/api/v2/user", HTTPClient.METHOD_GET, token)
+	var has_pointer := FileAccess.file_exists(_offline_pointer_path(token, preferred_server))
+	var reply := await _request("https://plex.tv/api/v2/user", HTTPClient.METHOD_GET, token, 4.0 if has_pointer else 0.0)
 	if run != generation:
 		return
 	if not reply[0]:
-		if reply.size() > 2 and reply[2] == 401:
+		if reply.size() > 2 and reply[2] in [401, 403]:
+			_discard_offline_pointer(token, preferred_server)
 			if vault.clearSession():
 				token = ""
 				preferred_server = ""
 				restore_problem.emit("Plex rejected the saved session. Sign in again.")
 			else:
 				restore_problem.emit("Plex rejected the saved session, but the device could not remove it.")
+		elif _connection_unavailable(reply) and _open_offline_inventory(token, preferred_server):
+			return
 		else:
 			restore_problem.emit("Cannot reach Plex. Your saved session is retained; retry when connected.")
 		return
@@ -313,8 +441,12 @@ func restore_session(pick_servers: bool = false) -> void:
 
 func forget_session() -> bool:
 	var vault = _vault()
-	if vault != null and not vault.clearSession():
-		return false
+	if vault != null:
+		var saved = JSON.parse_string(str(vault.loadSession()))
+		if not vault.clearSession():
+			return false
+		if saved is Dictionary and saved.get("state") == "ok":
+			_discard_offline_pointer(str(saved.get("token", "")), str(saved.get("serverId", "")))
 	cache.clear_scope()
 	cancel()
 	return true
@@ -426,6 +558,8 @@ func discover(run: int, pick_servers: bool = false) -> void:
 	if run != generation:
 		return
 	if updated == null:
+		if _resources_unreachable and _open_offline_inventory(token, preferred_server):
+			return
 		message.emit("Could not discover servers. Check your connection and retry.")
 		return
 	servers = updated
@@ -460,10 +594,13 @@ func discover(run: int, pick_servers: bool = false) -> void:
 
 func _fetch_resources(run: int):
 	# Use Plex's documented resource service; retain the original host as a fallback.
+	_resources_unreachable = true
 	for host in ["https://clients.plex.tv", "https://plex.tv"]:
 		var reply := await _request(host + RESOURCE_PATH, HTTPClient.METHOD_GET, token)
 		if run != generation:
 			return null
+		if not _connection_unavailable(reply):
+			_resources_unreachable = false
 		if not reply[0] or not reply[1] is Array:
 			continue
 		var found: Array = []
@@ -580,6 +717,8 @@ func _commit_server(server: Dictionary, probe: Dictionary, label: String, store_
 	storage_warning = ""
 	if vault == null or str(server["id"]).is_empty() or not vault.saveSession(token, str(server["id"])):
 		storage_warning = "Could not save this session securely; a previously saved session may be restored next time."
+	saved_primary = str(server["id"])
+	set_offline(false)
 	preferred_server = ""
 	pending_library_probe = probe["reply"]
 	if store_selection:
@@ -639,7 +778,9 @@ func select_server(index: int) -> void:
 		if not _selection_current(run, selection):
 			return
 	cancel_server_selection()
+	var saved_id := preferred_server
 	preferred_server = ""
+	_last_probe_unreachable = not probes.is_empty() and probes.all(func(probe): return (probe["reply"] as Array).is_empty() or _connection_unavailable(probe["reply"]))
 	var reason := ""
 	if access.is_empty():
 		reason = "Plex didn't give Retro Rental a server access token."
@@ -663,6 +804,8 @@ func select_server(index: int) -> void:
 		reason = "\n".join(summary)
 	_last_probe_error = "Couldn't open " + server["name"] + " securely.\n" + reason
 	if not _batch_selecting:
+		if server_url.is_empty() and _last_probe_unreachable and _open_offline_inventory(token, saved_id, [server["id"]]):
+			return
 		server_connection_failed.emit(_last_probe_error)
 
 func invalidate_browse() -> void:
@@ -1079,7 +1222,7 @@ func load_poster(path: String, request_id: int) -> void:
 		source = path.get_slice("/", 2)
 		raw_path = path.trim_prefix("/source/" + source)
 	var route := _source_route(source)
-	if route.is_empty() or str(route.get("uri", "")).is_empty() or not raw_path.begins_with("/library/metadata/") or ".." in raw_path or "\r" in raw_path or "\n" in raw_path:
+	if not raw_path.begins_with("/library/metadata/") or ".." in raw_path or "\r" in raw_path or "\n" in raw_path:
 		_fail_poster(request_id, "Invalid artwork request", false)
 		return
 	var run := generation
@@ -1088,6 +1231,9 @@ func load_poster(path: String, request_id: int) -> void:
 	if not cached.is_empty():
 		last_poster_from_cache = true
 		_decode_poster_async(cached, path, request_id, run, poster_run, false)
+		return
+	if offline or route.is_empty() or str(route.get("uri", "")).is_empty():
+		_fail_poster(request_id, "Artwork not cached", false)
 		return
 	var req := HTTPRequest.new()
 	req.use_threads = true
