@@ -20,7 +20,25 @@ func _assert_unique_posters(store: Node, expected: int) -> void:
 		artwork[path] = true
 	assert(identities.size() == expected)
 
+func _check_sign_rasterization() -> void:
+	# Importing an SVG can succeed even when malformed path coordinates make
+	# glyphs stretch into the margins. Check Godot's actual decoded pixels.
+	var samples := {
+		"video_club": [Vector2i(100, 50), Color("222c60")],
+		"neighborhood": [Vector2i(115, 55), Color("3e1a73")],
+		"movie_night": [Vector2i(110, 145), Color("65236a")],
+		"rewind": [Vector2i(115, 210), Color("124959")],
+	}
+	for name in samples:
+		var image := Image.new()
+		var asset := FileAccess.get_file_as_bytes("res://assets/entrance_%s.svg" % name)
+		assert(image.load_svg_from_buffer(asset) == OK and not image.is_empty(), "Lobby sign failed to decode: " + name)
+		var point: Vector2i = samples[name][0]
+		var color: Color = samples[name][1]
+		assert(image.get_pixelv(point).is_equal_approx(color), "Lobby lettering leaks into the margin: " + name)
+
 func _check() -> void:
+	_check_sign_rasterization()
 	var settings_path := "user://test_neighborhood_preferences.cfg"
 	DirAccess.remove_absolute(settings_path)
 	assert(DeviceSettings.load_preferences(settings_path)["departments"] == "genres only")
