@@ -7,10 +7,35 @@ const SettingsPanel = preload("res://scripts/settings_panel.gd")
 func _initialize() -> void:
 	call_deferred("_check")
 
+func _assert_unique_posters(store: Node, expected: int) -> void:
+	var identities := {}
+	var artwork := {}
+	for slot in store.featured_posters:
+		if slot["material"].albedo_texture == null:
+			continue
+		var id: String = store._poster_identity(slot["item"])
+		var path: String = slot["item"]["thumb"]
+		assert(not identities.has(id) and not artwork.has(path), "A movie poster is repeated")
+		identities[id] = true
+		artwork[path] = true
+	assert(identities.size() == expected)
+
 func _check() -> void:
 	var settings_path := "user://test_neighborhood_preferences.cfg"
 	DirAccess.remove_absolute(settings_path)
 	assert(DeviceSettings.load_preferences(settings_path)["departments"] == "genres only")
+	var resolution: int = DeviceSettings.load_preferences(settings_path)["cover_resolution"]
+	assert(resolution == DeviceSettings.AUTO_SHELF_RESOLUTION)
+	for model in ["AFTKA", "aftkm", "AFTGAZL", "AFTHA78451"]:
+		assert(DeviceSettings.shelf_resolution(resolution, "Android", model) == 128)
+	assert(not DeviceSettings.is_fire_tv_stick("Android", "AFTGAZL"), "Cube should not inherit Stick worker limits")
+	assert(DeviceSettings.shelf_resolution(resolution, "Android", "SHIELD Android TV") == 192)
+	assert(DeviceSettings.shelf_resolution(resolution, "Android", "Pixel 8") == 192)
+	assert(DeviceSettings.shelf_resolution(resolution, "Linux", "AFTKA") == 192)
+	assert(DeviceSettings.shelf_resolution(140, "Android", "AFTKA") == 140)
+	assert(DeviceSettings.save_preferences({"cover_resolution": 128}, settings_path) == OK)
+	assert(DeviceSettings.load_preferences(settings_path)["cover_resolution"] == 128)
+	DirAccess.remove_absolute(settings_path)
 	var legacy := ConfigFile.new()
 	legacy.set_value("device", "graphics", "performance")
 	assert(legacy.save(settings_path) == OK)
@@ -22,6 +47,7 @@ func _check() -> void:
 	root.add_child(settings)
 	settings.open(DeviceSettings.DEFAULTS)
 	assert(settings.choices["departments"].text.begins_with("Genres  "))
+	assert(settings.choices["cover_resolution"].text.begins_with("Device default (%d px)" % DeviceSettings.shelf_resolution(resolution)))
 	settings.choices["departments"].pressed.emit()
 	assert(settings.choices["departments"].text.begins_with("Genres & Collections  "))
 	settings.queue_free()
@@ -45,28 +71,65 @@ func _check() -> void:
 	assert(store.rack_count > 3)
 	assert(store.geometry.find_child("NeighborhoodEndcaps", true, false).multimesh.instance_count == store.rack_count * 2)
 	assert(store.geometry.find_children("NeighborhoodWarmWallWash*", "MeshInstance3D", true, false).size() == 3)
-	var batches: Array = store.geometry.find_children("NeighborhoodEndcapPosters_*", "MultiMeshInstance3D", true, false)
-	var poster_count := 0
-	assert(batches.size() <= store.featured_posters.size())
-	for batch in batches:
-		poster_count += batch.multimesh.instance_count
-		var slot: int = int(str(batch.name).get_slice("_", 1))
-		assert(batch.multimesh.mesh.surface_get_material(0) == store.featured_posters[slot]["material"], "Endcaps must share the exact rotating wall material")
-	assert(poster_count == store.rack_count * 2, "Both ends of every rack require a poster")
-	var original_texture: Texture2D = store.featured_posters[0]["material"].albedo_texture
+	var endcaps: Array = store.geometry.find_children("MoviePoster_Endcap_*", "MeshInstance3D", true, false)
+	assert(endcaps.size() == store.rack_count * 2, "Both ends of every rack require a frame")
+	var front_posters: Array = store.geometry.find_children("MoviePoster_Front_*", "MeshInstance3D", true, false)
+	var side_posters: Array = store.geometry.find_children("MoviePoster_Side_*", "MeshInstance3D", true, false)
+	assert(front_posters.size() == 4 and side_posters.size() == 2)
+	for side_poster in side_posters:
+		assert(side_poster.mesh.size == front_posters[0].mesh.size)
+		assert(is_equal_approx(side_poster.position.y, front_posters[0].position.y))
+	var graphics: Array = store.geometry.find_children("RetroLobbyGraphic_*", "MeshInstance3D", true, false)
+	var graphic_textures := {}
+	assert(graphics.size() == 4)
+	for graphic in graphics:
+		graphic_textures[graphic.mesh.material.albedo_texture] = true
+	assert(graphic_textures.size() == graphics.size(), "Lobby art should not repeat")
+	var fired: Array[String] = []
+	store.station_requested.connect(func(station: String): fired.append(station))
+	for entry in [["search", store.SEARCH_KIOSK_X], ["continue", store.CONTINUE_KIOSK_X]]:
+		var kiosk: MeshInstance3D = store.geometry.get_node("InteractiveKiosk_" + str(entry[0]))
+		assert(is_equal_approx(kiosk.position.z - store.KIOSK_BASE_DEPTH * 0.5, store.LOBBY_TILE_EDGE_Z))
+		assert(store._blocked(kiosk.position), "Moved kiosk has no collision")
+		for side in [-1.0, 1.0]:
+			store.camera.position = Vector3(float(entry[1]), 3.4, kiosk.position.z + side * 2.7)
+			store.camera.rotation = Vector3(0, 0.0 if side > 0.0 else PI, 0)
+			store.camera.force_update_transform()
+			assert(not store._blocked(store.camera.position), "Both approaches must be walkable")
+			store._inspect()
+			assert(fired.pop_back() == entry[0], "Remote did not open the podium")
+			var screen := Vector3(float(entry[1]), 2.85, kiosk.position.z + side * 0.45)
+			store._tap_case(store.camera.unproject_position(screen))
+			assert(fired.pop_back() == entry[0], "Touch did not open the podium")
+	var poster_count: int = store.featured_posters.size()
+	assert(poster_count == endcaps.size() + 8)
+	var image := Image.create(4, 6, false, Image.FORMAT_RGB8)
+	image.fill(Color.ORANGE)
 	var queued: Array = store.queue_feature_rotation(fixtures, 0)
-	assert(queued.size() <= store.featured_posters.size() + store.lobby_displays.size(), "Endcaps must not add downloads")
 	for path in queued:
-		var image := Image.create(4, 6, false, Image.FORMAT_RGB8)
-		image.fill(Color.ORANGE)
 		store.set_feature_cover(path, image)
-	var first_rotation: Texture2D = store.featured_posters[0]["material"].albedo_texture
-	assert(first_rotation != original_texture)
-	for path in store.queue_feature_rotation(fixtures, 1):
-		var image := Image.create(4, 6, false, Image.FORMAT_RGB8)
-		image.fill(Color.BLUE)
+	_assert_unique_posters(store, poster_count)
+	var wall_before: Dictionary = store.featured_posters[0]["item"]
+	var endcap_before: Dictionary = store.featured_posters[8]["item"]
+	queued = store.queue_feature_rotation(fixtures, 1)
+	queued.reverse()
+	for path in queued:
 		store.set_feature_cover(path, image)
-	assert(store.featured_posters[0]["material"].albedo_texture != first_rotation, "The next wall rotation must update endcap art too")
+		var filled := 0
+		for frame in store.featured_posters:
+			filled += 1 if frame["material"].albedo_texture != null else 0
+		_assert_unique_posters(store, filled)
+	_assert_unique_posters(store, poster_count)
+	assert(store.featured_posters[0]["item"] != wall_before and store.featured_posters[8]["item"] != endcap_before,
+		"Wall and endcap posters must rotate together")
+	var small_library := [fixtures[0], fixtures[1],
+		{"ratingKey": "shared~1", "title": "Movie 0", "type": "movie", "thumb": "/other/1"},
+		{"ratingKey": "shared~2", "title": "Different title", "type": "movie", "thumb": "/fixture/0"}]
+	for path in store.queue_feature_rotation(small_library, 0):
+		store.set_feature_cover(path, image)
+	_assert_unique_posters(store, 2)
+	store.camera.position = Vector3(0, 3.4, 15)
+	store.camera.rotation = Vector3.ZERO
 	var wall_checked := false
 	var rack_checked := false
 	for bay in range(store.bays.size()):

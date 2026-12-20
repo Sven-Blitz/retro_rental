@@ -2,7 +2,7 @@ name: Android side-by-side preview
 
 on:
   push:
-    branches: [android-media-sources-preview]
+    branches: [android-neighborhood-entrance-preview]
 
 permissions:
   contents: read
@@ -67,6 +67,9 @@ jobs:
           timeout 60 godot --headless --path . -- --smoke-test 2>&1 | tee build/smoke.log
           grep -q RETRO_RENTAL_SMOKE_OK build/smoke.log
           if grep -E 'SCRIPT ERROR:|Parse Error:|ERROR:' build/smoke.log; then exit 1; fi
+          timeout 60 godot --headless --path . --script res://tests/neighborhood_aisle.gd 2>&1 | tee build/neighborhood-aisle.log
+          grep -q RETRO_RENTAL_NEIGHBORHOOD_AISLE_OK build/neighborhood-aisle.log
+          if grep -E 'SCRIPT ERROR:|Parse Error:|ERROR:' build/neighborhood-aisle.log; then exit 1; fi
       - name: Test native playback helpers
         shell: bash
         run: |
@@ -120,13 +123,13 @@ jobs:
           umask 077
           key_dir="$(mktemp -d "$RUNNER_TEMP/preview-signing.XXXXXX")"
           trap 'rm -rf "$key_dir"' EXIT
-          sed -i -E 's#^package/unique_name=.*#package/unique_name="com.svenblitz.retrorental.preview"#; s#^package/name=.*#package/name="Retro Rental Preview"#' export_presets.cfg
-          sed -i -E 's#^config/name=.*#config/name="Retro Rental Preview"#' project.godot
-          keytool -genkeypair -keystore "$key_dir/debug.keystore" -storepass android -keypass android -alias androiddebugkey -dname "CN=Retro Rental Preview" -keyalg RSA -keysize 2048 -validity 10000
+          sed -i -E 's#^package/unique_name=.*#package/unique_name="com.svenblitz.retrorental.aislepreview"#; s#^package/name=.*#package/name="Retro Rental Aisle Preview"#' export_presets.cfg
+          sed -i -E 's#^config/name=.*#config/name="Retro Rental Aisle Preview"#' project.godot
+          keytool -genkeypair -keystore "$key_dir/debug.keystore" -storepass android -keypass android -alias androiddebugkey -dname "CN=Retro Rental Aisle Preview" -keyalg RSA -keysize 2048 -validity 10000
           export GODOT_ANDROID_KEYSTORE_DEBUG_PATH="$key_dir/debug.keystore"
           export GODOT_ANDROID_KEYSTORE_DEBUG_USER=androiddebugkey
           export GODOT_ANDROID_KEYSTORE_DEBUG_PASSWORD=android
-          apk=build/retro-rental-preview.apk
+          apk=build/retro-rental-aisle-preview.apk
           for attempt in 1 2 3; do
             rm -f "$apk"
             if godot --headless --path . --export-debug Android "$apk" 2>&1 | tee build/preview-export.log && test -s "$apk"; then
@@ -140,19 +143,19 @@ jobs:
           "$ANDROID_HOME/build-tools/35.0.1/apksigner" verify --verbose --print-certs "$apk"
           "$ANDROID_HOME/build-tools/35.0.1/aapt" dump badging "$apk" > build/preview-info.txt
           "$ANDROID_HOME/build-tools/35.0.1/aapt" dump xmltree "$apk" AndroidManifest.xml > build/preview-manifest.txt
-          grep -q "package: name='com.svenblitz.retrorental.preview'" build/preview-info.txt
-          grep -q "application-label:'Retro Rental Preview'" build/preview-info.txt
+          grep -q "package: name='com.svenblitz.retrorental.aislepreview'" build/preview-info.txt
+          grep -q "application-label:'Retro Rental Aisle Preview'" build/preview-info.txt
           grep -q 'arm64-v8a' build/preview-info.txt
           grep -q 'armeabi-v7a' build/preview-info.txt
           grep -q 'android.intent.category.LEANBACK_LAUNCHER' build/preview-manifest.txt
           grep -q 'org.godotengine.plugin.v2.RetroRentalVault' build/preview-manifest.txt
-          (cd build && sha256sum retro-rental-preview.apk > preview-sha256.txt)
+          (cd build && sha256sum retro-rental-aisle-preview.apk > preview-sha256.txt)
       - name: Upload installable preview APK
         uses: actions/upload-artifact@v4
         with:
-          name: retro-rental-preview
+          name: retro-rental-aisle-preview
           path: |
-            build/retro-rental-preview.apk
+            build/retro-rental-aisle-preview.apk
             build/preview-sha256.txt
           if-no-files-found: error
           retention-days: 14

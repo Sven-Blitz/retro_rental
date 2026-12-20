@@ -344,7 +344,10 @@ func _refresh() -> void:
 		elif key == "timeout":
 			caption += " sec"
 		elif key == "cover_resolution":
-			caption += " px"
+			if value == DeviceSettings.AUTO_SHELF_RESOLUTION:
+				caption = "Device default (%d px)" % DeviceSettings.shelf_resolution(value)
+			else:
+				caption += " px"
 			if value == 140:
 				caption += " (slightly sharper)"
 		elif key == "cache_budget_mb":

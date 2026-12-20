@@ -4,8 +4,11 @@ const RetroTheme = preload("res://scripts/retro_theme.gd")
 const PATH := "user://retro_rental_settings.cfg"
 const DEFAULT_BANNER := "Retro Rentals"
 const BANNER_LIMIT := 40
+const FIRE_TV_SHELF_RESOLUTION := 128
+const STANDARD_SHELF_RESOLUTION := 192
+const AUTO_SHELF_RESOLUTION := 0
 const DEFAULTS := {"graphics": "balanced", "fps": 0, "walk": 1.0, "look": 1.0,
-	"invert_y": false, "cover_resolution": 128, "distance": 220, "shadows": "preset",
+	"invert_y": false, "cover_resolution": AUTO_SHELF_RESOLUTION, "distance": 220, "shadows": "preset",
 	"lighting": "standard", "cache_budget_mb": 0, "download_workers": 50, "display_workers": 45, "background_workers": 8,
 	"retries": 3, "timeout": 10, "artwork": "standard", "rack_fill": 40, "sort": "title",
 	"departments": "genres only", "store_music": "off", "quality": "auto", "autoplay": true,
@@ -23,7 +26,7 @@ const OPTIONS := {
 	"primary_color": RetroTheme.PRIMARY_OPTIONS, "alternate_color": RetroTheme.ALTERNATE_OPTIONS,
 	"graphics": ["performance", "balanced", "quality"], "fps": [0, 30, 60, 120],
 	"walk": [0.65, 1.0, 1.35], "look": [0.65, 1.0, 1.35], "invert_y": [false, true],
-	"cover_resolution": [96, 128, 140, 192], "distance": [60, 120, 220],
+	"cover_resolution": [AUTO_SHELF_RESOLUTION, 96, 128, 140, 192], "distance": [60, 120, 220],
 	"shadows": ["preset", "on", "off"], "lighting": ["dim", "standard", "bright"],
 	"cache_budget_mb": [0, 512, 1024, 2048, 4096],
 	"download_workers": [20, 30, 50, 70, 100], "display_workers": [16, 32, 45, 60],
@@ -58,6 +61,17 @@ const FIRE_TV_STICK_MODELS := ["AFTMM", "AFTSS", "AFTSSS", "AFTKA", "AFTKM", "AF
 
 static func is_fire_tv_stick(platform: String, model: String) -> bool:
 	return platform == "Android" and model.strip_edges().to_upper() in FIRE_TV_STICK_MODELS
+
+# The texture default applies to Fire OS Sticks, Cubes and built-in TVs.
+# Keep this broader model detection separate from the Stick-only worker cap.
+# Model prefix documented by Amazon: developer.amazon.com/docs/device-specs/identify-fire-tv-devices
+static func is_fire_tv(platform: String, model: String) -> bool:
+	return platform == "Android" and model.strip_edges().to_upper().begins_with("AFT")
+
+static func shelf_resolution(preference: int, platform: String = OS.get_name(), model: String = OS.get_model_name()) -> int:
+	if preference != AUTO_SHELF_RESOLUTION and preference in OPTIONS["cover_resolution"]:
+		return preference
+	return FIRE_TV_SHELF_RESOLUTION if is_fire_tv(platform, model) else STANDARD_SHELF_RESOLUTION
 
 ## One line, short enough for a lobby sign; strip formatting/bidi controls.
 static func sanitize_banner(value: Variant) -> String:
