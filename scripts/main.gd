@@ -756,7 +756,7 @@ func _test_store_entry_and_layout() -> void:
 	assert(not store_overview.visible and full_store.active and full_store.navigation.enabled)
 	var marquee := full_store.geometry.find_child("VideoStore1991Marquee", true, false) as MeshInstance3D
 	assert(is_instance_valid(marquee) and marquee.position.y > full_store.camera.position.y, "The new marquee must sit above the aisle")
-	assert(full_store.geometry.find_children("VideoStore1991Mural*", "Sprite3D", true, false).size() == 4, "Lobby graphic missing")
+	assert(full_store.geometry.find_children("RetroLobbyGraphic_*", "MeshInstance3D", true, false).size() == 4, "Lobby graphic missing")
 	assert((full_store.geometry.find_child("Finish_carpet", true, false).mesh.material.albedo_texture as ImageTexture).get_width() == 128)
 	assert(full_store.case_body_mesh.size.is_equal_approx(Vector3(0.91, 1.10, 0.14)), "Remodel changed the DVD case dimensions")
 	var target: Vector3 = full_store.SETTINGS_DESK + Vector3(0, 2.25, 0)
@@ -782,7 +782,7 @@ func _test_store_entry_and_layout() -> void:
 	settings_panel.apply_button.pressed.emit()
 	assert(not settings_panel.visible and not store_overview.visible and full_store.navigation.enabled and full_store.camera.position.is_equal_approx(seat))
 	assert(device_preferences["departments"] == "genres only" and full_sections.size() == 1 and full_sections[0]["title"] == "ACTION")
-	assert(full_store.geometry.find_children("VideoStore1991Mural*", "Sprite3D", true, false).size() == 4, "Lobby graphics duplicated or disappeared during the rebuild")
+	assert(full_store.geometry.find_children("RetroLobbyGraphic_*", "MeshInstance3D", true, false).size() == 4, "Lobby graphics duplicated or disappeared during the rebuild")
 	assert(full_sections[0]["items"].size() == 2 and full_store.find_shelf("7001")["bay"] == 0)
 	var key: int = full_store.find_shelf("7001")["slot"]
 	var index: int = full_store.pool_keys.find(key)
@@ -1448,7 +1448,7 @@ func _apply_device_preferences() -> void:
 	full_store.set_banner_text(str(device_preferences["store_banner"]))
 	full_store.set_contact_shadows_enabled(device_preferences["shadows"] == "on" or (device_preferences["shadows"] == "preset" and graphics != "performance"))
 	full_store.camera.far = float(device_preferences["distance"])
-	full_store.cover_resolution = int(device_preferences["cover_resolution"])
+	full_store.cover_resolution = DeviceSettings.shelf_resolution(int(device_preferences["cover_resolution"]))
 	full_store.rack_fill = int(device_preferences["rack_fill"])
 	var lighting: float = {"dim": 0.75, "standard": 1.0, "bright": 1.25}[device_preferences["lighting"]]
 	full_store.lighting_multiplier = lighting

@@ -10,6 +10,12 @@ const ERA_ROSE := Color("e99eb0")
 const ERA_CREAM := Color("f6e4c9")
 const ERA_GOLD := Color("f3c88a")
 const VIDEO_STORE_ART = preload("res://assets/video_store_1991.svg")
+const LOBBY_GRAPHICS = [
+	preload("res://assets/entrance_neighborhood.svg"),
+	preload("res://assets/entrance_video_club.svg"),
+	preload("res://assets/entrance_movie_night.svg"),
+	preload("res://assets/entrance_rewind.svg"),
+]
 var staff_lettering: FontVariation
 ## A walkable rental store with double-sided racks and resident cover art.
 signal cover_requested(slot: int, item: Dictionary)
@@ -35,7 +41,7 @@ const COMPACT_POD_X := [-24.0, 24.0, -8.0, 8.0]
 const COMPACT_POD_SIZE := 3
 const COMPACT_POD_SPACING := 4.55
 const COMPACT_AISLE_OFFSET := 5.75
-var cover_resolution := 128
+var cover_resolution := BannerSettings.shelf_resolution(BannerSettings.AUTO_SHELF_RESOLUTION)
 var rack_fill := 40
 var lighting_multiplier := 1.0
 const WALK_STEP := 0.7
@@ -51,7 +57,6 @@ const RACK_START_Z := -4.0
 # Keep an open center path but flank both perimeter aisles a bit more closely.
 const PERIMETER_RACK_X := 33.15
 const NEIGHBORHOOD_TRIM := Color("29272d")
-const NEIGHBORHOOD_POSTER = preload("res://assets/rewind_weekend.svg")
 const NEIGHBORHOOD_GLOW = preload("res://assets/aisle_warm_wash.svg")
 var shared_cover_textures: Dictionary = {}
 var active := false
@@ -103,7 +108,13 @@ var route_last_recalculate := 0
 const ROUTE_COLOR := Color("62f4ce")
 const TREATS_POSITION := Vector3(-8.6, 0.0, 9.2)
 const TREATS_HALF_FOOTPRINT := Vector2(2.62, 1.37)
-const KIOSK_Z := 10.6
+const LOBBY_TILE_DEPTH := 12.0
+const LOBBY_TILE_EDGE_Z := FRONT_Z - LOBBY_TILE_DEPTH
+const KIOSK_BASE_DEPTH := 0.95
+const KIOSK_Z := LOBBY_TILE_EDGE_Z + KIOSK_BASE_DEPTH * 0.5
+const WALL_POSTER_HEIGHT := 2.8
+const WALL_POSTER_SIZE := Vector2(2.2, 3.3)
+const FEATURE_TEXTURE_LIMIT := 320
 const SEARCH_KIOSK_X := 8.3
 const CONTINUE_KIOSK_X := 12.4
 const STAFF_DISPLAY_X := -19.0
@@ -425,8 +436,8 @@ func show_catalog(sections: Array, reuse_cover_textures: bool = false) -> void:
 	var center_z := (back_z + FRONT_Z) * 0.5
 	_surface_floor(Vector3(ROOM_HALF_WIDTH * 2.0, 0.2, depth), Vector3(0, -0.1, center_z))
 	# A distinct vinyl entry lobby gives way to the carpeted browsing aisles.
-	_surface_plane("vinyl", Vector2(ROOM_HALF_WIDTH * 2.0 - 0.2, 12.0), Vector3(0, 0.003, FRONT_Z - 6.0), false, Vector2(ROOM_HALF_WIDTH / 2.0, 3.0))
-	_box(Vector3(ROOM_HALF_WIDTH * 2.0 - 0.5, 0.014, 0.12), Vector3(0, 0.014, FRONT_Z - 12.0), Color("c8a461"))
+	_surface_plane("vinyl", Vector2(ROOM_HALF_WIDTH * 2.0 - 0.2, LOBBY_TILE_DEPTH), Vector3(0, 0.003, FRONT_Z - LOBBY_TILE_DEPTH * 0.5), false, Vector2(ROOM_HALF_WIDTH / 2.0, 3.0))
+	_box(Vector3(ROOM_HALF_WIDTH * 2.0 - 0.5, 0.014, 0.12), Vector3(0, 0.014, LOBBY_TILE_EDGE_Z), Color("c8a461"))
 	_box(Vector3(ROOM_HALF_WIDTH * 2.0, 8.2, 0.2), Vector3(0, 4.1, back_z), Color("eee4d1"))
 	_box(Vector3(0.2, 8.2, depth), Vector3(-ROOM_HALF_WIDTH, 4.1, center_z), Color("e1e6ee"))
 	_box(Vector3(0.2, 8.2, depth), Vector3(ROOM_HALF_WIDTH, 4.1, center_z), Color("e1e6ee"))
@@ -482,6 +493,7 @@ func show_catalog(sections: Array, reuse_cover_textures: bool = false) -> void:
 	if rack_count > 0:
 		_rack_meshes()
 	_add_neighborhood_endcaps()
+	_seed_movie_posters()
 	for wall in range(bays.size()):
 		if not bays[wall]["wall"]:
 			continue
@@ -610,7 +622,7 @@ func _place_covers() -> void:
 				cover_requested.emit(key, item)
 			else:
 				for featured_surface in featured_materials.get(key, []):
-					if featured_surface.albedo_texture == null or featured_surface.albedo_texture == NEIGHBORHOOD_POSTER:
+					if featured_surface.albedo_texture == null:
 						featured_surface.albedo_texture = material.albedo_texture
 						featured_surface.albedo_color = Color.WHITE
 			n += 1
@@ -634,13 +646,14 @@ func set_cover(key: int, image: Image) -> void:
 	if n < 0:
 		return
 	var path := str(bays[key / SLOTS_PER_BAY]["items"][key % SLOTS_PER_BAY].get("thumb", ""))
-	if featured_materials.has(key):
-		var featured_surfaces: Array = featured_materials[key]
-		if not featured_surfaces.is_empty() and (featured_surfaces[0].albedo_texture == null or featured_surfaces[0].albedo_texture == NEIGHBORHOOD_POSTER):
-			var featured_texture := ImageTexture.create_from_image(image)
-			for surface in featured_surfaces:
-				surface.albedo_texture = featured_texture
-				surface.albedo_color = Color.WHITE
+	var featured_texture: Texture2D
+	for surface in featured_materials.get(key, []):
+		if surface.albedo_texture != null:
+			continue
+		if featured_texture == null:
+			featured_texture = _feature_texture(image)
+		surface.albedo_texture = featured_texture
+		surface.albedo_color = Color.WHITE
 	var material: StandardMaterial3D = covers[n].material_override
 	if shared_cover_textures.has(path):
 		material.albedo_texture = shared_cover_textures[path]
@@ -1168,14 +1181,18 @@ func _add_lobby_details() -> void:
 		_box(Vector3(0.45, 0.065, 0.10), Vector3(x, 0.86, 10.79), Color("30343b"))
 	_box(Vector3(1.8, 0.25, 0.09), Vector3(20.9, 1.65, 10.77), Color("30343b"))
 	_store_sign("RETURNS", Vector3(20.9, 1.95, 10.7), PI, 20)
-	# Framed wall advertising panels with original store branding.
+	# Two different advertisements, distinct from the movie poster rotation.
 	for side in [-1.0, 1.0]:
-		var x: float = float(side) * (ROOM_HALF_WIDTH - 0.18)
-		for z in [10.0]:
-			_box(Vector3(0.14, 3.6, 4.6), Vector3(x, 3.8, z), ERA_MINT)
-			_box(Vector3(0.16, 3.38, 4.38), Vector3(x - side * 0.09, 3.8, z), Color("142541"))
-			_video_store_mural(Vector3(x - side * 0.21, 4.0, z), -side * PI / 2.0, 0.009)
-			_store_sign("MOVIE NIGHT STARTS HERE", Vector3(x - side * 0.21, 2.60, z), -side * PI / 2.0, 19)
+		_lobby_graphic(Vector3(side * (ROOM_HALF_WIDTH - 0.32), 3.8, 10.0), -side * PI / 2.0,
+			Vector2(4.45, 2.70), 2 if side < 0.0 else 3)
+
+func _lobby_graphic(center: Vector3, yaw: float, size: Vector2, style: int) -> void:
+	var outward := Basis(Vector3.UP, yaw).z
+	var trim := Color("39e5dc") if style % 2 == 0 else Color("ff5b9e")
+	var backing := _box(Vector3(size.x + 0.22, size.y + 0.22, 0.18), center, trim, true)
+	backing.rotation.y = yaw
+	var panel := _neighborhood_quad(LOBBY_GRAPHICS[style], size, center + outward * 0.105, yaw)
+	panel.name = "RetroLobbyGraphic_%d" % style
 
 func _video_store_mural(location: Vector3, yaw: float, pixel_size: float) -> void:
 	var mural := Sprite3D.new()
@@ -1321,7 +1338,7 @@ func _wire_bar(bars: Array[Transform3D], from: Vector3, to: Vector3, width: floa
 	var basis := Basis.looking_at(forward, up).scaled_local(Vector3(width, width, axis.length()))
 	bars.append(Transform3D(basis, (from + to) * 0.5))
 
-func _neighborhood_quad(texture: Texture2D, size: Vector2, location: Vector3, yaw: float) -> void:
+func _neighborhood_quad(texture: Texture2D, size: Vector2, location: Vector3, yaw: float) -> MeshInstance3D:
 	var mesh := QuadMesh.new()
 	mesh.size = size
 	var material := StandardMaterial3D.new()
@@ -1336,6 +1353,7 @@ func _neighborhood_quad(texture: Texture2D, size: Vector2, location: Vector3, ya
 	wash.rotation.y = yaw
 	wash.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	geometry.add_child(wash)
+	return wash
 
 func _neighborhood_batch(id: String, mesh: Mesh, material: Material, placements: Array[Transform3D]) -> void:
 	if placements.is_empty():
@@ -1366,31 +1384,20 @@ func _add_neighborhood_endcaps() -> void:
 	var posts: Array[Transform3D] = []
 	var veneer: Array[Transform3D] = []
 	var frames: Array[Transform3D] = []
-	var posters: Array[Array] = []
-	for i in range(maxi(1, featured_posters.size())):
-		var group: Array[Transform3D] = []
-		posters.append(group)
 	for i in range(rack_centers.size()):
 		for side in [-1.0, 1.0]:
 			var end := rack_centers[i] + Vector3(float(side) * 5.48, 2.46, 0)
-			var basis := Basis(Vector3.UP, float(side) * PI * 0.5)
+			var yaw := float(side) * PI * 0.5
+			var basis := Basis(Vector3.UP, yaw)
 			var outward := basis.z
 			posts.append(Transform3D(basis.scaled_local(Vector3(2.32, 4.84, 0.26)), end))
 			veneer.append(Transform3D(basis.scaled_local(Vector3(2.10, 4.58, 0.025)), end + outward * 0.14))
 			var poster_center := end + outward * 0.18 + Vector3.DOWN * 0.12
 			frames.append(Transform3D(basis.scaled_local(Vector3(1.86, 2.72, 0.065)), poster_center))
-			var group_index := (i * 2 + (1 if side > 0.0 else 0)) % posters.size()
-			posters[group_index].append(Transform3D(basis, poster_center + outward * 0.042))
+			_add_movie_poster("Endcap", poster_center + outward * 0.042, yaw, Vector2(1.68, 2.52))
 	_neighborhood_plate("NeighborhoodEndcaps", posts, NEIGHBORHOOD_TRIM)
 	_neighborhood_batch("NeighborhoodWalnutVeneer", BoxMesh.new(), StoreSurfaces.material("walnut", Vector2.ONE), veneer)
 	_neighborhood_plate("NeighborhoodEndcapFrames", frames, NEIGHBORHOOD_TRIM)
-	for i in range(posters.size()):
-		var mesh := QuadMesh.new()
-		mesh.size = Vector2(1.68, 2.52)
-		# Use the same eight rotating materials as the walls. More racks do
-		# not mean more downloads, decoded textures, or per-poster updates.
-		var material: StandardMaterial3D = featured_posters[i]["material"] if not featured_posters.is_empty() else _wall_poster_material()
-		_neighborhood_batch("NeighborhoodEndcapPosters_%d" % i, mesh, material, posters[i])
 
 func _add_neighborhood_department_signs() -> void:
 	var trims: Array[Transform3D] = []
@@ -1473,67 +1480,125 @@ func _add_retail_finishes() -> void:
 
 var featured_materials: Dictionary = {}
 var featured_posters: Array[Dictionary] = []
+var pending_movie_posters: Dictionary = {}
+var movie_poster_meshes: Dictionary = {}
 
-func _feature_candidates() -> Array[Dictionary]:
-	var candidates: Array[Dictionary] = []
-	var found := {}
-	for bay in range(bays.size()):
-		var items: Array = bays[bay]["items"]
-		for slot in range(items.size()):
-			var item: Dictionary = items[slot]
-			var key := str(item.get("ratingKey", ""))
-			if str(item.get("type", "")) == "movie" and not str(item.get("thumb", "")).is_empty() and not found.has(key):
-				found[key] = true
-				candidates.append({"key": bay * SLOTS_PER_BAY + slot, "item": item})
-	return candidates
-
-func _wall_poster_material() -> StandardMaterial3D:
+func _add_movie_poster(location_name: String, center: Vector3, yaw: float, size: Vector2) -> void:
+	if not movie_poster_meshes.has(size):
+		var mesh := QuadMesh.new()
+		mesh.size = size
+		movie_poster_meshes[size] = mesh
 	var material := StandardMaterial3D.new()
 	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	material.albedo_texture = NEIGHBORHOOD_POSTER
-	return material
+	material.albedo_color = NEIGHBORHOOD_TRIM
+	var poster := MeshInstance3D.new()
+	poster.name = "MoviePoster_%s_%d" % [location_name, featured_posters.size()]
+	poster.mesh = movie_poster_meshes[size]
+	poster.material_override = material
+	poster.position = center
+	poster.rotation.y = yaw
+	poster.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	geometry.add_child(poster)
+	featured_posters.append({"item": {}, "material": material})
+
+func _add_wall_poster(location_name: String, center: Vector3, yaw: float, size: Vector2) -> void:
+	var outward := Basis(Vector3.UP, yaw).z
+	var frame := _box(Vector3(size.x + 0.4, size.y + 0.4, 0.12), center, Color("efbd56"))
+	frame.rotation.y = yaw
+	_add_movie_poster(location_name, center + outward * 0.075, yaw, size)
 
 func _build_featured_posters(back_z: float) -> void:
 	featured_materials.clear()
 	featured_posters.clear()
-	var candidates := _feature_candidates()
-	candidates.sort_custom(func(a, b): return int(a["item"].get("addedAt", 0)) > int(b["item"].get("addedAt", 0)))
-	var locations: Array[Vector3] = []
-	var yaws: Array[float] = []
+	pending_movie_posters.clear()
 	for x in [-16.0, -8.0, 8.0, 16.0]:
-		locations.append(Vector3(x, 2.8, FRONT_Z - 0.28))
-		yaws.append(PI)
-	# Four raised posters, wall-mounted outside walkable space and clear
-	# of the doorway and department signs below.
+		var location := Vector3(x, WALL_POSTER_HEIGHT, FRONT_Z - 0.28)
+		_add_wall_poster("Front", location, PI, WALL_POSTER_SIZE)
+		_store_sign("FEATURED", location + Vector3.UP * 2.04 + Vector3.FORWARD * 0.19, PI, 28)
 	for side in [-1.0, 1.0]:
-		locations.append(Vector3(side * (ROOM_HALF_WIDTH - 0.28), 7.25, lerpf(FRONT_Z, back_z, 0.28)))
-		yaws.append(-side * PI * 0.5)
-		locations.append(Vector3(side * 17.0, 7.25, back_z + 0.28))
-		yaws.append(0.0)
-	for i in range(locations.size()):
-		if candidates.is_empty():
+		# Clear of the side lobby graphics and the wall shelving beyond the carpet.
+		_add_wall_poster("Side", Vector3(side * (ROOM_HALF_WIDTH - 0.28), WALL_POSTER_HEIGHT, 15.25), -side * PI * 0.5, WALL_POSTER_SIZE)
+		# Rear posters still sit above the storage shelves.
+		_add_wall_poster("Rear", Vector3(side * 17.0, 7.25, back_z + 0.28), 0.0, Vector2(1.02, 1.30))
+
+func _poster_identity(item: Dictionary) -> String:
+	# Plex keys are server-local. Treat copies of the same release across
+	# selected servers as one poster, but allow same-title remakes.
+	var title := str(item.get("title", "")).strip_edges().to_lower()
+	var year := str(item.get("year", ""))
+	return title + "|" + year if not title.is_empty() else str(item.get("ratingKey", ""))
+
+func _choose_movie_posters(items: Array, offset: int) -> Array[Dictionary]:
+	var selected: Array[Dictionary] = []
+	var seen_titles := {}
+	var seen_artwork := {}
+	if featured_posters.is_empty():
+		return selected
+	for i in range(items.size()):
+		var item: Dictionary = items[(i + offset) % items.size()]
+		var identity := _poster_identity(item)
+		var path := str(item.get("thumb", ""))
+		if path.is_empty() or seen_titles.has(identity) or seen_artwork.has(path):
+			continue
+		selected.append(item)
+		seen_titles[identity] = true
+		seen_artwork[path] = true
+		if selected.size() == featured_posters.size():
 			break
-		var location := locations[i]
-		var yaw := yaws[i]
-		var front := i < 4
-		var outward := Basis(Vector3.UP, yaw).z
-		var size := Vector2(2.2, 3.3) if front else Vector2(1.02, 1.30)
-		var frame := _box(Vector3(size.x + 0.4, size.y + 0.4, 0.12), location, Color("efbd56"))
-		frame.rotation.y = yaw
-		var mesh := QuadMesh.new()
-		mesh.size = size
-		var material := _wall_poster_material()
-		var poster := MeshInstance3D.new()
-		poster.mesh = mesh
-		poster.material_override = material
-		poster.position = location + outward * 0.075
-		poster.rotation.y = yaw
-		geometry.add_child(poster)
-		var candidate: Dictionary = candidates[i % candidates.size()]
-		featured_posters.append({"item": candidate["item"], "material": material})
-		_register_featured_material(int(candidate["key"]), material)
-		if front:
-			_store_sign("FEATURED", location + Vector3.UP * 2.04 + outward * 0.19, yaw, 28)
+	return selected
+
+func _seed_movie_posters() -> void:
+	var items: Array[Dictionary] = []
+	var shelf_keys := {}
+	for bay in range(bays.size()):
+		for slot in range(bays[bay]["items"].size()):
+			var item: Dictionary = bays[bay]["items"][slot]
+			var path := str(item.get("thumb", ""))
+			if item.get("type") != "movie" or path.is_empty() or shelf_keys.has(path):
+				continue
+			items.append(item)
+			shelf_keys[path] = bay * SLOTS_PER_BAY + slot
+	items.sort_custom(func(a, b): return int(a.get("addedAt", 0)) > int(b.get("addedAt", 0)))
+	var selections := _choose_movie_posters(items, 0)
+	for i in range(selections.size()):
+		var item := selections[i]
+		var poster := featured_posters[i]
+		poster["item"] = item
+		_register_featured_material(int(shelf_keys[str(item["thumb"])]), poster["material"])
+
+func _clear_movie_poster(slot: Dictionary) -> void:
+	slot["item"] = {}
+	slot["material"].albedo_texture = null
+	slot["material"].albedo_color = NEIGHBORHOOD_TRIM
+
+func _queue_movie_posters(titles: Array[Dictionary], queued: Array[String]) -> void:
+	pending_movie_posters.clear()
+	var planned_titles := {}
+	var planned_paths := {}
+	for i in range(titles.size()):
+		planned_titles[_poster_identity(titles[i])] = i
+		planned_paths[str(titles[i]["thumb"])] = i
+	for i in range(featured_posters.size()):
+		var slot := featured_posters[i]
+		var previous: Dictionary = slot["item"]
+		slot.erase("pending")
+		if i >= titles.size():
+			_clear_movie_poster(slot)
+			continue
+		var item := titles[i]
+		var path := str(item["thumb"])
+		var previous_path := str(previous.get("thumb", ""))
+		if path == previous_path and slot["material"].albedo_texture != null:
+			slot["item"] = item
+			continue
+		# Keep unrelated old art until its replacement arrives, but clear
+		# anything moving to another frame before any response can land.
+		if int(planned_titles.get(_poster_identity(previous), i)) != i or int(planned_paths.get(previous_path, i)) != i:
+			_clear_movie_poster(slot)
+		slot["pending"] = item
+		pending_movie_posters[path] = slot
+		if not queued.has(path):
+			queued.append(path)
 
 func _choose_feature(items: Array, offset: int, used: Dictionary, count: int) -> Array:
 	var found: Array = []
@@ -1562,6 +1627,8 @@ func queue_feature_rotation(items: Array, rotation: int) -> Array[String]:
 		seen[key] = true
 		candidates.append(item)
 	if candidates.is_empty():
+		_queue_movie_posters([], [])
+		featured_materials.clear()
 		return []
 	var added := candidates.duplicate()
 	added.sort_custom(func(a, b): return int(a.get("addedAt", 0)) > int(b.get("addedAt", 0)))
@@ -1588,14 +1655,16 @@ func queue_feature_rotation(items: Array, rotation: int) -> Array[String]:
 		for item in staff_items:
 			staff_used[str(item["ratingKey"])] = true
 		staff_items.append_array(_choose_feature(staff, 0, staff_used, staff_slots.size() - staff_items.size()))
-	var posters := _choose_feature(added + releases + staff, posmod(rotation * 5, maxi(1, added.size())), used, featured_posters.size())
-	if posters.size() < featured_posters.size():
-		posters.append_array(_choose_feature(added, 0, {}, featured_posters.size() - posters.size()))
+	# Keep the featured pool rotating, with the rest of the library as a
+	# unique fallback when the number of frames exceeds that curated pool.
+	var poster_pool := added + releases + staff
+	var pool := _choose_feature(poster_pool + candidates, posmod(rotation * 5, maxi(1, poster_pool.size())), {}, candidates.size())
+	var posters := _choose_movie_posters(pool, 0)
 	var queued: Array[String] = []
 	featured_materials.clear()
 	_queue_feature_slots(recent_slots, recent_items, queued)
 	_queue_feature_slots(staff_slots, staff_items, queued)
-	_queue_feature_slots(featured_posters, posters, queued)
+	_queue_movie_posters(posters, queued)
 	return queued
 
 func _queue_feature_slots(slots: Array, titles: Array, queued: Array[String]) -> void:
@@ -1606,19 +1675,34 @@ func _queue_feature_slots(slots: Array, titles: Array, queued: Array[String]) ->
 		var path := str(item.get("thumb", ""))
 		if path.is_empty():
 			continue
-		if path == str(slot["item"].get("thumb", "")) and slot["material"].albedo_texture != null and slot["material"].albedo_texture != NEIGHBORHOOD_POSTER:
+		if path == str(slot["item"].get("thumb", "")) and slot["material"].albedo_texture != null:
 			continue
 		slot["pending"] = item
 		if not queued.has(path):
 			queued.append(path)
 
+# The number of posters can grow with the store. Bound the texture memory
+# without resizing the original image that the shelf cover still needs.
+func _feature_texture(image: Image) -> ImageTexture:
+	var longest := maxi(image.get_width(), image.get_height())
+	if longest <= FEATURE_TEXTURE_LIMIT:
+		return ImageTexture.create_from_image(image)
+	var scaled := image.duplicate() as Image
+	var factor := float(FEATURE_TEXTURE_LIMIT) / float(longest)
+	scaled.resize(maxi(1, roundi(image.get_width() * factor)), maxi(1, roundi(image.get_height() * factor)), Image.INTERPOLATE_BILINEAR)
+	return ImageTexture.create_from_image(scaled)
+
 func set_feature_cover(path: String, image: Image) -> void:
 	var texture: ImageTexture
-	for slot in featured_posters + lobby_displays:
+	var slots := lobby_displays.duplicate()
+	if pending_movie_posters.has(path):
+		slots.append(pending_movie_posters[path])
+		pending_movie_posters.erase(path)
+	for slot in slots:
 		if not slot.has("pending") or str(slot["pending"].get("thumb", "")) != path:
 			continue
 		if texture == null:
-			texture = ImageTexture.create_from_image(image)
+			texture = _feature_texture(image)
 		slot["material"].albedo_texture = texture
 		slot["material"].albedo_color = Color.WHITE
 		slot["item"] = slot["pending"]
@@ -1664,12 +1748,9 @@ func _add_entrance_finish() -> void:
 	_box(Vector3(8.15, 0.07, 0.28), Vector3(0, 4.59, FRONT_Z - 0.23), Color("fff1cf"), true)
 	_box(Vector3(1.43, 0.37, 0.12), Vector3(0, 4.1, FRONT_Z - 0.32), Color("2f604a"), true)
 	_store_sign("EXIT", Vector3(0, 4.1, FRONT_Z - 0.40), PI, 23)
-	# Framed storefront wall panels, outside the poster and door areas.
+	# Separate graphics on either side leave the doorway and posters unobstructed.
 	for x in [-29.0, 29.0]:
-		_box(Vector3(10.0, 3.8, 0.14), Vector3(float(x), 2.5, FRONT_Z - 0.15), Color("244a80"))
-		_box(Vector3(9.7, 3.5, 0.16), Vector3(float(x), 2.5, FRONT_Z - 0.24), Color("142541"))
-		_store_sign("YOUR NEIGHBORHOOD VIDEO STORE", Vector3(float(x), 2.75, FRONT_Z - 0.36), PI, 24)
-		_store_sign("MOVIES  •  TV  •  COLLECTIONS", Vector3(float(x), 2.05, FRONT_Z - 0.36), PI, 20)
+		_lobby_graphic(Vector3(x, 2.65, FRONT_Z - 0.24), PI, Vector2(9.65, 3.45), 0 if x < 0.0 else 1)
 
 # Promotional cases reuse a real catalog slot and its artwork. No extra HTTP
 # requests, new cache entries, or duplicate genre/collection rack assignments.
@@ -1837,22 +1918,13 @@ func _add_wayfinding() -> void:
 	header.name = "VideoStore1991Marquee"
 	for side in [-1.0, 1.0]:
 		_box(Vector3(16.85, 0.075, 0.32), banner_center + Vector3(0, float(side) * 0.58, 0), ERA_MINT if side > 0 else ERA_ROSE, true)
-		_video_store_mural(banner_center + Vector3(float(side) * 7.45, 0, 0.14), 0.0, 0.0038)
+	_video_store_mural(banner_center + Vector3(-7.45, 0, 0.14), 0.0, 0.0038)
 	rental_banner = _store_sign("", banner_center + Vector3(0, 0.04, 0.17), 0, 48, 4)
 	rental_banner.name = "ServerRentalsBanner"
 	_update_rental_banner()
 	_store_sign("←  CHECKOUT     •     FEATURED  →", banner_center - Vector3(0, 0, 0.17), PI, 32)
 	for x in [-6.2, 6.2]:
 		_box(Vector3(0.11, 0.34, 0.11), Vector3(float(x), 7.95, 5.2), Color("30343b"))
-	# Original shop branding at both customer-facing lobby wall ends.
-	for x in [-29.0, 29.0]:
-		var badge := Sprite3D.new()
-		badge.texture = preload("res://assets/retro_rental.svg")
-		badge.pixel_size = 0.0026
-		badge.position = Vector3(float(x), 3.6, FRONT_Z - 0.42)
-		badge.rotation.y = PI
-		badge.shaded = false
-		geometry.add_child(badge)
 
 # One batched, baked contact-shadow plane per rack. Provides grounding without
 # real-time shadow maps, SSAO, screen-space effects or per-rack lights.
@@ -2012,17 +2084,19 @@ func _build_kiosk(x: float, title: String, subtitle: String, station: String) ->
 	var pos := Vector3(x, 0, KIOSK_Z)
 	var cabinet := _box(Vector3(2.1, 2.0, 0.85), pos + Vector3(0, 1.0, 0), Color("193b89"))
 	cabinet.name = "InteractiveKiosk_" + station
-	_box(Vector3(2.22, 0.12, 0.95), pos + Vector3(0, 0.17, 0), Color("142541"))
+	_box(Vector3(2.22, 0.12, KIOSK_BASE_DEPTH), pos + Vector3(0, 0.17, 0), Color("142541"))
 	_box(Vector3(2.20, 0.12, 0.94), pos + Vector3(0, 2.06, 0), RetroTheme.GOLD)
 	_box(Vector3(1.98, 1.55, 0.70), pos + Vector3(0, 2.85, 0), Color("bcb6a7"))
-	_box(Vector3(1.76, 1.28, 0.045), pos + Vector3(0, 2.85, 0.38), Color("102e25"), true)
-	for i in range(8):
-		_box(Vector3(1.67, 0.018, 0.012), pos + Vector3(0, 2.30 + i * 0.155, 0.42), Color("234b35"), true)
-	_store_sign("RETRO RENTAL", pos + Vector3(0, 3.22, 0.45), 0.0, 15, 2)
-	_store_sign("SELECT", pos + Vector3(0, 2.83, 0.45), 0.0, 22, 3)
-	_store_sign(subtitle.to_upper(), pos + Vector3(0, 2.51, 0.45), 0.0, 10, 2)
+	for side in [-1.0, 1.0]:
+		var yaw := 0.0 if side > 0.0 else PI
+		_box(Vector3(1.76, 1.28, 0.045), pos + Vector3(0, 2.85, side * 0.38), Color("102e25"), true)
+		for i in range(8):
+			_box(Vector3(1.67, 0.018, 0.012), pos + Vector3(0, 2.30 + i * 0.155, side * 0.42), Color("234b35"), true)
+		_store_sign("RETRO RENTAL", pos + Vector3(0, 3.22, side * 0.45), yaw, 15, 2)
+		_store_sign("SELECT", pos + Vector3(0, 2.83, side * 0.45), yaw, 22, 3)
+		_store_sign(subtitle.to_upper(), pos + Vector3(0, 2.51, side * 0.45), yaw, 10, 2)
+		interactive_stations.append({"station": station, "title": title, "position": pos + Vector3(0, 2.58, side * 0.45), "side": side, "half": Vector2(1.1, 1.62)})
 	_double_sided_sign(title, pos + Vector3(0, 3.93, 0), 3.35, 0.56, 24)
-	interactive_stations.append({"station": station, "title": title, "position": pos + Vector3(0, 2.58, 0.45), "side": 1.0, "half": Vector2(1.1, 1.62)})
 
 func set_rental_count(count: int) -> void:
 	rental_count = maxi(0, count)
