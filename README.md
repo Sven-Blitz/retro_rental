@@ -34,13 +34,9 @@ For updates, install the new APK **over** the existing Retro Rental installation
 
 **Phases 1–3: foundation shipped.** Plex sign-in and playback, the 3D store and 2D directory, remote navigation, shared-server browsing, title search and shelf guidance, and appearance controls are in the app. The app is available for direct download.
 
-**Phase 4: store refresh and TV performance.** The new store, Plex multi-server browsing, and in-store Settings are here. Library loading adapts to Plex response times, and repeat visits open from the saved catalog after signing in. The store rotates recent releases, new library additions, and Staff Picks on the featured displays and posters. Roku development is paused.
+**Phase 4: complete.** The refreshed store, Plex multi-server browsing, in-store Settings, and offline browsing of the last synced store are available on Android. Library loading adapts to Plex response times, and featured displays rotate recent releases, new library additions, and Staff Picks. On supported Fire TV Sticks, the store queues all shelf and rack covers in the background without waiting for you to walk up to them.
 
-1. Measure Plex reconnect, catalog loading, artwork and shelf preparation, and time to first usable input on the Shield. The goal is a cached start under 10 seconds, not a measured result.
-2. Validate saved-catalog startup and background sync on real devices. Cover art loads as needed; a refreshed shelf layout appears the next time you enter the store.
-3. On supported Fire TV Sticks, box fronts for every shelf and rack load in the background when you enter the store. You don’t need to walk up to a shelf to start loading its covers. Cover resolution is unchanged. Next, measure memory use with large libraries.
-4. Evaluate a lightweight **2.5D store** for lower-powered hardware. This would be a separate option from the existing 2D directory.
-5. Test cached and cold starts, large libraries, shared-server switches, and longer playback sessions on Shield, Fire TV, and Android phones before calling Phase 4 complete.
+**Maintenance and future ideas.** The [Fire TV cover retry fix](https://github.com/Sven-Blitz/retro_rental/pull/12) is not part of the current release. Startup timing, large-library performance, and playback checks are ongoing maintenance rather than Phase 4 release requirements. A separate lightweight 2.5D store and movie downloads are deferred. Plex remains the only supported media source. Roku and direct smart TV builds are not in active development.
 
 ## Feedback
 
