@@ -29,12 +29,16 @@ func _check() -> void:
 	var store = FullStore.new()
 	root.add_child(store)
 	var fixtures: Array = []
-	for i in range(723):
+	for i in range(744):
 		fixtures.append({"title": "Movie %d" % i, "ratingKey": str(i), "type": "movie", "thumb": "/fixture/%d" % i, "addedAt": i})
 	store.show_catalog([
 		{"title": "Drama", "kind": "genre", "items": fixtures.slice(0, 400)},
 		{"title": "Action", "kind": "genre", "items": fixtures.slice(400, 720)},
-		{"title": "Staff Favorites", "kind": "collection", "items": fixtures.slice(720)},
+		{"title": "Staff Favorites", "kind": "collection", "items": fixtures.slice(720, 728)},
+		{"title": "Noir", "kind": "genre", "items": fixtures.slice(728, 732)},
+		{"title": "Cult", "kind": "collection", "items": fixtures.slice(732, 741)},
+		{"title": "Singles", "kind": "genre", "items": fixtures.slice(741, 742)},
+		{"title": "Double Feature", "kind": "collection", "items": fixtures.slice(742)},
 	])
 	assert(store.compact_centers.size() == 1, "The small collection should stay in a wire rack")
 	assert(store.pool_keys.size() == fixtures.size(), "The remodel must preserve every cover")
@@ -80,9 +84,42 @@ func _check() -> void:
 		wall_checked = wall_checked or data["wall"]
 		rack_checked = rack_checked or not data["wall"]
 	assert(wall_checked and rack_checked)
-	store.show_catalog([{"title": "Tiny Collection", "kind": "collection", "items": fixtures.slice(720)}])
+	var shared := int(store.find_shelf("720")["bay"])
+	assert(int(store.find_shelf("728")["bay"]) == shared)
+	assert(int(store.find_shelf("741")["bay"]) == shared and int(store.find_shelf("742")["bay"]) == shared)
+	assert(store.bays[shared]["short_rows"].size() == 4)
+	var origin: Vector3 = store.bays[shared]["origin"]
+	var yaw: float = store.bays[shared]["yaw"]
+	var basis := Basis(Vector3.UP, yaw)
+	for row in range(4):
+		var label: Label3D = store.geometry.get_node("SharedRowSign_%d_%d" % [shared, row])
+		var label_local := basis.inverse() * (label.position - origin)
+		assert(is_zero_approx(label_local.x), "Every group label must be centered")
+	assert(store.find_departments("noir") == ["Noir"])
+	assert(store.guide_to(store.find_department("Noir")), "Search should guide to the shared shelf")
+	store.clear_route()
+	store.camera.position = store._bay_spot(shared) + Vector3.UP * 3.4
+	var target: Vector3 = store._case_position(shared, 3)
+	store.camera.look_at(target)
+	store.camera.force_update_transform()
+	var touch: Dictionary = store._touch_target(store.camera.unproject_position(target + basis.z * 0.085))
+	assert(touch.get("bay") == shared and touch.get("slot") == 3)
+	var label_point := origin + basis * Vector3(0, target.y, 0.95)
+	assert(store._touch_target(store.camera.unproject_position(label_point)).is_empty(), "A centered sign must not act like a case")
+	store._inspect()
+	assert(store.browsing and store.selected_bay == shared and store.selected_slot == 3)
+	store._horizontal(1)
+	assert(store.selected_slot == 4, "Remote must cross the label to the next case")
+	store._vertical(1)
+	assert(store._department_for_slot(shared, store.selected_slot) == "Noir")
+	store.go_back()
+	var overflow: Array = []
+	for group in range(5):
+		overflow.append({"title": "Tiny %d" % group, "kind": "collection", "items": [fixtures[group]]})
+	store.show_catalog(overflow)
+	assert(store.compact_centers.is_empty())
+	assert(store.bays.size() == 2 and store.bays[0]["short_rows"].size() == 4 and store.bays[1]["short_rows"].size() == 1)
 	assert(store.geometry.find_child("NeighborhoodEndcaps", true, false) == null)
-	assert(store.compact_centers.size() == 1)
 	store.queue_free()
 	await process_frame
 	print("RETRO_RENTAL_NEIGHBORHOOD_AISLE_OK")

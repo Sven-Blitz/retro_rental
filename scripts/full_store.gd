@@ -22,6 +22,8 @@ var look_multiplier := 1.0
 var invert_y := false
 var contact_shadows_enabled := true
 const SLOTS_PER_BAY := 40
+const SHARED_ROW_LIMIT := 8
+const SHARED_SHELF_ROWS := 4
 const COMPACT_LIMIT := 14
 const COMPACT_FACE_COLUMNS := [2, 1, 2, 1]
 const COMPACT_TIERS := 3
@@ -332,12 +334,23 @@ func show_catalog(sections: Array, reuse_cover_textures: bool = false) -> void:
 	compact_centers.clear()
 	var compact_count := 0
 	var compact_faces := 0
+	var shared_bay: Dictionary = {}
 	for section in sections:
 		if not section is Dictionary or not section.get("items") is Array:
 			continue
 		var items: Array = section["items"]
-		var compact: bool = not items.is_empty() and items.size() <= COMPACT_LIMIT and section.get("kind") in ["genre", "collection"]
-		if compact:
+		if items.is_empty():
+			continue
+		var grouped: bool = section.get("kind") in ["genre", "collection"]
+		var caption := str(section.get("title", "TITLES"))
+		if grouped and items.size() <= SHARED_ROW_LIMIT:
+			if shared_bay.is_empty() or shared_bay["short_rows"].size() == SHARED_SHELF_ROWS:
+				_add_bay("MORE TO EXPLORE", [], true, false)
+				shared_bay = bays[-1]
+				shared_bay["short_rows"] = []
+			shared_bay["short_rows"].append({"title": caption, "first": shared_bay["items"].size(), "count": items.size()})
+			shared_bay["items"].append_array(items)
+		elif grouped and items.size() <= COMPACT_LIMIT:
 			compact_faces += _add_compact_faces(str(section.get("title", "TITLES")), items, compact_count)
 			compact_count += 1
 		else:
@@ -480,6 +493,7 @@ func show_catalog(sections: Array, reuse_cover_textures: bool = false) -> void:
 		_wall_fixture(Vector3(10.8, 5.1, 0.12), origin + basis * Vector3(0, 2.55, 0.45), yaw, Color("c8c1b1"))
 	_build_compact_racks()
 	_add_neighborhood_department_signs()
+	_add_shared_row_signs()
 	camera.position = Vector3(0, 3.4, 15.0)
 	camera.rotation = Vector3.ZERO
 	browsing = false
@@ -537,6 +551,23 @@ func _nearest_bay() -> int:
 			closest = i
 	return closest
 
+func _short_row_for_slot(bay: int, slot: int) -> int:
+	var rows: Array = bays[bay]["short_rows"]
+	for row in range(rows.size()):
+		if slot < int(rows[row]["first"]) + int(rows[row]["count"]):
+			return row
+	return rows.size() - 1
+
+func _short_case_x(index: int, count: int) -> float:
+	# Reserve the same 2.38-unit center gap even for an eight-title row.
+	var left := (count + 1) / 2
+	return -(1.65 + float(left - index - 1)) if index < left else 1.65 + float(index - left)
+
+func _department_for_slot(bay: int, slot: int) -> String:
+	if bays[bay].has("short_rows"):
+		return str(bays[bay]["short_rows"][_short_row_for_slot(bay, slot)]["title"])
+	return str(bays[bay]["title"])
+
 func _case_position(bay: int, slot: int) -> Vector3:
 	var origin: Vector3 = bays[bay]["origin"]
 	if bays[bay]["compact"]:
@@ -545,6 +576,10 @@ func _case_position(bay: int, slot: int) -> Vector3:
 		return origin + Basis(Vector3.UP, float(bays[bay]["yaw"])) * offset
 	var row := slot / 10
 	var x := (float(slot % 10) - 4.5) * 1.05
+	if bays[bay].has("short_rows"):
+		row = _short_row_for_slot(bay, slot)
+		var group: Dictionary = bays[bay]["short_rows"][row]
+		x = _short_case_x(slot - int(group["first"]), int(group["count"]))
 	var y := 4.55 - float(row) * 1.2
 	var z := 0.82 + float(row) * 0.09
 	return origin + Basis(Vector3.UP, float(bays[bay]["yaw"])) * Vector3(x, y, z)
@@ -575,7 +610,7 @@ func _place_covers() -> void:
 				cover_requested.emit(key, item)
 			else:
 				for featured_surface in featured_materials.get(key, []):
-					if featured_surface.albedo_texture == null:
+					if featured_surface.albedo_texture == null or featured_surface.albedo_texture == NEIGHBORHOOD_POSTER:
 						featured_surface.albedo_texture = material.albedo_texture
 						featured_surface.albedo_color = Color.WHITE
 			n += 1
@@ -671,15 +706,25 @@ func _horizontal(direction: int) -> void:
 			return
 		var columns := _bay_columns(selected_bay)
 		var target := selected_slot + direction
-		if target >= 0 and target < bays[selected_bay]["items"].size() and target / columns == selected_slot / columns:
+		var count: int = bays[selected_bay]["items"].size()
+		var start := (selected_slot / columns) * columns
+		var end := mini(start + columns, count)
+		if bays[selected_bay].has("short_rows"):
+			var row: Dictionary = bays[selected_bay]["short_rows"][_short_row_for_slot(selected_bay, selected_slot)]
+			start = int(row["first"])
+			end = start + int(row["count"])
+		if target >= start and target < end:
 			selected_slot = target
-			if bays[selected_bay]["compact"]:
+			if bays[selected_bay]["compact"] or bays[selected_bay].has("short_rows"):
 				camera.look_at(_case_position(selected_bay, selected_slot))
-		elif (direction > 0 and (selected_slot % columns == columns - 1 or target >= bays[selected_bay]["items"].size())) or (direction < 0 and selected_slot % columns == 0):
+		else:
 			var next_bay := selected_bay + direction
 			if next_bay >= 0 and next_bay < bays.size():
 				selected_bay = next_bay
-				selected_slot = 0 if direction > 0 else mini(_bay_columns(next_bay) - 1, bays[next_bay]["items"].size() - 1)
+				var first_row_count := mini(_bay_columns(next_bay), bays[next_bay]["items"].size())
+				if bays[next_bay].has("short_rows"):
+					first_row_count = int(bays[next_bay]["short_rows"][0]["count"])
+				selected_slot = 0 if direction > 0 else first_row_count - 1
 				var spot := _bay_spot(next_bay)
 				camera.position = Vector3(spot.x, 3.4, spot.z)
 				walking_rotation = Vector3(0, float(bays[next_bay]["yaw"]), 0)
@@ -698,12 +743,24 @@ func _vertical(direction: int) -> void:
 			var columns := _bay_columns(selected_bay)
 			var target := selected_slot + direction * columns
 			var count: int = bays[selected_bay]["items"].size()
+			if bays[selected_bay].has("short_rows"):
+				var rows: Array = bays[selected_bay]["short_rows"]
+				var new_row := _short_row_for_slot(selected_bay, selected_slot) + direction
+				target = -1
+				if new_row >= 0 and new_row < rows.size():
+					var closest := INF
+					var old_position := _case_position(selected_bay, selected_slot)
+					for slot in range(int(rows[new_row]["first"]), int(rows[new_row]["first"]) + int(rows[new_row]["count"])):
+						var score := old_position.distance_squared_to(_case_position(selected_bay, slot))
+						if score < closest:
+							closest = score
+							target = slot
 			# A compact face can end with an unoccupied slot.
 			if bays[selected_bay]["compact"] and direction > 0 and target >= count and (target / columns) * columns < count:
 				target = count - 1
 			if target >= 0 and target < count:
 				selected_slot = target
-				if bays[selected_bay]["compact"]:
+				if bays[selected_bay]["compact"] or bays[selected_bay].has("short_rows"):
 					camera.look_at(_case_position(selected_bay, selected_slot))
 			elif direction > 0:
 				back_selected = true
@@ -799,7 +856,7 @@ func _update_info() -> void:
 	var bay := selected_bay if browsing else _nearest_bay()
 	if browsing:
 		var item: Dictionary = bays[bay]["items"][selected_slot]
-		info.text = "Return to walking" if back_selected else str(bays[bay]["title"]) + "  •  " + str(item.get("title", "Untitled")) + _watch_badge(item)
+		info.text = "Return to walking" if back_selected else _department_for_slot(bay, selected_slot) + "  •  " + str(item.get("title", "Untitled")) + _watch_badge(item)
 		info_hint.text = "Select to confirm" if back_selected else ("Tap a cover: details  •  Back: walk" if navigation.touch_mode else "Select: details  •  Back: walk  •  Arrows: cases")
 	else:
 		if not route_target.is_empty():
@@ -863,6 +920,16 @@ func _touch_target(point: Vector2) -> Dictionary:
 			# when the tap is between covers or on an unoccupied slot.
 			nearest = distance
 			target = {}
+			if bays[bay].has("short_rows"):
+				var rows: Array = bays[bay]["short_rows"]
+				if row < rows.size() and absf(hit.y - center_y) <= 0.55:
+					var group: Dictionary = rows[row]
+					for i in range(int(group["count"])):
+						if absf(hit.x - _short_case_x(i, int(group["count"]))) <= 0.46:
+							var slot := int(group["first"]) + i
+							target = {"item": items[slot], "bay": bay, "slot": slot, "distance": distance}
+							break
+				continue
 			var col := roundi(hit.x / 1.05 + 4.5)
 			var slot := row * 10 + col
 			if col >= 0 and col < 10 and slot < items.size() and absf(hit.x - (float(col) - 4.5) * 1.05) <= 0.46 and absf(hit.y - center_y) <= 0.55:
@@ -1347,6 +1414,26 @@ func _add_neighborhood_department_signs() -> void:
 		label.scale = Vector3.ONE * minf(1.0, (width - 0.28) / maxf(label_width, 0.001))
 	_neighborhood_plate("NeighborhoodDepartmentTrim", trims, RetroTheme.GOLD, true)
 	_neighborhood_plate("NeighborhoodDepartmentBoards", boards, RetroTheme.NAVY, true)
+
+func _add_shared_row_signs() -> void:
+	var plates: Array[Transform3D] = []
+	for index in range(bays.size()):
+		var bay: Dictionary = bays[index]
+		if not bay.has("short_rows"):
+			continue
+		var basis := Basis(Vector3.UP, float(bay["yaw"]))
+		var origin: Vector3 = bay["origin"]
+		var rows: Array = bay["short_rows"]
+		for row in range(rows.size()):
+			var center := origin + basis * Vector3(0.0, 4.55 - float(row) * 1.2, 0.90 + float(row) * 0.09)
+			plates.append(Transform3D(basis.scaled_local(Vector3(2.25, 0.60, 0.065)), center))
+			var caption: String = rows[row]["title"]
+			var label := _store_sign(caption, center + basis.z * 0.05, bay["yaw"], 38, 3)
+			label.name = "SharedRowSign_%d_%d" % [index, row]
+			RetroTheme.paint(label, "modulate", RetroTheme.GOLD)
+			var width := (ThemeDB.fallback_font.get_string_size(caption, HORIZONTAL_ALIGNMENT_LEFT, -1, label.font_size).x + 6.0) * label.pixel_size
+			label.scale = Vector3.ONE * minf(1.0, 2.11 / maxf(width, 0.001))
+	_neighborhood_plate("SharedRowSignBackings", plates, RetroTheme.NAVY, true)
 
 func _wall_fixture(size: Vector3, location: Vector3, yaw: float, color: Color) -> void:
 	var mesh := BoxMesh.new()
@@ -1985,22 +2072,26 @@ func find_departments(query: String) -> Array[String]:
 	if needle.is_empty():
 		return result
 	for bay in bays:
-		var title := str(bay["title"])
-		if title.to_lower().contains(needle) and not result.has(title):
-			result.append(title)
+		var departments: Array = bay["short_rows"] if bay.has("short_rows") else [bay]
+		for group in departments:
+			var title := str(group["title"])
+			if title.to_lower().contains(needle) and not result.has(title):
+				result.append(title)
 	return result
 
 func find_department(title: String) -> Dictionary:
 	var result: Dictionary = {}
 	var best := INF
 	for bay in range(bays.size()):
-		if str(bays[bay]["title"]) != title:
-			continue
-		var spot := _bay_spot(bay)
-		var distance := Vector2(spot.x - camera.position.x, spot.z - camera.position.z).length_squared()
-		if distance < best:
-			best = distance
-			result = {"bay": bay, "title": title, "position": spot}
+		var groups: Array = bays[bay]["short_rows"] if bays[bay].has("short_rows") else [bays[bay]]
+		for group in groups:
+			if str(group["title"]) != title:
+				continue
+			var spot := _bay_spot(bay)
+			var distance := Vector2(spot.x - camera.position.x, spot.z - camera.position.z).length_squared()
+			if distance < best:
+				best = distance
+				result = {"bay": bay, "title": title, "position": spot}
 	return result
 
 func _ensure_route_grid() -> void:

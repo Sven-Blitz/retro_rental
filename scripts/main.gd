@@ -600,7 +600,7 @@ func _ready() -> void:
 func _test_compact_wire_racks() -> void:
 	var fixture: Array = []
 	var collections: Array = []
-	for group in [["One", 1], ["Rare", 8], ["Set", 9], ["Action", 15]]:
+	for group in [["One", 1], ["Rare", 9], ["Set", 14], ["Action", 15]]:
 		var members: Array = []
 		for slot in range(group[1]):
 			var key := "%s-%d" % [group[0], slot]
@@ -614,26 +614,26 @@ func _test_compact_wire_racks() -> void:
 	full_store.show_catalog(groups)
 	await get_tree().process_frame
 	full_store.rack_fill = 40
-	assert(full_store.compact_centers.size() == 3)
+	assert(full_store.compact_centers.size() == 2)
 	var checked := 0
 	var face_counts := {}
 	for i in range(full_store.bays.size()):
 		var data: Dictionary = full_store.bays[i]
 		if data["compact"]:
-			assert(data["title"] in ["ONE", "RARE", "SET"] and not data["wall"])
+			assert(data["title"] in ["RARE", "SET"] and not data["wall"])
 			var face: int = data["compact_face"]
 			assert(full_store._bay_columns(i) == [2, 1, 2, 1][face])
 			assert(full_store._blocked(data["origin"]) and not full_store._blocked(full_store._bay_spot(i)))
 			face_counts[data["title"]] = int(face_counts.get(data["title"], 0)) + 1
 			checked += data["items"].size()
 		else:
-			assert(data["title"] in ["ACTION", "TV SHOWS"])
-	assert(checked == 18 and face_counts == {"ONE": 1, "RARE": 4, "SET": 4})
+			assert(data["title"] in ["ACTION", "MORE TO EXPLORE", "TV SHOWS"])
+	assert(checked == 23 and face_counts == {"RARE": 4, "SET": 4})
 	var batch := full_store.geometry.get_node_or_null("CompactWireRacks") as MultiMeshInstance3D
 	# Each rack draws the same 18 three-bar pockets, 24 rails and 9 supports.
 	var bars_per_rack := 18 * 3 + 24 + 9
-	assert(is_instance_valid(batch) and batch.multimesh.instance_count == bars_per_rack * 3)
-	for rack in range(3):
+	assert(is_instance_valid(batch) and batch.multimesh.instance_count == bars_per_rack * 2)
+	for rack in range(2):
 		for face in range(4):
 			assert(full_store.geometry.get_node_or_null("WireSign_%d_%d" % [rack, face]) is Label3D)
 	for title_index in range(8):
@@ -659,14 +659,6 @@ func _test_compact_wire_racks() -> void:
 			full_store._horizontal(1)
 			assert(full_store.bays[full_store.selected_bay]["compact_face"] == 1, "D-pad could not reach the next face")
 		full_store.go_back()
-	# The single-title rack holds a real case in the first slot and no case in the next.
-	var one: Dictionary = full_store.find_shelf("One-0")
-	var one_bay := int(one["bay"])
-	full_store.camera.position = full_store._bay_spot(one_bay) + Vector3.UP * 3.4
-	full_store.camera.look_at(full_store._case_position(one_bay, 0))
-	full_store.camera.force_update_transform()
-	var empty_slot: Vector3 = full_store._case_position(one_bay, 1) + Vector3(0, 0, 0.085)
-	assert(full_store._touch_target(full_store.camera.unproject_position(empty_slot)).is_empty())
 	# A compact-only catalog should still build one rack with all four occupied faces.
 	full_store.show_catalog([{"title": "SET", "kind": "collection", "items": collections[0]["items"]}])
 	assert(full_store.compact_centers.size() == 1 and full_store.bays.size() == 4 and full_store.rack_count == 0)
@@ -720,7 +712,10 @@ func _test_compact_rack_spacing() -> void:
 			assert(nearest >= 4.5 and (count <= 1 or nearest < 4.6), "Compact racks overlap or are too far from their neighbors")
 	var displays: Array = []
 	for i in range(25):
-		displays.append({"title": "Wire set %d" % i, "kind": "collection", "items": [{"title": "Wire movie %d" % i, "ratingKey": "wire-%d" % i}]})
+		var set_items: Array = [{"title": "Wire movie %d" % i, "ratingKey": "wire-%d" % i}]
+		for j in range(1, 9):
+			set_items.append({"title": "Wire movie %d/%d" % [i, j], "ratingKey": "wire-%d/%d" % [i, j]})
+		displays.append({"title": "Wire set %d" % i, "kind": "collection", "items": set_items})
 	var regular: Array = []
 	for i in range(1300):
 		regular.append({"title": "Regular movie %d" % i, "ratingKey": "regular-%d" % i})
