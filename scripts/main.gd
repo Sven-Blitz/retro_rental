@@ -3625,7 +3625,7 @@ func _is_trailer_extra(extra) -> bool:
 	return extra is Dictionary and (str(extra.get("subtype", "")).to_lower() == "trailer" or str(extra.get("extraType", "")) in ["1", "1.0"])
 
 func _trailer_detail_current(button: Button, server: String, token: String) -> bool:
-	return is_instance_valid(button) and button == detail_trailer_button and plex_panel.visible and plex_screen in ["detail", "store_detail"] and _same_plex_route(detail_trailer_key, server, token)
+	return not plex.offline and is_instance_valid(button) and button == detail_trailer_button and plex_panel.visible and plex_screen in ["detail", "store_detail"] and _same_plex_route(detail_trailer_key, server, token)
 
 func _trailer_rating_key(path: String) -> String:
 	var key := _plex_rating_key(path.trim_prefix("/library/metadata/"))
@@ -3879,6 +3879,9 @@ func _play_selected_media(key: String, mode: String = "auto") -> void:
 		return
 	playback_requesting = false
 	if plex_screen not in ["detail", "store_detail", "tv_episode"] or not _same_plex_route(key, server, token):
+		return
+	if plex.offline:
+		status.text = "Reconnect to Plex to play this title."
 		return
 	if not result[0] or not result[1] is Dictionary:
 		status.text = "Unable to retrieve playback information from Plex."
@@ -4146,8 +4149,10 @@ func _retry_offline_connection() -> void:
 	rental_scope = ""
 	rental_keys.clear()
 	full_sections.clear()
-	beta_continue_button.hide()
-	beta_manage_button.hide()
+	if is_instance_valid(beta_continue_button):
+		beta_continue_button.hide()
+	if is_instance_valid(beta_manage_button):
+		beta_manage_button.hide()
 	_open_plex(false)
 
 func _show_beta_servers() -> void:
