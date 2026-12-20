@@ -22,6 +22,11 @@ static func texture(kind: String) -> ImageTexture:
 					var grain := wave * 0.027 + sin(TAU * (v * 43.0 + u * 3.0)) * 0.012
 					color = Color("d2bb96").lightened(maxf(0.0, grain))
 					color = color.darkened(maxf(0.0, -grain))
+				"walnut":
+					# Small repeatable vertical veneer for the aisle endcaps.
+					var fiber := sin(TAU * (u * 19.0 + 0.17 * sin(TAU * v)))
+					var stripe := sin(TAU * (u * 6.0 + 0.08 * cos(TAU * v * 2.0)))
+					color = Color("8c6f56").lightened(0.07 + fiber * 0.045 + stripe * 0.022)
 				"vinyl":
 					# Checkerboard linoleum and a soft terrazzo fleck in the lobby.
 					var light_tile := (x / 64 == y / 64)

@@ -46,6 +46,12 @@ const ROOM_HALF_WIDTH := 44.0
 const FRONT_Z := 19.0
 const RENTAL_BANNER_TEXT_WIDTH := 12.9
 const RACK_START_Z := -4.0
+# Preview branch only. The new rack sits a little nearer the wall, but its
+# location is shared by collision, guidance, artwork and remote selection.
+const NEIGHBORHOOD_RACK := Vector3(-33.15, 0.0, RACK_START_Z)
+const NEIGHBORHOOD_TRIM := Color("29272d")
+const NEIGHBORHOOD_POSTER = preload("res://assets/rewind_weekend.svg")
+const NEIGHBORHOOD_GLOW = preload("res://assets/aisle_warm_wash.svg")
 var shared_cover_textures: Dictionary = {}
 var active := false
 var interaction_enabled := true:
@@ -346,16 +352,25 @@ func show_catalog(sections: Array, reuse_cover_textures: bool = false) -> void:
 	var back_z := RACK_START_Z - float(rack_rows - 1) * RACK_Z - 10.0
 	# Allocate each department to a compact cluster of nearby shelf faces.
 	var locations: Array[Dictionary] = []
+	var preview_slots: Array[Dictionary] = []
 	for column in range(RACK_COLUMNS):
 		locations.append({"origin": Vector3(float(column - 2) * RACK_X, 0, back_z + 0.2), "yaw": 0.0, "wall": true})
 	for row in range(rack_rows):
 		var z: float = RACK_START_Z - float(row) * RACK_Z
 		for facing in [1.0, -1.0]:
-			locations.append({"origin": Vector3(-float(facing) * (ROOM_HALF_WIDTH - 0.2), 0, z), "yaw": float(facing) * PI / 2.0, "wall": true})
+			var wall_slot := {"origin": Vector3(-float(facing) * (ROOM_HALF_WIDTH - 0.2), 0, z), "yaw": float(facing) * PI / 2.0, "wall": true}
+			locations.append(wall_slot)
+			if row == 0 and facing > 0:
+				preview_slots.append(wall_slot)
 		for column in range(RACK_COLUMNS):
 			var center := Vector3(float(column - 2) * RACK_X, 0, z)
-			locations.append({"origin": center, "yaw": 0.0, "wall": false})
-			locations.append({"origin": center, "yaw": PI, "wall": false})
+			if row == 0 and column == 0:
+				center = NEIGHBORHOOD_RACK
+			for yaw in [0.0, PI]:
+				var rack_slot := {"origin": center, "yaw": yaw, "wall": false}
+				locations.append(rack_slot)
+				if center == NEIGHBORHOOD_RACK and is_zero_approx(yaw):
+					preview_slots.push_front(rack_slot)
 	compact_centers = _compact_layout(compact_count, rack_rows)
 	var start := 0
 	while start < bays.size():
@@ -373,6 +388,8 @@ func show_catalog(sections: Array, reuse_cover_textures: bool = false) -> void:
 			if bool(candidate["wall"]):
 				seed = candidate
 				break
+		if not preview_slots.is_empty() and locations.has(preview_slots[0]):
+			seed = preview_slots[0]
 		var anchor: Vector3 = seed["origin"]
 		var department_positions: Array[Vector3] = []
 		for i in range(start, finish):
@@ -390,6 +407,9 @@ func show_catalog(sections: Array, reuse_cover_textures: bool = false) -> void:
 				if score < best_score:
 					best_score = score
 					best_index = j
+			if not preview_slots.is_empty():
+				best_index = locations.find(preview_slots.pop_front())
+				assert(best_index >= 0)
 			var location: Dictionary = locations.pop_at(best_index)
 			var origin: Vector3 = location["origin"]
 			department_positions.append(origin)
@@ -462,6 +482,11 @@ func show_catalog(sections: Array, reuse_cover_textures: bool = false) -> void:
 	if rack_count > 0:
 		_rack_meshes()
 	# Teal end panels on both ends of every freestanding rack.
+	_add_neighborhood_endcaps()
+	var standard_racks: Array[Vector3] = []
+	for center in rack_centers:
+		if center != NEIGHBORHOOD_RACK:
+			standard_racks.append(center)
 	var endcaps := MultiMesh.new()
 	endcaps.transform_format = MultiMesh.TRANSFORM_3D
 	var end_mesh := _tapered_endcap()
@@ -469,10 +494,10 @@ func show_catalog(sections: Array, reuse_cover_textures: bool = false) -> void:
 	RetroTheme.paint(end_material, "albedo_color", ERA_TEAL)
 	end_mesh.surface_set_material(0, end_material)
 	endcaps.mesh = end_mesh
-	endcaps.instance_count = rack_count * 2
-	for rack in range(rack_count):
+	endcaps.instance_count = standard_racks.size() * 2
+	for rack in range(standard_racks.size()):
 		for end in range(2):
-			var center := _rack_center(rack)
+			var center := standard_racks[rack]
 			var offset := -5.48 if end == 0 else 5.48
 			endcaps.set_instance_transform(rack * 2 + end, Transform3D(Basis.IDENTITY, center + Vector3(offset, 0.15, 0)))
 	var endcaps_instance := MultiMeshInstance3D.new()
@@ -484,8 +509,9 @@ func show_catalog(sections: Array, reuse_cover_textures: bool = false) -> void:
 		var origin: Vector3 = bays[wall]["origin"]
 		var yaw: float = bays[wall]["yaw"]
 		var basis := Basis(Vector3.UP, yaw)
+		var left_wall := _neighborhood_wall(origin)
 		for level in range(4):
-			_wall_fixture(Vector3(10.8, 0.12, 0.68), origin + basis * Vector3(0, 0.38 + float(level) * 1.2, 1.05), yaw, Color("eee5d4"))
+			_wall_fixture(Vector3(10.8, 0.12, 0.68), origin + basis * Vector3(0, 0.38 + float(level) * 1.2, 1.05), yaw, NEIGHBORHOOD_TRIM if left_wall else Color("eee5d4"))
 		_wall_fixture(Vector3(10.8, 5.1, 0.12), origin + basis * Vector3(0, 2.55, 0.45), yaw, Color("c8c1b1"))
 	_build_compact_racks()
 	for i in range(bays.size()):
@@ -494,11 +520,14 @@ func show_catalog(sections: Array, reuse_cover_textures: bool = false) -> void:
 		var origin: Vector3 = bays[i]["origin"]
 		var yaw: float = bays[i]["yaw"]
 		var basis := Basis(Vector3.UP, yaw)
-		var accent := _department_accent(str(bays[i]["title"]))
+		var caption: String = str(bays[i]["title"])
+		if _neighborhood_wall(origin) or origin == NEIGHBORHOOD_RACK:
+			_add_neighborhood_sign(caption, origin, yaw, _neighborhood_wall(origin))
+			continue
+		var accent := _department_accent(caption)
 		_wall_fixture(Vector3(10.5, 0.62, 0.12), origin + basis * Vector3(0, 5.95, 0.72), yaw, ERA_TEAL)
 		_wall_fixture(Vector3(10.5, 0.065, 0.16), origin + basis * Vector3(0, 6.29, 0.74), yaw, accent)
 		_wall_fixture(Vector3(10.5, 0.065, 0.16), origin + basis * Vector3(0, 5.61, 0.74), yaw, accent)
-		var caption: String = str(bays[i]["title"])
 		var font: int = clampi(int(850.0 / maxf(1.0, float(caption.length()))), 14, 42)
 		_store_sign(caption, origin + basis * Vector3(0, 5.95, 0.82), yaw, font)
 	camera.position = Vector3(0, 3.4, 15.0)
@@ -1172,6 +1201,7 @@ func _add_store_lighting() -> void:
 func _add_shelf_details() -> void:
 	var uprights: Array[Vector3] = []
 	var rails: Array[Vector3] = []
+	var preview_rails: Array[Vector3] = []
 	var panels: Array[Vector3] = []
 	for rack in range(rack_count):
 		var center: Vector3 = _rack_center(rack)
@@ -1181,10 +1211,12 @@ func _add_shelf_details() -> void:
 				uprights.append(center + Vector3(float(x), 2.65, facing * 1.0))
 			for level in range(4):
 				var y: float = 0.47 + float(level) * 1.2
-				rails.append(center + Vector3(0, y, facing * (1.24 + float(3 - level) * 0.09)))
+				var row_rails := preview_rails if center == NEIGHBORHOOD_RACK else rails
+				row_rails.append(center + Vector3(0, y, facing * (1.24 + float(3 - level) * 0.09)))
 			panels.append(center + Vector3(0, 5.23, facing * 0.86))
 	_repeat_fixture(Vector3(0.12, 4.95, 0.13), uprights, Color("30343b"))
 	_repeat_fixture(Vector3(10.5, 0.055, 0.035), rails, Color("c8c1b1"))
+	_repeat_fixture(Vector3(10.5, 0.10, 0.075), preview_rails, NEIGHBORHOOD_TRIM)
 	_repeat_fixture(Vector3(10.5, 0.09, 0.08), panels, Color("efbd56"))
 	# A retro CRT display and keyboard on the existing checkout counter.
 	_box(Vector3(0.92, 0.76, 0.64), Vector3(20.2, 2.54, 12.0), Color("bcb6a7"))
@@ -1272,6 +1304,64 @@ func _wire_bar(bars: Array[Transform3D], from: Vector3, to: Vector3, width: floa
 	var up := Vector3.RIGHT if absf(forward.dot(Vector3.UP)) > 0.95 else Vector3.UP
 	var basis := Basis.looking_at(forward, up).scaled_local(Vector3(width, width, axis.length()))
 	bars.append(Transform3D(basis, (from + to) * 0.5))
+
+func _neighborhood_wall(origin: Vector3) -> bool:
+	return is_equal_approx(origin.x, -ROOM_HALF_WIDTH + 0.2) and is_equal_approx(origin.z, RACK_START_Z)
+
+func _neighborhood_quad(texture: Texture2D, size: Vector2, location: Vector3, yaw: float, alpha: bool = false) -> MeshInstance3D:
+	var mesh := QuadMesh.new()
+	mesh.size = size
+	var material := StandardMaterial3D.new()
+	material.albedo_texture = texture
+	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	material.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	if alpha:
+		material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	var tile := MeshInstance3D.new()
+	tile.mesh = mesh
+	tile.material_override = material
+	tile.position = location
+	tile.rotation.y = yaw
+	tile.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	geometry.add_child(tile)
+	return tile
+
+func _add_neighborhood_endcaps() -> void:
+	if not rack_centers.has(NEIGHBORHOOD_RACK):
+		return
+	var grain := StoreSurfaces.material("walnut", Vector2(1, 1))
+	for side in [-1.0, 1.0]:
+		var end := NEIGHBORHOOD_RACK + Vector3(float(side) * 5.48, 2.46, 0)
+		var yaw := float(side) * PI * 0.5
+		var outward := Basis(Vector3.UP, yaw).z
+		var profile := _box(Vector3(2.32, 4.84, 0.26), end, NEIGHBORHOOD_TRIM)
+		profile.rotation.y = yaw
+		profile.name = "NeighborhoodEndcapWest" if side < 0.0 else "NeighborhoodEndcapEast"
+		var wood := _box(Vector3(2.10, 4.58, 0.025), end + outward * 0.14, Color.WHITE)
+		wood.rotation.y = yaw
+		wood.material_override = grain
+		var frame := _box(Vector3(1.80, 2.58, 0.065), end + outward * 0.18 + Vector3.DOWN * 0.25, NEIGHBORHOOD_TRIM)
+		frame.rotation.y = yaw
+		_neighborhood_quad(NEIGHBORHOOD_POSTER, Vector2(1.64, 2.42), frame.position + outward * 0.042, yaw)
+		var label_mount := _box(Vector3(1.81, 0.43, 0.04), end + outward * 0.167 + Vector3.UP * 1.45, RetroTheme.NAVY)
+		label_mount.rotation.y = yaw
+		_store_sign("MOVIE AISLE", label_mount.position + outward * 0.035, yaw, 20, 3).pixel_size = 0.008
+
+func _add_neighborhood_sign(caption: String, origin: Vector3, yaw: float, wall: bool) -> void:
+	var basis := Basis(Vector3.UP, yaw)
+	var sign_height := 6.34 if wall else 5.62
+	if wall:
+		var wash := _neighborhood_quad(NEIGHBORHOOD_GLOW, Vector2(13.6, 2.55), origin + basis * Vector3(0, 6.84, 0.04), yaw, true)
+		wash.name = "NeighborhoodWarmWallWash"
+	var width := clampf(float(caption.length()) * 0.33 + 1.35, 4.5, 9.8)
+	var border := _box(Vector3(width + 0.15, 0.80, 0.16), origin + basis * Vector3(0, sign_height, 0.78), RetroTheme.GOLD, true)
+	border.rotation.y = yaw
+	var board := _box(Vector3(width, 0.66, 0.05), origin + basis * Vector3(0, sign_height, 0.885), RetroTheme.NAVY, true)
+	board.rotation.y = yaw
+	var font := clampi(int(870.0 / maxf(1.0, float(caption.length()))), 12, 44)
+	var label := _store_sign(caption, origin + basis * Vector3(0, sign_height, 0.93), yaw, font, 4)
+	label.name = "NeighborhoodDepartmentSign"
+	RetroTheme.paint(label, "modulate", RetroTheme.GOLD)
 
 func _wall_fixture(size: Vector3, location: Vector3, yaw: float, color: Color) -> void:
 	var mesh := BoxMesh.new()
