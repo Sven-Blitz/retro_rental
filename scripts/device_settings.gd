@@ -8,7 +8,7 @@ const DEFAULTS := {"graphics": "balanced", "fps": 0, "walk": 1.0, "look": 1.0,
 	"invert_y": false, "cover_resolution": 128, "distance": 220, "shadows": "preset",
 	"lighting": "standard", "cache_budget_mb": 0, "download_workers": 50, "display_workers": 45, "background_workers": 8,
 	"retries": 3, "timeout": 10, "artwork": "standard", "rack_fill": 40, "sort": "title",
-	"departments": "collections and genres", "store_music": "off", "quality": "auto", "autoplay": true,
+	"departments": "genres only", "store_music": "off", "quality": "auto", "autoplay": true,
 	"audio_language": "automatic", "subtitle_language": "off", "subtitle_size": "normal",
 	"subtitle_color": "white", "subtitle_position": "lower", "primary_color": "blue", "alternate_color": "gold", "store_banner": DEFAULT_BANNER}
 const GROUPS := {
@@ -29,7 +29,7 @@ const OPTIONS := {
 	"download_workers": [20, 30, 50, 70, 100], "display_workers": [16, 32, 45, 60],
 	"background_workers": [4, 8, 12], "retries": [1, 3, 5], "timeout": [10, 20, 30],
 	"artwork": ["compact", "standard", "high"], "rack_fill": [20, 30, 40],
-	"sort": ["title", "recent", "rating"], "departments": ["collections and genres", "genres only"],
+	"sort": ["title", "recent", "rating"], "departments": ["genres only", "collections and genres"],
 	"store_music": ["off", "low", "medium"],
 	"quality": ["auto", "direct", "1080p", "720p", "480p"], "autoplay": [false, true],
 	"audio_language": ["automatic", "en", "es", "fr", "de", "ja"],

@@ -22,6 +22,11 @@ static func texture(kind: String) -> ImageTexture:
 					var grain := wave * 0.027 + sin(TAU * (v * 43.0 + u * 3.0)) * 0.012
 					color = Color("d2bb96").lightened(maxf(0.0, grain))
 					color = color.darkened(maxf(0.0, -grain))
+				"walnut":
+					# Small repeatable vertical veneer for the aisle endcaps.
+					var fiber := sin(TAU * (u * 19.0 + 0.17 * sin(TAU * v)))
+					var stripe := sin(TAU * (u * 6.0 + 0.08 * cos(TAU * v * 2.0)))
+					color = Color("8c6f56").lightened(0.07 + fiber * 0.045 + stripe * 0.022)
 				"vinyl":
 					# Checkerboard linoleum and a soft terrazzo fleck in the lobby.
 					var light_tile := (x / 64 == y / 64)
@@ -37,16 +42,16 @@ static func texture(kind: String) -> ImageTexture:
 				"carpet":
 					# Low-contrast Memphis shapes on plum carpet; legible covers
 					# stay the focus. Tile motifs are sparse to limit TV shimmer.
-					color = Color("372a43")
+					color = Color("352e31")
 					if x >= 9 and x <= 28 and absf(float(y - 23) - sin(float(x - 9) * 0.33) * 4.0) < 1.7:
-						color = Color("668b87")
+						color = Color("566d63")
 					elif y >= 43 and y <= 57 and abs(x - 86) <= (y - 43) / 2:
 						if y >= 55 or abs(x - 86) >= (y - 43) / 2 - 1:
-							color = Color("ad7188")
+							color = Color("795764")
 					elif Vector2(x - 44, y - 100).length_squared() <= 15.0:
-						color = Color("b49b7d")
+						color = Color("8b7655")
 					elif x >= 101 and x <= 113 and absi(y - 100 - (x - 101) / 2) <= 1:
-						color = Color("698491")
+						color = Color("5d6876")
 			image.set_pixel(x, y, Color(clampf(color.r + noise, 0, 1), clampf(color.g + noise, 0, 1), clampf(color.b + noise, 0, 1)))
 	image.generate_mipmaps()
 	var result := ImageTexture.create_from_image(image)
