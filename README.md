@@ -38,7 +38,7 @@ For updates, install the new APK **over** the existing Retro Rental installation
 
 1. Measure Plex reconnect, catalog loading, artwork and shelf preparation, and time to first usable input on the Shield. The goal is a cached start under 10 seconds, not a measured result.
 2. Validate saved-catalog startup and background sync on real devices. Cover art loads as needed; a refreshed shelf layout appears the next time you enter the store.
-3. On supported Fire TV Sticks, box fronts for every shelf and rack load in the background when you enter the store. You don’t need to walk up to a shelf to start loading its covers. Cover resolution is unchanged. Next, measure memory use with large libraries.
+3. On supported Fire TV Sticks, box fronts for every shelf and rack load in the background when you enter the store. You don’t need to walk up to a shelf to start loading its covers. Temporary connection errors are retried in the background. Cover resolution is unchanged. Next, measure memory use with large libraries.
 4. Evaluate a lightweight **2.5D store** for lower-powered hardware. This would be a separate option from the existing 2D directory.
 5. Test cached and cold starts, large libraries, shared-server switches, and longer playback sessions on Shield, Fire TV, and Android phones before calling Phase 4 complete.
 
