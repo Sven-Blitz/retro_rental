@@ -36,11 +36,6 @@ const COMPACT_AISLE_OFFSET := 5.75
 var cover_resolution := 128
 var rack_fill := 40
 var lighting_multiplier := 1.0
-const FIRE_TV_MAX_BAYS := 8
-const FIRE_TV_WINDOW_RADIUS := 32.0
-const FIRE_TV_WINDOW_STEP := 2.0
-var segmented_covers := false
-var last_cover_position := Vector2(INF, INF)
 const WALK_STEP := 0.7
 const WALK_SPEED := 6.0
 const TURN_STEP := 15.0
@@ -70,8 +65,7 @@ var rack_count := 12
 var rack_rows := 4
 var selected_bay := 0
 var selected_slot := 0
-var nearby_bays: Array = []
-var pool_start := -1
+var cover_indices: Dictionary = {}
 var pool_keys: Array[int] = []
 var cases: Array[MeshInstance3D] = []
 var covers: Array[MeshInstance3D] = []
@@ -514,12 +508,9 @@ func show_catalog(sections: Array, reuse_cover_textures: bool = false) -> void:
 	var cover_count := 0
 	for bay in bays:
 		cover_count += bay["items"].size()
-	if not segmented_covers:
-		_ensure_cover_slots(cover_count)
+	_ensure_cover_slots(cover_count)
 	if not reuse_cover_textures:
 		shared_cover_textures.clear()
-	nearby_bays.clear()
-	pool_start = -1
 	for n in range(pool_keys.size()):
 		pool_keys[n] = -1
 		cases[n].hide()
@@ -529,7 +520,7 @@ func show_catalog(sections: Array, reuse_cover_textures: bool = false) -> void:
 	visible = true
 	overlay.visible = true
 	camera.current = true
-	_refresh_window()
+	_place_covers()
 	_update_info()
 
 func pause_room() -> void:
@@ -542,9 +533,7 @@ func resume_room() -> void:
 	visible = true
 	overlay.visible = true
 	camera.current = true
-	nearby_bays.clear()
-	pool_start = -1
-	_refresh_window()
+	request_missing_covers()
 	_update_info()
 
 func hide_room() -> void:
@@ -581,72 +570,17 @@ func _case_position(bay: int, slot: int) -> Vector3:
 	var z := 0.82 + float(row) * 0.09
 	return origin + Basis(Vector3.UP, float(bays[bay]["yaw"])) * Vector3(x, y, z)
 
-func _cover_window() -> Array:
-	if not segmented_covers:
-		return range(bays.size())
-	var at := Vector2(camera.position.x, camera.position.z)
-	var nearest: Array[Vector2] = []
-	var max_distance := FIRE_TV_WINDOW_RADIUS * FIRE_TV_WINDOW_RADIUS
-	for bay in range(bays.size()):
-		var spot := _bay_spot(bay)
-		var distance := at.distance_squared_to(Vector2(spot.x, spot.z))
-		if browsing and bay == selected_bay:
-			distance = -1.0
-		# Keep a bounded nearest list rather than sorting the whole store.
-		if nearest.size() == FIRE_TV_MAX_BAYS and distance >= nearest[-1].x:
-			continue
-		var index := 0
-		while index < nearest.size() and distance >= nearest[index].x:
-			index += 1
-		nearest.insert(index, Vector2(distance, bay))
-		if nearest.size() > FIRE_TV_MAX_BAYS:
-			nearest.pop_back()
-	var wanted: Array = []
-	for entry in nearest:
-		if entry.x <= max_distance or wanted.size() < 2:
-			wanted.append(int(entry.y))
-	wanted.sort()
-	return wanted
-
-func _refresh_window(force: bool = true) -> void:
-	if bays.is_empty():
-		nearby_bays.clear()
-		return
-	if segmented_covers:
-		var at := Vector2(camera.position.x, camera.position.z)
-		if not force and last_cover_position.distance_squared_to(at) < FIRE_TV_WINDOW_STEP * FIRE_TV_WINDOW_STEP:
-			return
-		last_cover_position = at
-	var wanted := _cover_window()
-	if wanted == nearby_bays:
-		return
-	var retained: Dictionary = {}
-	for n in range(pool_keys.size()):
-		var old_material: StandardMaterial3D = covers[n].material_override
-		if pool_keys[n] >= 0 and old_material.albedo_texture != null:
-			retained[pool_keys[n]] = old_material.albedo_texture
-	nearby_bays = wanted
-	if segmented_covers:
-		var count := 0
-		var keep := {}
-		for bay: int in wanted:
-			count += bays[bay]["items"].size()
-			for item in bays[bay]["items"]:
-				var path := str(item.get("thumb", ""))
-				if not path.is_empty():
-					keep[path] = true
-		_ensure_cover_slots(count)
-		for path in shared_cover_textures.keys():
-			if not keep.has(path):
-				shared_cover_textures.erase(path)
+func _place_covers() -> void:
+	cover_indices.clear()
 	var n := 0
-	for bay: int in wanted:
+	for bay in range(bays.size()):
 		var yaw: float = bays[bay]["yaw"]
 		var basis := Basis(Vector3.UP, yaw)
 		for slot in range(bays[bay]["items"].size()):
 			var pos := _case_position(bay, slot)
 			var key := bay * SLOTS_PER_BAY + slot
 			pool_keys[n] = key
+			cover_indices[key] = n
 			cases[n].show()
 			cases[n].position = pos
 			cases[n].rotation.y = yaw
@@ -656,7 +590,7 @@ func _refresh_window(force: bool = true) -> void:
 			var material: StandardMaterial3D = covers[n].material_override
 			var item: Dictionary = bays[bay]["items"][slot]
 			var path := str(item.get("thumb", ""))
-			material.albedo_texture = retained.get(key, shared_cover_textures.get(path)) if not path.is_empty() else null
+			material.albedo_texture = shared_cover_textures.get(path) if not path.is_empty() else null
 			material.albedo_color = Color.WHITE if material.albedo_texture else Color("b9c5dc")
 			if material.albedo_texture == null:
 				cover_requested.emit(key, item)
@@ -672,10 +606,17 @@ func _refresh_window(force: bool = true) -> void:
 		pool_keys[i] = -1
 		(covers[i].material_override as StandardMaterial3D).albedo_texture = null
 
+# Pending requests can be cancelled when a title opens or the network changes.
+func request_missing_covers() -> void:
+	for key: int in cover_indices:
+		var material: StandardMaterial3D = covers[cover_indices[key]].material_override
+		if material.albedo_texture == null:
+			cover_requested.emit(key, bays[key / SLOTS_PER_BAY]["items"][key % SLOTS_PER_BAY])
+
 func set_cover(key: int, image: Image) -> void:
 	if not active or image == null:
 		return
-	var n := pool_keys.find(key)
+	var n := int(cover_indices.get(key, -1))
 	if n < 0:
 		return
 	var path := str(bays[key / SLOTS_PER_BAY]["items"][key % SLOTS_PER_BAY].get("thumb", ""))
@@ -708,7 +649,7 @@ func _aimed() -> Vector2i:
 	var closest_bay := -1
 	var closest_slot := -1
 	var best_distance := INF
-	for bay: int in nearby_bays if segmented_covers else range(bays.size()):
+	for bay in range(bays.size()):
 		var origin: Vector3 = bays[bay]["origin"]
 		var basis := Basis(Vector3.UP, float(bays[bay]["yaw"]))
 		var local_direction: Vector3 = basis.inverse() * direction
@@ -764,7 +705,6 @@ func _horizontal(direction: int) -> void:
 				camera.position = Vector3(spot.x, 3.4, spot.z)
 				walking_rotation = Vector3(0, float(bays[next_bay]["yaw"]), 0)
 				camera.look_at(_case_position(selected_bay, selected_slot))
-				_refresh_window()
 	else:
 		_move_camera(Vector2.ZERO, Vector2(direction * TURN_STEP, 0), 0.0)
 		return
@@ -805,8 +745,6 @@ func restore_layout_view(previous_position: Vector3, previous_rotation: Vector3)
 		camera.position = previous_position
 		camera.rotation = previous_rotation
 		camera.force_update_transform()
-		if segmented_covers:
-			_refresh_window()
 	_update_info()
 
 func _blocked(destination: Vector3) -> bool:
@@ -848,8 +786,6 @@ func _move_camera(move: Vector2, look_degrees: Vector2, delta: float) -> void:
 	destination.z = clampf(destination.z + displacement.z, RACK_START_Z - float(rack_rows - 1) * RACK_Z - 8.2, FRONT_Z - 1.5)
 	if not _blocked(destination):
 		camera.position.z = destination.z
-	if segmented_covers:
-		_refresh_window(false)
 	_update_guide()
 	_update_info()
 
@@ -863,13 +799,12 @@ func jump_rack(direction: int) -> void:
 	camera.rotation = Vector3(0, float(bays[target]["yaw"]), 0)
 	browsing = false
 	back_selected = false
-	_refresh_window()
 	_update_info()
 
 func _update_info() -> void:
 	_sync_navigation()
 	# Continuous walking must not repaint every case in a large library every frame.
-	var desired := pool_keys.find(selected_bay * SLOTS_PER_BAY + selected_slot) if browsing and not back_selected else -1
+	var desired := int(cover_indices.get(selected_bay * SLOTS_PER_BAY + selected_slot, -1)) if browsing and not back_selected else -1
 	if highlighted_case != desired:
 		if highlighted_case >= 0 and highlighted_case < cases.size():
 			RetroTheme.paint(cases[highlighted_case].material_override, "albedo_color", Color("263d78"))
@@ -919,7 +854,7 @@ func _touch_target(point: Vector2) -> Dictionary:
 	var direction := camera.project_ray_normal(point)
 	var nearest := 7.0
 	var target: Dictionary = {}
-	for bay: int in nearby_bays if segmented_covers else range(bays.size()):
+	for bay in range(bays.size()):
 		var inverse := Basis(Vector3.UP, float(bays[bay]["yaw"])).inverse()
 		var origin: Vector3 = inverse * (world_origin - Vector3(bays[bay]["origin"]))
 		var ray := inverse * direction

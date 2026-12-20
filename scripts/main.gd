@@ -137,9 +137,7 @@ func _offline_changed(active: bool) -> void:
 	if not active and full_store_session:
 		catalog_sync_at = Time.get_ticks_msec() + 500
 		if full_store.active:
-			full_store.pool_start = -1
-			full_store.nearby_bays.clear()
-			full_store._refresh_window()
+			full_store.request_missing_covers()
 			_schedule_full_pump()
 
 func _open_offline_store(libraries: Array, items: Array, collections: Array, tv: Array) -> void:
@@ -161,7 +159,7 @@ func _check_store_connection() -> void:
 	if state == -1 or state == 1:
 		plex.set_offline(state == -1)
 
-var fire_tv_segmented_covers := DeviceSettings.uses_segmented_covers(OS.get_name(), OS.get_model_name())
+var fire_tv_stick := DeviceSettings.is_fire_tv_stick(OS.get_name(), OS.get_model_name())
 const FIRE_TV_COVER_WORKERS := 4
 var staged_catalog: Array = []
 var feature_rotate_at := 0
@@ -406,14 +404,12 @@ func _ready() -> void:
 			var spot: Vector3 = full_store._bay_spot(bay)
 			full_store.camera.position = Vector3(spot.x, 3.4, spot.z)
 			full_store.camera.rotation = Vector3(0, float(full_store.bays[bay]["yaw"]), 0)
-			full_store._refresh_window()
 			full_store._inspect()
 			assert(full_store.browsing and full_store.selected_bay == bay, "Could not select back or side wall shelving")
 			full_store.go_back()
 		var later_spot: Vector3 = full_store._bay_spot(5)
 		full_store.camera.position = Vector3(later_spot.x, 3.4, later_spot.z)
 		full_store.camera.rotation = Vector3(0, float(full_store.bays[5]["yaw"]), 0)
-		full_store._refresh_window()
 		full_store._inspect()
 		assert(full_store.browsing and full_store.selected_bay == 5, "Could not select a later rack")
 		full_store.selected_slot = 3
@@ -597,7 +593,7 @@ func _ready() -> void:
 		_test_compact_rack_cutoff()
 		_test_compact_rack_spacing()
 		await _test_store_entry_and_layout()
-		await _test_fire_tv_cover_segments()
+		_test_fire_tv_all_shelf_covers()
 		print("RETRO_RENTAL_SMOKE_OK")
 		get_tree().quit(0)
 
@@ -810,71 +806,52 @@ func _test_store_entry_and_layout() -> void:
 	_close_plex()
 	print("RETRO_RENTAL_STORE_ENTRY_AND_LAYOUT_OK")
 
-func _test_fire_tv_cover_segments() -> void:
+func _test_fire_tv_all_shelf_covers() -> void:
 	for model in ["AFTMM", "aftss", " AFTSSS ", "AFTKA", "AFTKM", "AFTKRT"]:
-		assert(DeviceSettings.uses_segmented_covers("Android", model), "Fire TV Stick model was missed: " + model)
+		assert(DeviceSettings.is_fire_tv_stick("Android", model), "Fire TV Stick model was missed: " + model)
 	for model in ["SHIELD Android TV", "AFTKA002", "AFTGAZL", "KFTRWI", "Pixel 9", ""]:
-		assert(not DeviceSettings.uses_segmented_covers("Android", model), "Non-stick model was changed: " + model)
-	assert(not DeviceSettings.uses_segmented_covers("Windows", "AFTKA"))
+		assert(not DeviceSettings.is_fire_tv_stick("Android", model), "Non-stick model was changed: " + model)
+	assert(not DeviceSettings.is_fire_tv_stick("Windows", "AFTKA"))
 
-	var room = preload("res://scripts/full_store.gd").new()
-	add_child(room)
-	room.segmented_covers = true
+	# Drive the real cold-start route. The store must open with every shelf
+	# cover queued, without adding episode or other bulk artwork to startup.
+	fire_tv_stick = true
+	var resolution: int = full_store.cover_resolution
 	var items: Array = []
 	for n in range(720):
-		items.append({"ratingKey": str(n + 1), "title": "Segmented movie", "type": "movie", "thumb": "/library/metadata/%d/thumb" % (n + 1)})
-	var requested: Array[int] = []
-	room.cover_requested.connect(func(key, _item): requested.append(key))
-	room.show_catalog([{"title": "ACTION", "items": items}])
-	var original_bays: Array = room.nearby_bays.duplicate()
-	assert(original_bays.size() <= room.FIRE_TV_MAX_BAYS and original_bays.size() < room.bays.size())
-	assert(room.covers.size() == requested.size() and requested.size() < items.size(), "Entrance requested covers for the whole store")
-	var near_key: int = requested[0]
-	var near_path: String = room.bays[near_key / room.SLOTS_PER_BAY]["items"][near_key % room.SLOTS_PER_BAY]["thumb"]
-	var image := Image.create(32, 48, false, Image.FORMAT_RGB8)
-	room.set_cover(near_key, image)
-	assert(room.shared_cover_textures.has(near_path))
-	var far := -1
-	var far_distance := 0.0
-	for bay in range(room.bays.size()):
-		var distance: float = room._bay_spot(bay).distance_squared_to(room.camera.position)
-		if not original_bays.has(bay) and distance > far_distance:
-			far = bay
-			far_distance = distance
-	assert(far >= 0)
-	requested.clear()
-	var far_spot: Vector3 = room._bay_spot(far)
-	room.camera.position = far_spot
-	room._refresh_window(false)
-	assert(room.nearby_bays.has(far) and room.nearby_bays != original_bays)
-	assert(requested.has(far * room.SLOTS_PER_BAY))
-	assert(not room.shared_cover_textures.has(near_path), "Old segment retained an out-of-range GPU texture")
-	room.set_cover(near_key, image)
-	assert(not room.shared_cover_textures.has(near_path), "Late download must not reload an abandoned segment")
-	assert(room.covers.size() <= room.FIRE_TV_MAX_BAYS * room.rack_fill)
-	requested.clear()
-	room._refresh_window(false)
-	assert(requested.is_empty(), "Stationary camera must not enqueue the same covers again")
-	room.queue_free()
-
-	# Drive the actual catalog-to-store path. Never populate the bulk-artwork
-	# queue on this profile, even for a first launch without a saved catalog.
-	fire_tv_segmented_covers = true
-	full_store.segmented_covers = true
-	var current_resolution: int = full_store.cover_resolution
+		items.append({"ratingKey": str(n + 1), "title": "Movie %04d" % n, "type": "movie",
+			"thumb": "/library/metadata/%d/thumb" % (n + 1), "Genre": [{"tag": "Action"}]})
 	plex_screen = "store_loading"
 	plex_panel.visible = true
-	var movie := {"ratingKey": "1", "title": "Segment test", "type": "movie", "Genre": [{"tag": "Action"}]}
-	_store_inventory_ready([movie], [], [{"ratingKey": "2", "type": "episode", "thumb": "/not-for-startup"}])
+	_store_inventory_ready(items, [], [{"ratingKey": "721", "type": "episode", "thumb": "/not-for-startup"}])
 	assert(load_phase == "building" and full_background.is_empty())
-	await get_tree().process_frame
-	await get_tree().process_frame
-	assert(store_overview.visible and load_phase.is_empty() and full_store.cover_resolution == current_resolution)
+	# Prepare synchronously before the deferred worker pump consumes the queue.
+	_prepare_store_display()
+	assert(store_overview.visible and load_phase.is_empty() and full_store.cover_resolution == resolution)
 	assert(_poster_worker_limit() == 4)
+	assert(full_store.cover_indices.size() == items.size() and full_queue.size() == items.size())
+	var entrance: Vector3 = full_store.camera.position
+	var far_key := -1
+	var far_distance := 0.0
+	for key: int in full_store.cover_indices:
+		var distance: float = full_store._case_position(key / full_store.SLOTS_PER_BAY, key % full_store.SLOTS_PER_BAY).distance_to(entrance)
+		if distance > far_distance:
+			far_key = key
+			far_distance = distance
+	assert(far_distance > 32.0, "Fixture must reach beyond the former loading radius")
+	var far_path := str(full_store.bays[far_key / full_store.SLOTS_PER_BAY]["items"][far_key % full_store.SLOTS_PER_BAY]["thumb"])
+	assert(full_queue.any(func(request): return request["key"] == far_key), "Distant cover was not queued at the entrance")
+	var first_path := str(full_queue[0]["path"])
+	assert(_take_full_poster_request()["path"] == first_path, "Fire Stick must dispatch without proximity sorting")
+	while not full_queue.is_empty():
+		var request := _take_full_poster_request()
+		assert(not request.is_empty(), "Cover was dropped before dispatch")
+		if request["path"] == far_path:
+			full_store.set_cover(far_key, Image.create(32, 48, false, Image.FORMAT_RGB8))
+	assert(full_store.camera.position == entrance and full_store.shared_cover_textures.has(far_path))
 	_close_plex()
-	fire_tv_segmented_covers = false
-	full_store.segmented_covers = false
-	print("RETRO_RENTAL_FIRE_TV_SEGMENTS_OK")
+	fire_tv_stick = false
+	print("RETRO_RENTAL_FIRE_TV_ALL_COVERS_OK")
 
 func _test_device_settings() -> void:
 	var nav: Control = full_store.navigation
@@ -1484,7 +1461,6 @@ func _apply_device_preferences() -> void:
 	full_store.set_banner_text(str(device_preferences["store_banner"]))
 	full_store.set_contact_shadows_enabled(device_preferences["shadows"] == "on" or (device_preferences["shadows"] == "preset" and graphics != "performance"))
 	full_store.camera.far = float(device_preferences["distance"])
-	full_store.segmented_covers = fire_tv_segmented_covers
 	full_store.cover_resolution = int(device_preferences["cover_resolution"])
 	full_store.rack_fill = int(device_preferences["rack_fill"])
 	var lighting: float = {"dim": 0.75, "standard": 1.0, "bright": 1.25}[device_preferences["lighting"]]
@@ -1746,8 +1722,8 @@ func _update_diagnostics() -> void:
 		var bridge = Engine.get_singleton("RetroRentalVault") if Engine.has_singleton("RetroRentalVault") else null
 		diagnostics.text += "\nPlayback bridge: " + _playback_bridge_mode(bridge, "restart").capitalize()
 		diagnostics.text += " | Resume lookup: " + ("Ready" if _native_has_method(bridge, &"previewResume") else "Unavailable")
-	if fire_tv_segmented_covers:
-		diagnostics.text += "\nFire TV Stick: nearby covers"
+	if fire_tv_stick:
+		diagnostics.text += "\nFire TV Stick: all shelf covers load in the background"
 	if not last_artwork_summary.is_empty():
 		diagnostics.text += "\n" + last_artwork_summary
 
@@ -2165,7 +2141,7 @@ func _tick_catalog_sync() -> void:
 	var in_store: bool = full_store_session and full_store.active and full_store.interaction_enabled and not plex_panel.visible and load_phase.is_empty() and not main_canvas.visible
 	if full_store_session and app_in_foreground and not plex.server_url.is_empty() and not offline_probe_busy and not ("--smoke-test" in OS.get_cmdline_user_args()) and Time.get_ticks_msec() >= offline_probe_at:
 		_check_store_connection()
-	plex.background_inventory_paused = plex.offline or not in_store or (fire_tv_segmented_covers and (not full_queue.is_empty() or _full_active_count() > 0))
+	plex.background_inventory_paused = plex.offline or not in_store or (fire_tv_stick and (not full_queue.is_empty() or _full_active_count() > 0))
 	if catalog_libraries.is_empty() or not in_store or plex.offline:
 		return
 	var now := Time.get_ticks_msec()
@@ -2292,7 +2268,7 @@ func _store_inventory_ready(items: Array, collections: Array, tv_artwork: Array 
 	var now := Time.get_ticks_msec()
 	catalog_sync_at = now + (1000 if warm_catalog_start else CATALOG_SYNC_MS)
 	feature_rotate_at = now + 100
-	if warm_catalog_start or fire_tv_segmented_covers:
+	if warm_catalog_start or fire_tv_stick:
 		load_phase = "building"
 		plex_text.text = "Opening your saved rental store…" if warm_catalog_start else "Opening your rental store…"
 		_prepare_store_display.call_deferred()
@@ -2381,7 +2357,7 @@ func _prepare_store_display() -> void:
 	full_store.show_catalog(full_sections)
 	display_total = full_queue.size()
 	display_geometry_ready = true
-	if warm_catalog_start or fire_tv_segmented_covers:
+	if warm_catalog_start or fire_tv_stick:
 		warm_catalog_start = false
 		load_phase = ""
 		loading_bar.visible = false
@@ -2863,8 +2839,8 @@ func _cancel_full_workers() -> void:
 func _full_cover_requested(key: int, item: Dictionary) -> void:
 	var path := str(item.get("thumb", ""))
 	if not path.is_empty() and not fallback_paths.has(path):
-		if fire_tv_segmented_covers:
-			# A cover already in flight may also be on a newly visible rack.
+		if fire_tv_stick and load_phase != "display":
+			# Returning to the store may requeue a cover that is still in flight.
 			for request in full_worker_jobs:
 				if not request.is_empty() and request["path"] == path:
 					if not request["keys"].has(key):
@@ -2879,34 +2855,42 @@ func _full_cover_requested(key: int, item: Dictionary) -> void:
 
 func _take_full_poster_request() -> Dictionary:
 	var best_path := ""
-	var best_score := INF
-	var heading: Vector3 = -full_store.camera.global_transform.basis.z
-	for i in range(full_queue.size() - 1, -1, -1):
-		var entry: Dictionary = full_queue[i]
-		var key := int(entry["key"])
-		if not full_store.pool_keys.has(key):
-			full_queue.remove_at(i)
-			continue
-		var bay: int = key / full_store.SLOTS_PER_BAY
-		var slot: int = key % full_store.SLOTS_PER_BAY
-		if bay < 0 or bay >= full_store.bays.size():
-			full_queue.remove_at(i)
-			continue
-		var position: Vector3 = full_store._case_position(bay, slot)
-		var delta: Vector3 = position - full_store.camera.position
-		var distance: float = delta.length()
-		var facing: float = heading.dot(delta.normalized()) if distance > 0.01 else 1.0
-		var score: float = distance + (1.0 - facing) * 20.0
-		if score < best_score:
-			best_score = score
-			best_path = str(entry["path"])
+	if fire_tv_stick:
+		# Drain all shelves in queue order, independent of player position.
+		while not full_queue.is_empty():
+			if full_store.cover_indices.has(int(full_queue[0]["key"])):
+				best_path = str(full_queue[0]["path"])
+				break
+			full_queue.pop_front()
+	elif not full_queue.is_empty():
+		var best_score := INF
+		var heading: Vector3 = -full_store.camera.global_transform.basis.z
+		for i in range(full_queue.size() - 1, -1, -1):
+			var entry: Dictionary = full_queue[i]
+			var key := int(entry["key"])
+			if not full_store.cover_indices.has(key):
+				full_queue.remove_at(i)
+				continue
+			var bay: int = key / full_store.SLOTS_PER_BAY
+			var slot: int = key % full_store.SLOTS_PER_BAY
+			if bay < 0 or bay >= full_store.bays.size():
+				full_queue.remove_at(i)
+				continue
+			var position: Vector3 = full_store._case_position(bay, slot)
+			var delta: Vector3 = position - full_store.camera.position
+			var distance: float = delta.length()
+			var facing: float = heading.dot(delta.normalized()) if distance > 0.01 else 1.0
+			var score: float = distance + (1.0 - facing) * 20.0
+			if score < best_score:
+				best_score = score
+				best_path = str(entry["path"])
 	if not best_path.is_empty():
 		var path := best_path
 		var keys: Array[int] = []
 		for i in range(full_queue.size() - 1, -1, -1):
 			if str(full_queue[i]["path"]) == path:
 				var key := int(full_queue[i]["key"])
-				if full_store.pool_keys.has(key):
+				if full_store.cover_indices.has(key):
 					keys.append(key)
 				full_queue.remove_at(i)
 		return {"path": path, "keys": keys}
@@ -3230,9 +3214,6 @@ func _full_exit() -> void:
 		full_store.show_catalog(full_sections)
 		full_store.camera.position = previous["position"]
 		full_store.camera.rotation = previous["rotation"]
-		full_store.pool_start = -1
-		full_store.nearby_bays.clear()
-		full_store._refresh_window()
 		full_store._update_info()
 		_schedule_full_pump()
 		return
@@ -3934,7 +3915,7 @@ func _play_selected_media(key: String, mode: String = "auto") -> void:
 
 
 func _poster_worker_limit() -> int:
-	if fire_tv_segmented_covers and load_phase != "artwork":
+	if fire_tv_stick and load_phase != "artwork":
 		var workers := "display_workers" if load_phase == "display" else "background_workers"
 		return mini(FIRE_TV_COVER_WORKERS, int(device_preferences[workers]))
 	match load_phase:
