@@ -147,17 +147,26 @@ jobs:
           done
           test -s "$apk"
           "$ANDROID_HOME/build-tools/35.0.1/apksigner" verify --verbose --print-certs "$apk"
-          "$ANDROID_HOME/build-tools/35.0.1/aapt" dump badging "$apk" > build/preview-info.txt
-          "$ANDROID_HOME/build-tools/35.0.1/aapt" dump xmltree "$apk" AndroidManifest.xml > build/preview-manifest.txt
-          grep -q "package: name='com.svenblitz.retrorental.quest'" build/preview-info.txt
-          grep -q "application-label:'Retro Rental Quest Preview'" build/preview-info.txt
-          grep -q 'arm64-v8a' build/preview-info.txt
-          if grep -Eq 'armeabi-v7a|x86' build/preview-info.txt; then exit 1; fi
-          grep -q 'com.oculus.intent.category.VR' build/preview-manifest.txt
-          grep -q 'org.godotengine.plugin.v2.RetroRentalVault' build/preview-manifest.txt
-          grep -q 'android.hardware.vr.headtracking' build/preview-manifest.txt
-          unzip -Z1 "$apk" > build/apk-files.txt
-          grep -q '^lib/arm64-v8a/libopenxr_loader.so$' build/apk-files.txt
+          diagnose() {
+            printf '::error::%s\n' "$1"
+            exit 1
+          }
+          aapt="$ANDROID_HOME/build-tools/35.0.1/aapt"
+          "$aapt" dump badging "$apk" > build/preview-info.txt || diagnose "aapt could not inspect APK metadata"
+          "$aapt" dump xmltree "$apk" AndroidManifest.xml > build/preview-manifest.txt || diagnose "aapt could not inspect APK manifest"
+          unzip -Z1 "$apk" > build/apk-files.txt || diagnose "Cannot list APK entries"
+          echo "::group::Compiled Quest APK metadata"
+          cat build/preview-info.txt
+          grep -E 'oculus|headtracking|RetroRentalVault' build/preview-manifest.txt || true
+          grep -E '^lib/' build/apk-files.txt || true
+          echo "::endgroup::"
+          grep -Fq "package: name='com.svenblitz.retrorental.quest'" build/preview-info.txt || diagnose "Expected isolated Quest package ID"
+          grep -Fq "application-label:'Retro Rental Quest Preview'" build/preview-info.txt || diagnose "Expected Retro Rental Quest Preview app label"
+          grep -Eq "^native-code:[[:space:]]+'arm64-v8a'[[:space:]]*$" build/preview-info.txt || diagnose "Expected arm64 only"
+          grep -Fq 'com.oculus.intent.category.VR' build/preview-manifest.txt || diagnose "Missing Quest launcher category"
+          grep -Fq 'org.godotengine.plugin.v2.RetroRentalVault' build/preview-manifest.txt || diagnose "Missing Android playback plugin"
+          grep -Fq 'android.hardware.vr.headtracking' build/preview-manifest.txt || diagnose "Missing Quest headtracking feature"
+          grep -Fxq 'lib/arm64-v8a/libopenxr_loader.so' build/apk-files.txt || diagnose "Missing native OpenXR loader"
           (cd build && sha256sum retro-rental-quest-preview.apk > preview-sha256.txt)
       - name: Upload installable preview APK
         uses: actions/upload-artifact@v4
