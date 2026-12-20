@@ -123,6 +123,8 @@ jobs:
           if grep -E 'SCRIPT ERROR:|Parse Error:|ERROR:' build/quest-smoke.log; then exit 1; fi
           godot --headless --path . --script res://quest/generate_actions.gd
           python3 quest/configure_export.py project "$GITHUB_RUN_NUMBER"
+          mkdir -p android/build/src/main/java/com/svenblitz/retrorental/quest
+          cp quest/QuestActivity.java android/build/src/main/java/com/svenblitz/retrorental/quest/
           python3 quest/configure_export.py manifest android/build/src/main/AndroidManifest.xml
       - name: Export and verify isolated preview APK
         shell: bash
@@ -146,28 +148,13 @@ jobs:
             sleep "$((45 * attempt))"
           done
           test -s "$apk"
-          "$ANDROID_HOME/build-tools/35.0.1/apksigner" verify --verbose --print-certs "$apk"
-          diagnose() {
-            printf '::error::%s\n' "$1"
-            exit 1
-          }
-          aapt="$ANDROID_HOME/build-tools/35.0.1/aapt"
-          "$aapt" dump badging "$apk" > build/preview-info.txt || diagnose "aapt could not inspect APK metadata"
-          "$aapt" dump xmltree "$apk" AndroidManifest.xml > build/preview-manifest.txt || diagnose "aapt could not inspect APK manifest"
-          unzip -Z1 "$apk" > build/apk-files.txt || diagnose "Cannot list APK entries"
-          echo "::group::Compiled Quest APK metadata"
-          cat build/preview-info.txt
-          grep -E 'oculus|headtracking|RetroRentalVault' build/preview-manifest.txt || true
-          grep -E '^lib/' build/apk-files.txt || true
-          echo "::endgroup::"
-          grep -Fq "package: name='com.svenblitz.retrorental.quest'" build/preview-info.txt || diagnose "Expected isolated Quest package ID"
-          grep -Fq "application-label:'Retro Rental Quest Preview'" build/preview-info.txt || diagnose "Expected Retro Rental Quest Preview app label"
-          grep -Eq "^native-code:[[:space:]]+'arm64-v8a'[[:space:]]*$" build/preview-info.txt || diagnose "Expected arm64 only"
-          grep -Eq "^launchable-activity: name='[^']*\\.RetroRentalQuestLauncher'" build/preview-info.txt || diagnose "Missing Retro Rental Quest launchable activity"
-          grep -Fq 'com.oculus.intent.category.VR' build/preview-manifest.txt || diagnose "Missing Quest launcher category"
-          grep -Fq 'org.godotengine.plugin.v2.RetroRentalVault' build/preview-manifest.txt || diagnose "Missing Android playback plugin"
-          grep -Fq 'android.hardware.vr.headtracking' build/preview-manifest.txt || diagnose "Missing Quest headtracking feature"
-          grep -Fxq 'lib/arm64-v8a/libopenxr_loader.so' build/apk-files.txt || diagnose "Missing native OpenXR loader"
+          "$ANDROID_HOME/build-tools/35.0.1/apksigner" verify --verbose --print-certs "$apk" | tee build/preview-signature.txt
+          grep -Fq "Verified using v2 scheme (APK Signature Scheme v2): true" build/preview-signature.txt
+          analyzer="$(command -v apkanalyzer || find "$ANDROID_HOME/cmdline-tools" -type f -path '*/bin/apkanalyzer' -print -quit)"
+          test -x "$analyzer"
+          "$analyzer" manifest print "$apk" > build/preview-manifest.xml
+          "$ANDROID_HOME/build-tools/35.0.1/aapt" dump badging "$apk" > build/preview-info.txt
+          python3 quest/verify_apk.py "$apk" build/preview-manifest.xml build/preview-info.txt
           (cd build && sha256sum retro-rental-quest-preview.apk > preview-sha256.txt)
       - name: Upload installable preview APK
         uses: actions/upload-artifact@v4
@@ -178,3 +165,14 @@ jobs:
             build/preview-sha256.txt
           if-no-files-found: error
           retention-days: 14
+      - name: Keep packaging diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: quest-packaging-diagnostics
+          path: |
+            build/preview-manifest.xml
+            build/preview-info.txt
+            build/preview-signature.txt
+          if-no-files-found: ignore
+          retention-days: 7

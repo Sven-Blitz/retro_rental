@@ -9,3 +9,11 @@ This is a headset test build, not a Meta Horizon Store release. It uses the prev
 ## Build separation
 
 The Quest workflow uses the 64-bit Quest export preset and temporarily changes the entry scene only in its isolated checkout. It runs the standard app smoke tests plus Quest panel/rack ray tests before export. The standalone Android preset still uses the normal main scene and excludes the Quest overlay code.
+
+## Preview checklist
+
+- The Godot 4.6 editor and templates match. CI uses Java 17 and the Android SDK. The Quest build targets Android API 34 (minimum 32) and ships only ARM64 native libraries.
+- The signed APK is inspected after Gradle has merged the manifests. The single launcher must be the exported, landscape Quest activity, with MAIN, LAUNCHER, and the Meta VR category in the same filter. The build also checks required head tracking, headset declarations, Plex networking and its native plugin, the OpenXR loader, and the Godot Quest entry scene.
+- Uploads are limited to a debug-signed, installable preview after these checks pass. This is not Horizon Store certification. On the headset, verify launch into an immersive session, recentering, Touch controls, Plex sign-in and listing, and playback separately. Native video can still require Quest-specific work.
+
+Reference: [Meta's immersive Android manifest requirements](https://developers.meta.com/vr/documentation/native/android/mobile-native-manifest/) and [Godot's Android XR deployment guide](https://docs.godotengine.org/en/4.6/tutorials/xr/deploying_to_android.html).

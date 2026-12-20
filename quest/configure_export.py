@@ -15,7 +15,7 @@ def configure_project(run_number: int) -> None:
     path.write_text(project, encoding="utf-8")
     path = Path("export_presets.cfg")
     regular, quest = path.read_text(encoding="utf-8").split("[preset.1]", maxsplit=1)
-    # The dedicated manifest alias is the only visible launcher for this APK.
+    # The dedicated immersive activity is the only visible launcher for this APK.
     quest = quest.replace("package/show_in_app_library=true", "package/show_in_app_library=false")
     quest = quest.replace("package/show_as_launcher_app=true", "package/show_as_launcher_app=false")
     quest = quest.replace("version/code=121", f"version/code={run_number}")
@@ -32,27 +32,29 @@ def configure_manifest(path: Path) -> None:
     app = manifest.find("application")
     if app is None:
         raise SystemExit("Android template did not declare an application")
-    # The exporter's debug/release overlay regenerates .GodotAppLauncher's
-    # filters. A dedicated alias survives the merge and starts the same activity.
-    aliases = {entry.get(ns + "name"): entry for entry in app.findall("activity-alias")}
-    alias = aliases.get(".RetroRentalQuestLauncher")
-    if alias is None:
-        alias = aliases.get(".GodotAppLauncher")
-        if alias is None or alias.get(ns + "targetActivity") != ".GodotApp":
-            raise SystemExit("Expected stock Godot launcher alias targeting GodotApp")
-        alias.set(ns + "name", ".RetroRentalQuestLauncher")
-    main_filters = [
-        rule for rule in alias.findall("intent-filter")
-        if any(action.get(ns + "name") == "android.intent.action.MAIN"
-               for action in rule.findall("action"))
-    ]
-    if len(main_filters) != 1:
-        raise SystemExit("Expected one Quest launcher intent filter with MAIN")
-    intent = main_filters[0]
-    categories = {node.get(ns + "name") for node in intent.findall("category")}
-    for name in ("android.intent.category.LAUNCHER", "com.oculus.intent.category.VR"):
-        if name not in categories:
-            ET.SubElement(intent, "category", {ns + "name": name})
+    # Godot writes a higher-priority manifest for its stock activities.
+    # Use an actual, dedicated subclass for the Quest launcher, not an alias.
+    source = next((item for item in app.findall("activity")
+                   if item.get(ns + "name") == ".GodotApp"), None)
+    if source is None:
+        raise SystemExit("Expected the Godot 4.6 Android activity template")
+    name = "com.svenblitz.retrorental.quest.QuestActivity"
+    activity = next((item for item in app.findall("activity")
+                     if item.get(ns + "name") == name), None)
+    if activity is None:
+        attrs = dict(source.attrib)
+        attrs.update({ns + "name": name, ns + "exported": "true",
+                      ns + "launchMode": "singleTask", ns + "screenOrientation": "landscape",
+                      ns + "resizeableActivity": "false"})
+        activity = ET.SubElement(app, "activity", attrs)
+        intent = ET.SubElement(activity, "intent-filter")
+        ET.SubElement(intent, "action", {ns + "name": "android.intent.action.MAIN"})
+        for category in ("android.intent.category.LAUNCHER", "com.oculus.intent.category.VR"):
+            ET.SubElement(intent, "category", {ns + "name": category})
+    if not any(node.get(ns + "name") == "com.oculus.supportedDevices"
+               for node in app.findall("meta-data")):
+        ET.SubElement(app, "meta-data", {ns + "name": "com.oculus.supportedDevices",
+                                       ns + "value": "quest2|questpro|quest3|quest3s"})
     if not any(x.get(ns + "name") == "android.hardware.vr.headtracking" for x in manifest.findall("uses-feature")):
         manifest.insert(0, ET.Element("uses-feature", {ns + "name": "android.hardware.vr.headtracking",
                                                       ns + "version": "1", ns + "required": "true"}))
