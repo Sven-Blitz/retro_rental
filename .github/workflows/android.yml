@@ -85,6 +85,13 @@ jobs:
           timeout 60 godot --headless --path . -- --smoke-test 2>&1 | tee build/smoke.log
           grep -q RETRO_RENTAL_SMOKE_OK build/smoke.log
           if grep -E 'SCRIPT ERROR:|Parse Error:|ERROR:' build/smoke.log; then exit 1; fi
+      - name: Test offline startup and cached store browsing
+        shell: bash
+        run: |
+          set -euo pipefail
+          timeout 60 godot --headless --path . --script res://tests/offline_store.gd 2>&1 | tee build/offline_store.log
+          grep -q RETRO_RENTAL_OFFLINE_STORE_OK build/offline_store.log
+          if grep -E 'SCRIPT ERROR:|Parse Error:|ERROR:' build/offline_store.log; then exit 1; fi
       - name: Test adaptive Plex library loading
         shell: bash
         run: |

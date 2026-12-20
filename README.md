@@ -12,6 +12,7 @@ It’s an independently built Android and Android TV app inspired by Halcyon’s
 - **Find a title and follow directions to its shelf.** Search from Find a Movie or the Checkout desk. Directions are available from those search results, not from individual title pages.
 - **Watch and pick up where you left off.** Open movie and TV-series details, browse seasons and episodes, use Continue Watching or your rental queue, and resume playback. The Android player supports compatible audio and subtitle tracks, including subtitle search through Plex when available. Title pages can play trailers when Plex provides them.
 - **Browse multiple Plex servers together.** Select one or more servers your Plex account can access to fill a single store. Plex is the only supported media source.
+- **Browse the last synced store offline.** After one successful online sync on this version, you can browse cached covers, title details, seasons and episodes, and edit your rental queue when Plex is unreachable. A small **Offline** badge shows when you’re browsing saved data. Playback and trailers still need Plex; movies aren’t downloaded.
 - **Make the store yours.** Open Settings from the computer near Checkout. Customize the **Retro Rentals** banner, choose your menu colors, sharpen box fronts, or switch between **Genres and Collections** and **Just Genres** without restarting. The entrance overview explains the controls and points you to Checkout and Find a Movie. Look for Ashley’s Treats, the lobby’s popcorn and candy stand.
 
 ## Install and update

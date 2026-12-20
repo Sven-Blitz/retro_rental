@@ -83,6 +83,84 @@ var catalog_libraries: Array = []
 var catalog_sync_at := 0
 var catalog_sync_busy := false
 var warm_catalog_start := false
+var offline_badge: PanelContainer
+var offline_probe_at := 0
+var offline_probe_busy := false
+
+func _build_offline_badge() -> void:
+	var layer := CanvasLayer.new()
+	layer.layer = 6
+	add_child(layer)
+	var positioner := Control.new()
+	positioner.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	layer.add_child(positioner)
+	positioner.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	offline_badge = PanelContainer.new()
+	offline_badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color("241c28")
+	style.border_color = Color("cba065")
+	style.set_border_width_all(1)
+	style.set_corner_radius_all(10)
+	style.content_margin_left = 12
+	style.content_margin_right = 12
+	style.content_margin_top = 4
+	style.content_margin_bottom = 4
+	offline_badge.add_theme_stylebox_override("panel", style)
+	positioner.add_child(offline_badge)
+	offline_badge.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
+	offline_badge.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	offline_badge.offset_right = -18
+	offline_badge.offset_left = -18
+	offline_badge.offset_top = 12
+	offline_badge.offset_bottom = 12
+	var label := Label.new()
+	label.text = "Offline"
+	label.add_theme_font_size_override("font_size", 18)
+	label.add_theme_color_override("font_color", Color("ffe6bf"))
+	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	offline_badge.add_child(label)
+	offline_badge.hide()
+
+func _offline_changed(active: bool) -> void:
+	offline_badge.visible = active
+	_cancel_full_workers()
+	if is_instance_valid(detail_trailer_button):
+		if active:
+			detail_trailer_button.hide()
+		elif not detail_trailer_key.is_empty():
+			_refresh_detail_trailer.call_deferred(detail_trailer_key, str(resume_preview.get("title", "Untitled")), detail_trailer_button)
+	if is_instance_valid(resume_button):
+		_update_resume_button()
+	if is_instance_valid(playback_status):
+		playback_status.text = "Reconnect to Plex to play this title." if active else ""
+	if not active and full_store_session:
+		catalog_sync_at = Time.get_ticks_msec() + 500
+		if full_store.active:
+			full_store.pool_start = -1
+			full_store.nearby_bays.clear()
+			full_store._refresh_window()
+			_schedule_full_pump()
+
+func _open_offline_store(libraries: Array, items: Array, collections: Array, tv: Array) -> void:
+	_reset_catalog_sync()
+	beta_libraries = libraries.duplicate(true)
+	catalog_libraries = libraries.duplicate(true)
+	plex_screen = "store_loading"
+	warm_catalog_start = true
+	_store_inventory_ready(items, collections, tv)
+
+func _check_store_connection() -> void:
+	offline_probe_busy = true
+	var run: int = plex.generation
+	var state: int = await plex.check_active_connection()
+	offline_probe_busy = false
+	offline_probe_at = Time.get_ticks_msec() + (15000 if state == -1 else 45000)
+	if run != plex.generation or not full_store_session:
+		return
+	if state == -1 or state == 1:
+		plex.set_offline(state == -1)
+
 var fire_tv_segmented_covers := DeviceSettings.uses_segmented_covers(OS.get_name(), OS.get_model_name())
 const FIRE_TV_COVER_WORKERS := 4
 var staged_catalog: Array = []
@@ -1696,6 +1774,9 @@ func _build_plex_interface() -> void:
 	plex.poster_failed.connect(_poster_failed)
 	plex.restore_started.connect(_restore_started)
 	plex.restore_problem.connect(_restore_problem)
+	_build_offline_badge()
+	plex.offline_changed.connect(_offline_changed)
+	plex.offline_store_ready.connect(_open_offline_store)
 	var layer := CanvasLayer.new()
 	layer.layer = 2
 	add_child(layer)
@@ -1779,13 +1860,13 @@ func _clear_plex_list() -> void:
 		child.queue_free()
 
 func _connect_from_menu() -> void:
-	var returning: bool = full_store_session and not full_sections.is_empty() and not plex.server_url.is_empty()
+	var returning: bool = full_store_session and not full_sections.is_empty() and (plex.offline or not plex.server_url.is_empty())
 	_open_plex(not returning)
 
 func _open_plex(pick_servers: bool = false) -> void:
 	_reset_phase3_navigation()
 	beta_continue_origin = false
-	if not pick_servers and full_store_session and not full_sections.is_empty() and not plex.server_url.is_empty():
+	if not pick_servers and full_store_session and not full_sections.is_empty() and (plex.offline or not plex.server_url.is_empty()):
 		plex_panel.visible = false
 		main_canvas.visible = false
 		_set_original_scene_visible(false)
@@ -2082,8 +2163,10 @@ func _reset_catalog_sync() -> void:
 
 func _tick_catalog_sync() -> void:
 	var in_store: bool = full_store_session and full_store.active and full_store.interaction_enabled and not plex_panel.visible and load_phase.is_empty() and not main_canvas.visible
-	plex.background_inventory_paused = not in_store or (fire_tv_segmented_covers and (not full_queue.is_empty() or _full_active_count() > 0))
-	if catalog_libraries.is_empty() or not in_store:
+	if full_store_session and app_in_foreground and not plex.server_url.is_empty() and not offline_probe_busy and not ("--smoke-test" in OS.get_cmdline_user_args()) and Time.get_ticks_msec() >= offline_probe_at:
+		_check_store_connection()
+	plex.background_inventory_paused = plex.offline or not in_store or (fire_tv_segmented_covers and (not full_queue.is_empty() or _full_active_count() > 0))
+	if catalog_libraries.is_empty() or not in_store or plex.offline:
 		return
 	var now := Time.get_ticks_msec()
 	if feature_rotate_at > 0 and now >= feature_rotate_at:
@@ -2097,6 +2180,7 @@ func _tick_catalog_sync() -> void:
 func _background_catalog_failed() -> void:
 	catalog_sync_busy = false
 	# Keep the usable store and retry quietly rather than interrupt browsing.
+	offline_probe_at = 0
 	catalog_sync_at = Time.get_ticks_msec() + 60000
 
 func _background_catalog_ready(items: Array, collections: Array, tv: Array) -> void:
@@ -2106,6 +2190,8 @@ func _background_catalog_ready(items: Array, collections: Array, tv: Array) -> v
 	# Do not replace the scene with an empty catalog while someone browses.
 	# Invalidate its old snapshot so a later reconnect can see the empty result.
 	plex.save_inventory_snapshot(catalog_libraries, items, collections, tv)
+	if not items.is_empty():
+		plex.remember_offline_inventory(catalog_libraries)
 	if items.is_empty():
 		return
 	staged_catalog = [items, collections, tv]
@@ -2182,6 +2268,9 @@ func _store_inventory_ready(items: Array, collections: Array, tv_artwork: Array 
 		return
 	if not warm_catalog_start:
 		plex.save_inventory_snapshot(catalog_libraries, items, collections, tv_artwork)
+	if not plex.offline:
+		plex.remember_offline_inventory(catalog_libraries)
+	offline_probe_at = Time.get_ticks_msec() + 45000
 	_index_beta_catalog(items, tv_artwork)
 	_sync_rental_scope()
 	store_catalog_items = items.duplicate()
@@ -2531,7 +2620,7 @@ func _show_details(item: Dictionary, from_store: bool = false) -> void:
 	if kind in ["movie", "episode"] and plex.valid_media_key(key):
 		resume_button = _browse_button("Resume playback", _play_selected_media.bind(key, "resume"), content)
 		watch_button = _browse_button("Watch movie" if kind == "movie" else "Watch episode", _play_selected_media.bind(key, "restart"), content)
-		primary = watch_button
+		primary = watch_button if not plex.offline else null
 		playback_status = Label.new()
 		playback_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		content.add_child(playback_status)
@@ -2754,6 +2843,7 @@ func _ensure_full_workers() -> void:
 		full_workers.append(worker)
 		full_worker_jobs.append({})
 	for worker in full_workers:
+		worker.set_offline(plex.offline)
 		worker.http_timeout = plex.http_timeout
 		worker.artwork_quality = plex.artwork_quality
 		worker.server_url = plex.server_url
@@ -3065,6 +3155,15 @@ func _load_tv_list(key: String, title: String) -> void:
 	plex_text.text = "Loading " + title + "…"
 	_clear_plex_list()
 	_browse_button("Back", _tv_list_back).grab_focus()
+	if plex.offline:
+		var children: Array = []
+		for item in beta_items.values():
+			var parent := _catalog_rating_key(item.get("parentRatingKey", ""))
+			if parent == key:
+				children.append(item)
+		children.sort_custom(func(a, b): return int(a.get("index", 0)) < int(b.get("index", 0)))
+		_store_children_ready(children, title)
+		return
 	plex.load_store_children(key, title)
 
 
@@ -3451,6 +3550,13 @@ func _test_playback_bridge() -> void:
 func _update_resume_button() -> void:
 	if not is_instance_valid(resume_button):
 		return
+	if is_instance_valid(watch_button):
+		watch_button.disabled = plex.offline
+	if plex.offline:
+		resume_button.disabled = true
+		if is_instance_valid(playback_status):
+			playback_status.text = "Reconnect to Plex to play this title."
+		return
 	var descriptor := _resume_descriptor(resume_preview)
 	var media = resume_preview.get("Media", [])
 	if media is Array and not media.is_empty():
@@ -3519,7 +3625,7 @@ func _is_trailer_extra(extra) -> bool:
 	return extra is Dictionary and (str(extra.get("subtype", "")).to_lower() == "trailer" or str(extra.get("extraType", "")) in ["1", "1.0"])
 
 func _trailer_detail_current(button: Button, server: String, token: String) -> bool:
-	return is_instance_valid(button) and button == detail_trailer_button and plex_panel.visible and plex_screen in ["detail", "store_detail"] and _same_plex_route(detail_trailer_key, server, token)
+	return not plex.offline and is_instance_valid(button) and button == detail_trailer_button and plex_panel.visible and plex_screen in ["detail", "store_detail"] and _same_plex_route(detail_trailer_key, server, token)
 
 func _trailer_rating_key(path: String) -> String:
 	var key := _plex_rating_key(path.trim_prefix("/library/metadata/"))
@@ -3562,6 +3668,8 @@ func _set_detail_trailer(source: Dictionary, server: String, token: String) -> v
 	detail_trailer_button.show()
 
 func _refresh_detail_trailer(key: String, title: String, button: Button) -> void:
+	if plex.offline:
+		return
 	var route_context: Dictionary = plex.source_for_key(key)
 	var server: String = str(route_context.get("uri", ""))
 	var token: String = str(route_context.get("token", ""))
@@ -3592,7 +3700,7 @@ func _refresh_detail_trailer(key: String, title: String, button: Button) -> void
 			return
 
 func _play_detail_trailer() -> void:
-	if detail_trailer_source.is_empty():
+	if plex.offline or detail_trailer_source.is_empty():
 		return
 	var server: String = detail_trailer_source["server"]
 	var token: String = detail_trailer_source["token"]
@@ -3620,6 +3728,8 @@ func _metadata_item(result: Array, key: String) -> Dictionary:
 	return item
 
 func _refresh_resume_preview(key: String, status: Label) -> void:
+	if plex.offline:
+		return
 	var route_context: Dictionary = plex.source_for_key(key)
 	var server: String = str(route_context.get("uri", ""))
 	var token: String = str(route_context.get("token", ""))
@@ -3751,6 +3861,9 @@ func _play_selected_media(key: String, mode: String = "auto") -> void:
 	var status := playback_status
 	if playback_requesting or not is_instance_valid(status) or not plex.valid_media_key(key):
 		return
+	if plex.offline:
+		status.text = "Reconnect to Plex to play this title."
+		return
 	if not Engine.has_singleton("RetroRentalVault"):
 		status.text = "Native playback is available in the Android app."
 		return
@@ -3766,6 +3879,9 @@ func _play_selected_media(key: String, mode: String = "auto") -> void:
 		return
 	playback_requesting = false
 	if plex_screen not in ["detail", "store_detail", "tv_episode"] or not _same_plex_route(key, server, token):
+		return
+	if plex.offline:
+		status.text = "Reconnect to Plex to play this title."
 		return
 	if not result[0] or not result[1] is Dictionary:
 		status.text = "Unable to retrieve playback information from Plex."
@@ -3935,6 +4051,13 @@ func _show_continue_watching() -> void:
 	plex_text.text = "Continue Watching — checking Plex…"
 	_browse_button("Back" if not phase3_entry.is_empty() else "Back to menu", _phase3_back if not phase3_entry.is_empty() else _beta_return_menu).grab_focus()
 	phase3_continue_request += 1
+	if plex.offline:
+		plex_text.text = "Continue Watching — last synced"
+		for item in beta_items.values():
+			if str(item.get("type", "")) in ["movie", "episode"] and _watch_status(item) == "In progress":
+				_tv_thumbnail_row(_playback_caption(item, false), item, _show_continue_detail.bind(item))
+		_next_tv_thumb.call_deferred()
+		return
 	var request := phase3_continue_request
 	if "--smoke-test" in OS.get_cmdline_user_args():
 		plex_text.text = "Continue Watching"
@@ -4005,12 +4128,32 @@ func _show_beta_manage() -> void:
 	plex_text.text = "Manage Plex & storage
 " + _cache_report_text()
 	_browse_button("Back to menu", _beta_return_menu).grab_focus()
+	if plex.offline:
+		_browse_button("Reconnect to Plex", _retry_offline_connection)
+		_browse_button("Switch account / sign out", _logout)
+		return
 	_browse_button("Change libraries", _show_beta_libraries)
 	_browse_button("Change servers", _show_beta_servers)
 	_browse_button("Switch account / sign out", _logout)
 	_browse_button("Reload catalog & apply store layout", _beta_reload)
 	_browse_button("Clear metadata cache", _confirm_beta_clear.bind("metadata"))
 	_browse_button("Clear artwork cache (re-download required)", _confirm_beta_clear.bind("poster"))
+
+func _retry_offline_connection() -> void:
+	full_store_session = false
+	full_store.hide_room()
+	store_catalog_items.clear()
+	store_catalog_collections.clear()
+	beta_items.clear()
+	beta_neighbors.clear()
+	rental_scope = ""
+	rental_keys.clear()
+	full_sections.clear()
+	if is_instance_valid(beta_continue_button):
+		beta_continue_button.hide()
+	if is_instance_valid(beta_manage_button):
+		beta_manage_button.hide()
+	_open_plex(false)
 
 func _show_beta_servers() -> void:
 	plex_screen = "beta_servers"
@@ -4312,7 +4455,7 @@ func _render_checkout() -> void:
 	plex_text.text = "Checkout • %d title%s in your rental queue" % [rental_keys.size(), "" if rental_keys.size() == 1 else "s"]
 	_browse_button("Back", _phase3_back).grab_focus()
 	for key in rental_keys:
-		if beta_items.has(key):
+		if not plex.offline and beta_items.has(key):
 			_browse_button("Play next rental", _play_next_rental.bind(key))
 			break
 	_browse_button("Find a title", _phase3_choose.bind("search"))
