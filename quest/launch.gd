@@ -6,6 +6,10 @@ const PANEL_PIXELS := Vector2i(1280, 720)
 const PANEL_METERS := Vector2(2.8, 1.575)
 const WORLD_SCALE := 1.9
 const TURN_DEGREES := 30.0
+const DEFAULT_TRACKED_EYE_Y := 3.2
+const MAX_SPAWN_EYE_Y := 6.6 # Keep comfortable clearance below the 8-unit ceiling.
+const POINTER_IDLE := Color(0.55, 0.79, 1.0)
+const POINTER_HIT := Color.GOLD
 
 var app: Node3D
 var app_view: SubViewport
@@ -16,6 +20,12 @@ var right: XRController3D
 var panel: MeshInstance3D
 var panel_hint: Label3D
 var dot: MeshInstance3D
+var beam: MeshInstance3D
+var pointer_ink: StandardMaterial3D
+var session: OpenXRInterface
+var store_eye_lift := 0.0
+var aligned_store_position := Vector3.INF
+var manual_panel := false
 var immersive := false
 var turn_ready := true
 var initial_panel := true
@@ -24,17 +34,18 @@ var last_pointer := Vector2.ZERO
 var stick_scroll_cooldown := 0.0
 
 func _ready() -> void:
-	var xr := XRServer.find_interface("OpenXR")
+	var xr := XRServer.find_interface("OpenXR") as OpenXRInterface
 	if xr == null or not (xr.is_initialized() or xr.initialize()):
 		# Non-XR fallback also lets the shared start flow be checked headlessly.
 		push_warning("No OpenXR session available; opening the standard interface.")
 		add_child(APP.instantiate())
 		return
+	session = xr
 	_build_stage()
 	get_viewport().use_xr = true
 	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
 
-func _build_stage() -> void:
+func _build_stage(connect_plex: bool = true) -> void:
 	XRServer.world_scale = WORLD_SCALE
 	origin = XROrigin3D.new()
 	add_child(origin)
@@ -72,22 +83,43 @@ func _build_stage() -> void:
 	panel_hint.pixel_size = 0.0045
 	panel.add_child(panel_hint)
 
+	pointer_ink = StandardMaterial3D.new()
+	pointer_ink.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	pointer_ink.albedo_color = POINTER_IDLE
+
+	beam = MeshInstance3D.new()
+	var cylinder := CylinderMesh.new()
+	cylinder.top_radius = 0.006
+	cylinder.bottom_radius = 0.006
+	cylinder.height = 1.0
+	cylinder.radial_segments = 6
+	cylinder.rings = 0
+	beam.mesh = cylinder
+	beam.layers = PANEL_LAYER
+	beam.material_override = pointer_ink
+	beam.rotation.x = -PI * 0.5
+	right.add_child(beam)
+	beam.hide()
+
 	dot = MeshInstance3D.new()
 	var sphere := SphereMesh.new()
-	sphere.radius = 0.014
-	sphere.height = 0.028
-	var color := StandardMaterial3D.new()
-	color.albedo_color = Color.GOLD
-	color.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	sphere.material = color
+	sphere.radius = 0.025
+	sphere.height = 0.05
+	sphere.radial_segments = 12
+	sphere.rings = 6
 	dot.mesh = sphere
 	dot.layers = PANEL_LAYER
+	dot.material_override = pointer_ink
 	dot.hide()
 	add_child(dot)
 
 	app = APP.instantiate()
+	app.quest_direct_store = true
 	app_view.add_child(app)
 	_set_panel_hint()
+	if connect_plex:
+		# Reuse the saved account and selection. First launch still needs Plex setup.
+		app._open_plex.call_deferred(false)
 
 func _controller(hand: StringName) -> XRController3D:
 	var controller := XRController3D.new()
@@ -105,11 +137,12 @@ func _process(delta: float) -> void:
 	var flat_camera := app_view.get_camera_3d()
 	if flat_camera != null and flat_camera.cull_mask & PANEL_LAYER:
 		flat_camera.cull_mask &= ~PANEL_LAYER
-	if initial_panel and head.position.length_squared() > 0.05:
-		initial_panel = false
-		_place_panel()
-	if immersive and not _store_available():
-		_show_panel()
+	var state := session.get_session_state()
+	var tracker := XRServer.get_tracker(&"head") as XRPositionalTracker
+	var pose := tracker.get_pose(&"default") if tracker != null else null
+	var tracking := (state in [OpenXRInterface.SESSION_STATE_VISIBLE, OpenXRInterface.SESSION_STATE_FOCUSED]
+		and pose != null and pose.has_tracking_data)
+	_sync_view(tracking)
 	if immersive:
 		_move_in_store(delta)
 	else:
@@ -117,10 +150,27 @@ func _process(delta: float) -> void:
 		_forward_scroll(delta)
 		_set_panel_hint()
 
+func _sync_view(tracking: bool) -> void:
+	if initial_panel and tracking:
+		initial_panel = false
+		store_eye_lift = eye_lift(head.position.y)
+		_place_panel()
+	if not _store_available():
+		manual_panel = false
+		if immersive:
+			_show_panel()
+	elif tracking and not immersive and not manual_panel:
+		_enter_store()
+
+static func eye_lift(tracked_y: float) -> float:
+	# Raise the rig, not the headset pose: crouching and hand tracking stay 1:1.
+	var base := tracked_y if tracked_y > 0.45 else DEFAULT_TRACKED_EYE_Y
+	return minf(base * 2.0, MAX_SPAWN_EYE_Y) - tracked_y
+
 func _set_panel_hint() -> void:
 	var hint := "Point and pull right trigger  •  B: recenter"
-	if _store_available():
-		hint = "B: enter the VR store  •  Right trigger: select"
+	if _store_available() and manual_panel:
+		hint = "B: return to the VR store  •  Right trigger: select"
 	if panel_hint.text != hint:
 		panel_hint.text = hint
 
@@ -139,14 +189,20 @@ func _enter_store() -> void:
 	var flat: Camera3D = app.full_store.camera
 	if app.full_store.browsing:
 		app.full_store.go_back()
-	origin.rotation = Vector3(0.0, flat.rotation.y - head.rotation.y, 0.0)
-	var offset := head.global_position - origin.global_position
-	origin.global_position = Vector3(flat.global_position.x - offset.x, 0, flat.global_position.z - offset.z)
+	# Align on initial entry or when the shared store has explicitly repositioned.
+	# Looking around while a menu is open must not reset the headset's heading.
+	if not aligned_store_position.is_finite() or not flat.global_position.is_equal_approx(aligned_store_position):
+		origin.rotation.y = flat.global_rotation.y - view_yaw(-head.basis.z, 0.0)
+		var offset := origin.global_basis * head.position
+		origin.global_position.x = flat.global_position.x - offset.x
+		origin.global_position.z = flat.global_position.z - offset.z
+	aligned_store_position = flat.global_position
+	origin.global_position.y = store_eye_lift
 	head.cull_mask = 1 | PANEL_LAYER
 	immersive = true
 	turn_ready = false
 	panel.hide()
-	dot.hide()
+	_hide_pointer()
 	app_view.render_target_update_mode = SubViewport.UPDATE_DISABLED
 
 func _show_panel() -> void:
@@ -154,6 +210,7 @@ func _show_panel() -> void:
 	head.cull_mask = PANEL_LAYER
 	app_view.render_target_update_mode = SubViewport.UPDATE_ALWAYS
 	panel.show()
+	_hide_pointer()
 	_place_panel()
 	_set_panel_hint()
 
@@ -162,8 +219,10 @@ func _right_button(button: String) -> void:
 		return
 	if button == "by_button":
 		if immersive:
+			manual_panel = true
 			_show_panel()
-		elif _store_available():
+		elif _store_available() and not initial_panel:
+			manual_panel = false
 			_enter_store()
 		else:
 			_place_panel()
@@ -181,27 +240,50 @@ func _move_in_store(delta: float) -> void:
 	if absf(turn) < 0.28:
 		turn_ready = true
 	elif absf(turn) > 0.68 and turn_ready:
-		var pivot := head.global_position
-		origin.rotate_y(deg_to_rad(-signf(turn) * TURN_DEGREES))
-		var correction := pivot - head.global_position
-		origin.global_position += Vector3(correction.x, 0, correction.z)
+		_snap_turn(-signf(turn) * TURN_DEGREES)
 		turn_ready = false
-	var facing := -head.global_basis.z
-	if Vector2(facing.x, facing.z).length_squared() > 0.01:
-		flat.rotation.y = atan2(-facing.x, -facing.z)
+	# The XR camera uses the runtime's orientation; use its current heading for walking too.
+	flat.rotation.y = view_yaw(-head.global_basis.z, flat.rotation.y)
 	var move := left.get_vector2(&"primary") if left.get_is_active() else Vector2.ZERO
 	if move.length() > 0.24:
 		var before := flat.global_position
 		app.full_store._move_camera(Vector2(move.x, -move.y).limit_length(), Vector2.ZERO, minf(delta, 0.033) * 0.32)
 		var displacement := flat.global_position - before
 		origin.global_position += Vector3(displacement.x, 0, displacement.z)
-	# A small pointer dot gives depth feedback without drawing through a rack.
+	aligned_store_position = flat.global_position
+	if not right.get_is_active():
+		_hide_pointer()
+		return
+	var direction := -right.global_basis.z
+	var target: Dictionary = app.full_store.ray_target(right.global_position, direction)
+	var has_target := not target.is_empty()
+	var distance := float(target["distance"]) if has_target else 1.1
+	_draw_pointer(distance, has_target)
+
+static func view_yaw(facing: Vector3, fallback: float) -> float:
+	if Vector2(facing.x, facing.z).length_squared() <= 0.01:
+		return fallback
+	return atan2(-facing.x, -facing.z)
+
+func _snap_turn(degrees: float) -> void:
+	var pivot := head.global_position
+	origin.rotate_y(deg_to_rad(degrees))
+	var correction := pivot - head.global_position
+	origin.global_position += Vector3(correction.x, 0.0, correction.z)
+
+func _draw_pointer(distance: float, has_target: bool) -> void:
+	var tip := maxf(0.05, distance - 0.035)
+	beam.position.z = -tip * 0.5
+	beam.scale.y = tip
+	pointer_ink.albedo_color = POINTER_HIT if has_target else POINTER_IDLE
+	beam.show()
+	dot.visible = has_target
+	if has_target:
+		dot.global_position = right.to_global(Vector3(0.0, 0.0, -tip))
+
+func _hide_pointer() -> void:
+	beam.hide()
 	dot.hide()
-	if right.get_is_active():
-		var target: Dictionary = app.full_store.ray_target(right.global_position, -right.global_basis.z)
-		if not target.is_empty():
-			dot.global_position = right.global_position - right.global_basis.z * maxf(0.07, float(target["distance"]) - 0.025)
-			dot.show()
 
 func _controller_panel_hit() -> Dictionary:
 	if not right.get_is_active():
@@ -221,18 +303,21 @@ static func panel_hit(plane: Transform3D, ray_start: Vector3, direction: Vector3
 	var uv := Vector2(hit.x / PANEL_METERS.x + 0.5, 0.5 - hit.y / PANEL_METERS.y)
 	if not Rect2(Vector2.ZERO, Vector2.ONE).has_point(uv):
 		return {}
-	return {"pixel": uv * Vector2(PANEL_PIXELS), "world": plane * Vector3(hit.x, hit.y, 0.02)}
+	return {"pixel": uv * Vector2(PANEL_PIXELS), "distance": distance}
 
 func _forward_pointer() -> void:
 	var hit := _controller_panel_hit()
-	dot.visible = not hit.is_empty()
+	if not right.get_is_active():
+		_hide_pointer()
+	elif hit.is_empty():
+		_draw_pointer(1.1, false)
 	if hit.is_empty():
 		if has_panel_pointer:
 			_send_hover(Vector2(-1, -1))
 		has_panel_pointer = false
 		return
 	has_panel_pointer = true
-	dot.global_position = hit["world"]
+	_draw_pointer(float(hit["distance"]), true)
 	var pixel: Vector2 = hit["pixel"]
 	if pixel.distance_squared_to(last_pointer) >= 1.0:
 		_send_hover(pixel)

@@ -222,6 +222,7 @@ var display_total := 0
 var display_done := 0
 var display_geometry_ready := false
 var full_store_session := false
+var quest_direct_store := false
 var shelf_queue: Array[int] = []
 var page_preloading := false
 var shelf_slot := -1
@@ -2333,6 +2334,11 @@ func _check_loading_complete() -> void:
 		_open_store_overview()
 
 func _open_store_overview() -> void:
+	if quest_direct_store:
+		full_store.interaction_enabled = true
+		full_store.overlay.show()
+		full_store._update_info()
+		return
 	full_store.interaction_enabled = false
 	full_store.overlay.hide()
 	store_overview.open()
