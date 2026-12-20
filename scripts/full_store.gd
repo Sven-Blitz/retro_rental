@@ -40,12 +40,17 @@ const WALK_STEP := 0.7
 const WALK_SPEED := 6.0
 const TURN_STEP := 15.0
 const RACK_X := 16.0
-const RACK_Z := 13.0
+const RACK_Z := 12.0
 const RACK_COLUMNS := 5
 const ROOM_HALF_WIDTH := 44.0
 const FRONT_Z := 19.0
 const RENTAL_BANNER_TEXT_WIDTH := 12.9
 const RACK_START_Z := -4.0
+# Keep an open center path but flank both perimeter aisles a bit more closely.
+const PERIMETER_RACK_X := 33.15
+const NEIGHBORHOOD_TRIM := Color("29272d")
+const NEIGHBORHOOD_POSTER = preload("res://assets/rewind_weekend.svg")
+const NEIGHBORHOOD_GLOW = preload("res://assets/aisle_warm_wash.svg")
 var shared_cover_textures: Dictionary = {}
 var active := false
 var interaction_enabled := true:
@@ -353,7 +358,9 @@ func show_catalog(sections: Array, reuse_cover_textures: bool = false) -> void:
 		for facing in [1.0, -1.0]:
 			locations.append({"origin": Vector3(-float(facing) * (ROOM_HALF_WIDTH - 0.2), 0, z), "yaw": float(facing) * PI / 2.0, "wall": true})
 		for column in range(RACK_COLUMNS):
-			var center := Vector3(float(column - 2) * RACK_X, 0, z)
+			var lane := column - 2
+			var x := signf(float(lane)) * PERIMETER_RACK_X if absi(lane) == 2 else float(lane) * RACK_X
+			var center := Vector3(x, 0, z)
 			locations.append({"origin": center, "yaw": 0.0, "wall": false})
 			locations.append({"origin": center, "yaw": PI, "wall": false})
 	compact_centers = _compact_layout(compact_count, rack_rows)
@@ -411,7 +418,7 @@ func show_catalog(sections: Array, reuse_cover_textures: bool = false) -> void:
 	_box(Vector3(0.2, 8.2, depth), Vector3(-ROOM_HALF_WIDTH, 4.1, center_z), Color("e1e6ee"))
 	_box(Vector3(0.2, 8.2, depth), Vector3(ROOM_HALF_WIDTH, 4.1, center_z), Color("e1e6ee"))
 	_surface_plane("ceiling", Vector2(ROOM_HALF_WIDTH * 2.0, depth), Vector3(0, 8.12, center_z), true, Vector2(ROOM_HALF_WIDTH / 2.0, depth / 4.0))
-	_add_era_wall_bands(back_z, depth, center_z)
+	_add_neighborhood_wall_finish(back_z, depth, center_z)
 	var light_panels: Array[Vector3] = []
 	for row in range(rack_rows + 1):
 		for x in [-32.0, -16.0, 0.0, 16.0, 32.0]:
@@ -461,23 +468,7 @@ func show_catalog(sections: Array, reuse_cover_textures: bool = false) -> void:
 	_add_wayfinding()
 	if rack_count > 0:
 		_rack_meshes()
-	# Teal end panels on both ends of every freestanding rack.
-	var endcaps := MultiMesh.new()
-	endcaps.transform_format = MultiMesh.TRANSFORM_3D
-	var end_mesh := _tapered_endcap()
-	var end_material := StandardMaterial3D.new()
-	RetroTheme.paint(end_material, "albedo_color", ERA_TEAL)
-	end_mesh.surface_set_material(0, end_material)
-	endcaps.mesh = end_mesh
-	endcaps.instance_count = rack_count * 2
-	for rack in range(rack_count):
-		for end in range(2):
-			var center := _rack_center(rack)
-			var offset := -5.48 if end == 0 else 5.48
-			endcaps.set_instance_transform(rack * 2 + end, Transform3D(Basis.IDENTITY, center + Vector3(offset, 0.15, 0)))
-	var endcaps_instance := MultiMeshInstance3D.new()
-	endcaps_instance.multimesh = endcaps
-	geometry.add_child(endcaps_instance)
+	_add_neighborhood_endcaps()
 	for wall in range(bays.size()):
 		if not bays[wall]["wall"]:
 			continue
@@ -485,22 +476,10 @@ func show_catalog(sections: Array, reuse_cover_textures: bool = false) -> void:
 		var yaw: float = bays[wall]["yaw"]
 		var basis := Basis(Vector3.UP, yaw)
 		for level in range(4):
-			_wall_fixture(Vector3(10.8, 0.12, 0.68), origin + basis * Vector3(0, 0.38 + float(level) * 1.2, 1.05), yaw, Color("eee5d4"))
+			_wall_fixture(Vector3(10.8, 0.12, 0.68), origin + basis * Vector3(0, 0.38 + float(level) * 1.2, 1.05), yaw, NEIGHBORHOOD_TRIM)
 		_wall_fixture(Vector3(10.8, 5.1, 0.12), origin + basis * Vector3(0, 2.55, 0.45), yaw, Color("c8c1b1"))
 	_build_compact_racks()
-	for i in range(bays.size()):
-		if bays[i]["compact"]:
-			continue
-		var origin: Vector3 = bays[i]["origin"]
-		var yaw: float = bays[i]["yaw"]
-		var basis := Basis(Vector3.UP, yaw)
-		var accent := _department_accent(str(bays[i]["title"]))
-		_wall_fixture(Vector3(10.5, 0.62, 0.12), origin + basis * Vector3(0, 5.95, 0.72), yaw, ERA_TEAL)
-		_wall_fixture(Vector3(10.5, 0.065, 0.16), origin + basis * Vector3(0, 6.29, 0.74), yaw, accent)
-		_wall_fixture(Vector3(10.5, 0.065, 0.16), origin + basis * Vector3(0, 5.61, 0.74), yaw, accent)
-		var caption: String = str(bays[i]["title"])
-		var font: int = clampi(int(850.0 / maxf(1.0, float(caption.length()))), 14, 42)
-		_store_sign(caption, origin + basis * Vector3(0, 5.95, 0.82), yaw, font)
+	_add_neighborhood_department_signs()
 	camera.position = Vector3(0, 3.4, 15.0)
 	camera.rotation = Vector3.ZERO
 	browsing = false
@@ -622,7 +601,7 @@ func set_cover(key: int, image: Image) -> void:
 	var path := str(bays[key / SLOTS_PER_BAY]["items"][key % SLOTS_PER_BAY].get("thumb", ""))
 	if featured_materials.has(key):
 		var featured_surfaces: Array = featured_materials[key]
-		if not featured_surfaces.is_empty() and featured_surfaces[0].albedo_texture == null:
+		if not featured_surfaces.is_empty() and (featured_surfaces[0].albedo_texture == null or featured_surfaces[0].albedo_texture == NEIGHBORHOOD_POSTER):
 			var featured_texture := ImageTexture.create_from_image(image)
 			for surface in featured_surfaces:
 				surface.albedo_texture = featured_texture
@@ -1075,7 +1054,7 @@ func _build_store_finish(back_z: float, depth: float, center_z: float) -> void:
 	_repeat_fixture(Vector3(0.055, 0.045, depth), longbars, Color("aeb5bf"))
 	_repeat_fixture(Vector3(5.0, 0.10, 2.4), housings, Color("a6afbd"))
 	_repeat_fixture(Vector3(4.8, 0.035, 0.045), louvers, Color("c4c8bd"))
-	# Warm shelf lips, plum kickplates and teal rack crowns.
+	# Dark shelf trim frames the covers rather than competing with them.
 	var lips: Array[Vector3] = []
 	var bases: Array[Vector3] = []
 	var crowns: Array[Vector3] = []
@@ -1086,9 +1065,9 @@ func _build_store_finish(back_z: float, depth: float, center_z: float) -> void:
 		for side in [-1.0, 1.0]:
 			for level in range(4):
 				lips.append(center + Vector3(0, 0.38 + float(level) * 1.2, side * (1.22 + float(3 - level) * 0.09)))
-	_repeat_fixture(Vector3(10.8, 0.065, 0.055), lips, ERA_GOLD)
-	_repeat_fixture(Vector3(10.8, 0.30, 2.1), bases, ERA_PLUM)
-	_repeat_fixture(Vector3(10.9, 0.20, 1.6), crowns, ERA_TEAL)
+	_repeat_fixture(Vector3(10.8, 0.065, 0.055), lips, Color("5d534c"))
+	_repeat_fixture(Vector3(10.8, 0.30, 2.1), bases, NEIGHBORHOOD_TRIM)
+	_repeat_fixture(Vector3(10.9, 0.20, 1.6), crowns, NEIGHBORHOOD_TRIM)
 	# A single opaque sign board with independent outward-facing text.
 	_double_sided_sign("CHECKOUT", Vector3(19, 4.10, 12), 6.50, 0.92, 48)
 	for x in [16.05, 21.95]:
@@ -1141,16 +1120,17 @@ func _video_store_mural(location: Vector3, yaw: float, pixel_size: float) -> voi
 	mural.shaded = false
 	geometry.add_child(mural)
 
-func _add_era_wall_bands(back_z: float, depth: float, center_z: float) -> void:
-	# Wide painted stripes, not lights or an animated effect.
-	var colors := [ERA_BURGUNDY, ERA_TEAL, ERA_ROSE, ERA_MINT]
-	var heights := [0.23, 0.44, 0.07, 0.09]
-	var levels := [6.43, 6.80, 7.08, 7.17]
-	for i in range(colors.size()):
-		_box(Vector3(ROOM_HALF_WIDTH * 2.0 - 0.24, heights[i], 0.18), Vector3(0, levels[i], back_z + 0.14), colors[i])
-		for side in [-1.0, 1.0]:
-			_box(Vector3(0.18, heights[i], depth - 0.2), Vector3(side * (ROOM_HALF_WIDTH - 0.12), levels[i], center_z), colors[i])
-
+func _add_neighborhood_wall_finish(back_z: float, depth: float, center_z: float) -> void:
+	# Three shared warm textures evoke cove lighting; there is no extra light.
+	var wall_color := Color("a77645")
+	_box(Vector3(ROOM_HALF_WIDTH * 2.0 - 0.24, 2.66, 0.12), Vector3(0, 6.78, back_z + 0.16), wall_color)
+	_neighborhood_quad(NEIGHBORHOOD_GLOW, Vector2(ROOM_HALF_WIDTH * 2.0 - 0.32, 2.72), Vector3(0, 6.80, back_z + 0.23), 0.0)
+	_box(Vector3(ROOM_HALF_WIDTH * 2.0 - 0.24, 0.08, 0.15), Vector3(0, 5.47, back_z + 0.23), RetroTheme.GOLD)
+	for side in [-1.0, 1.0]:
+		var x := float(side) * (ROOM_HALF_WIDTH - 0.15)
+		_box(Vector3(0.12, 2.66, depth - 0.2), Vector3(x, 6.78, center_z), wall_color)
+		_neighborhood_quad(NEIGHBORHOOD_GLOW, Vector2(depth - 0.24, 2.72), Vector3(x - float(side) * 0.07, 6.80, center_z), -float(side) * PI * 0.5)
+		_box(Vector3(0.15, 0.08, depth - 0.2), Vector3(x - float(side) * 0.07, 5.47, center_z), RetroTheme.GOLD)
 
 # Camera-local environment avoids changing the main menu lighting.
 func _add_store_lighting() -> void:
@@ -1184,7 +1164,7 @@ func _add_shelf_details() -> void:
 				rails.append(center + Vector3(0, y, facing * (1.24 + float(3 - level) * 0.09)))
 			panels.append(center + Vector3(0, 5.23, facing * 0.86))
 	_repeat_fixture(Vector3(0.12, 4.95, 0.13), uprights, Color("30343b"))
-	_repeat_fixture(Vector3(10.5, 0.055, 0.035), rails, Color("c8c1b1"))
+	_repeat_fixture(Vector3(10.5, 0.10, 0.075), rails, NEIGHBORHOOD_TRIM)
 	_repeat_fixture(Vector3(10.5, 0.09, 0.08), panels, Color("efbd56"))
 	# A retro CRT display and keyboard on the existing checkout counter.
 	_box(Vector3(0.92, 0.76, 0.64), Vector3(20.2, 2.54, 12.0), Color("bcb6a7"))
@@ -1239,14 +1219,15 @@ func _build_compact_racks() -> void:
 		var p: Vector3 = bays[bay]["origin"]
 		var header_y := _compact_row_y(0) + 0.88
 		var caption := str(bays[bay]["title"])
-		_box(Vector3(2.43, 0.46, 2.43), p + Vector3(0, header_y, 0), ERA_PLUM)
-		_box(Vector3(2.49, 0.06, 2.49), p + Vector3(0, header_y + 0.23, 0), ERA_MINT)
-		_box(Vector3(2.49, 0.06, 2.49), p + Vector3(0, header_y - 0.23, 0), ERA_ROSE)
+		_box(Vector3(2.43, 0.46, 2.43), p + Vector3(0, header_y, 0), RetroTheme.NAVY)
+		_box(Vector3(2.49, 0.06, 2.49), p + Vector3(0, header_y + 0.23, 0), RetroTheme.GOLD)
+		_box(Vector3(2.49, 0.06, 2.49), p + Vector3(0, header_y - 0.23, 0), RetroTheme.GOLD)
 		var font_size := clampi(floori(285.0 / maxf(1.0, float(caption.length()))), 8, 27)
 		for face in range(COMPACT_FACE_COLUMNS.size()):
 			var yaw := float(face) * PI * 0.5
 			var basis := Basis(Vector3.UP, yaw)
 			var label := _store_sign(caption, p + basis * Vector3(0, header_y, 1.23), yaw, font_size, 4)
+			RetroTheme.paint(label, "modulate", RetroTheme.GOLD)
 			label.name = "WireSign_%d_%d" % [int(bays[bay]["compact_rack"]), face]
 	var mesh := BoxMesh.new()
 	var mat := StandardMaterial3D.new()
@@ -1272,6 +1253,100 @@ func _wire_bar(bars: Array[Transform3D], from: Vector3, to: Vector3, width: floa
 	var up := Vector3.RIGHT if absf(forward.dot(Vector3.UP)) > 0.95 else Vector3.UP
 	var basis := Basis.looking_at(forward, up).scaled_local(Vector3(width, width, axis.length()))
 	bars.append(Transform3D(basis, (from + to) * 0.5))
+
+func _neighborhood_quad(texture: Texture2D, size: Vector2, location: Vector3, yaw: float) -> void:
+	var mesh := QuadMesh.new()
+	mesh.size = size
+	var material := StandardMaterial3D.new()
+	material.albedo_texture = texture
+	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mesh.material = material
+	var wash := MeshInstance3D.new()
+	wash.name = "NeighborhoodWarmWallWash_%d" % roundi(rad_to_deg(yaw))
+	wash.mesh = mesh
+	wash.position = location
+	wash.rotation.y = yaw
+	wash.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	geometry.add_child(wash)
+
+func _neighborhood_batch(id: String, mesh: Mesh, material: Material, placements: Array[Transform3D]) -> void:
+	if placements.is_empty():
+		return
+	mesh.surface_set_material(0, material)
+	var batch := MultiMesh.new()
+	batch.transform_format = MultiMesh.TRANSFORM_3D
+	batch.mesh = mesh
+	batch.instance_count = placements.size()
+	for i in range(placements.size()):
+		batch.set_instance_transform(i, placements[i])
+	var instance := MultiMeshInstance3D.new()
+	instance.name = id
+	instance.multimesh = batch
+	instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	geometry.add_child(instance)
+
+func _neighborhood_plate(id: String, placements: Array[Transform3D], color: Color, flat: bool = false) -> void:
+	var material := StandardMaterial3D.new()
+	RetroTheme.paint(material, "albedo_color", color)
+	if flat:
+		material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_neighborhood_batch(id, BoxMesh.new(), material, placements)
+
+func _add_neighborhood_endcaps() -> void:
+	if rack_centers.is_empty():
+		return
+	var posts: Array[Transform3D] = []
+	var veneer: Array[Transform3D] = []
+	var frames: Array[Transform3D] = []
+	var posters: Array[Array] = []
+	for i in range(maxi(1, featured_posters.size())):
+		var group: Array[Transform3D] = []
+		posters.append(group)
+	for i in range(rack_centers.size()):
+		for side in [-1.0, 1.0]:
+			var end := rack_centers[i] + Vector3(float(side) * 5.48, 2.46, 0)
+			var basis := Basis(Vector3.UP, float(side) * PI * 0.5)
+			var outward := basis.z
+			posts.append(Transform3D(basis.scaled_local(Vector3(2.32, 4.84, 0.26)), end))
+			veneer.append(Transform3D(basis.scaled_local(Vector3(2.10, 4.58, 0.025)), end + outward * 0.14))
+			var poster_center := end + outward * 0.18 + Vector3.DOWN * 0.12
+			frames.append(Transform3D(basis.scaled_local(Vector3(1.86, 2.72, 0.065)), poster_center))
+			var group_index := (i * 2 + (1 if side > 0.0 else 0)) % posters.size()
+			posters[group_index].append(Transform3D(basis, poster_center + outward * 0.042))
+	_neighborhood_plate("NeighborhoodEndcaps", posts, NEIGHBORHOOD_TRIM)
+	_neighborhood_batch("NeighborhoodWalnutVeneer", BoxMesh.new(), StoreSurfaces.material("walnut", Vector2.ONE), veneer)
+	_neighborhood_plate("NeighborhoodEndcapFrames", frames, NEIGHBORHOOD_TRIM)
+	for i in range(posters.size()):
+		var mesh := QuadMesh.new()
+		mesh.size = Vector2(1.68, 2.52)
+		# Use the same eight rotating materials as the walls. More racks do
+		# not mean more downloads, decoded textures, or per-poster updates.
+		var material: StandardMaterial3D = featured_posters[i]["material"] if not featured_posters.is_empty() else _wall_poster_material()
+		_neighborhood_batch("NeighborhoodEndcapPosters_%d" % i, mesh, material, posters[i])
+
+func _add_neighborhood_department_signs() -> void:
+	var trims: Array[Transform3D] = []
+	var boards: Array[Transform3D] = []
+	for bay in bays:
+		if bay["compact"]:
+			continue
+		var origin: Vector3 = bay["origin"]
+		var yaw: float = bay["yaw"]
+		var basis := Basis(Vector3.UP, yaw)
+		var caption: String = str(bay["title"])
+		var height := 6.0 if bay["wall"] else 5.68
+		var width := clampf(float(caption.length()) * 0.33 + 1.35, 4.5, 9.8)
+		trims.append(Transform3D(basis.scaled_local(Vector3(width + 0.15, 0.80, 0.16)), origin + basis * Vector3(0, height, 0.78)))
+		boards.append(Transform3D(basis.scaled_local(Vector3(width, 0.66, 0.05)), origin + basis * Vector3(0, height, 0.885)))
+		var font := clampi(int(870.0 / maxf(1.0, float(caption.length()))), 12, 44)
+		var label := _store_sign(caption, origin + basis * Vector3(0, height, 0.93), yaw, font, 4)
+		label.name = "NeighborhoodDepartmentSign"
+		RetroTheme.paint(label, "modulate", RetroTheme.GOLD)
+		var label_width := (ThemeDB.fallback_font.get_string_size(caption, HORIZONTAL_ALIGNMENT_LEFT, -1, font).x + 8.0) * label.pixel_size
+		label.scale = Vector3.ONE * minf(1.0, (width - 0.28) / maxf(label_width, 0.001))
+	_neighborhood_plate("NeighborhoodDepartmentTrim", trims, RetroTheme.GOLD, true)
+	_neighborhood_plate("NeighborhoodDepartmentBoards", boards, RetroTheme.NAVY, true)
 
 func _wall_fixture(size: Vector3, location: Vector3, yaw: float, color: Color) -> void:
 	var mesh := BoxMesh.new()
@@ -1325,6 +1400,12 @@ func _feature_candidates() -> Array[Dictionary]:
 				candidates.append({"key": bay * SLOTS_PER_BAY + slot, "item": item})
 	return candidates
 
+func _wall_poster_material() -> StandardMaterial3D:
+	var material := StandardMaterial3D.new()
+	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	material.albedo_texture = NEIGHBORHOOD_POSTER
+	return material
+
 func _build_featured_posters(back_z: float) -> void:
 	featured_materials.clear()
 	featured_posters.clear()
@@ -1338,9 +1419,9 @@ func _build_featured_posters(back_z: float) -> void:
 	# Four raised posters, wall-mounted outside walkable space and clear
 	# of the doorway and department signs below.
 	for side in [-1.0, 1.0]:
-		locations.append(Vector3(side * (ROOM_HALF_WIDTH - 0.28), 6.95, lerpf(FRONT_Z, back_z, 0.28)))
+		locations.append(Vector3(side * (ROOM_HALF_WIDTH - 0.28), 7.25, lerpf(FRONT_Z, back_z, 0.28)))
 		yaws.append(-side * PI * 0.5)
-		locations.append(Vector3(side * 17.0, 6.95, back_z + 0.28))
+		locations.append(Vector3(side * 17.0, 7.25, back_z + 0.28))
 		yaws.append(0.0)
 	for i in range(locations.size()):
 		if candidates.is_empty():
@@ -1349,14 +1430,12 @@ func _build_featured_posters(back_z: float) -> void:
 		var yaw := yaws[i]
 		var front := i < 4
 		var outward := Basis(Vector3.UP, yaw).z
-		var size := Vector2(2.2, 3.3) if front else Vector2(1.24, 1.62)
+		var size := Vector2(2.2, 3.3) if front else Vector2(1.02, 1.30)
 		var frame := _box(Vector3(size.x + 0.4, size.y + 0.4, 0.12), location, Color("efbd56"))
 		frame.rotation.y = yaw
 		var mesh := QuadMesh.new()
 		mesh.size = size
-		var material := StandardMaterial3D.new()
-		material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		material.albedo_color = Color("244a80")
+		var material := _wall_poster_material()
 		var poster := MeshInstance3D.new()
 		poster.mesh = mesh
 		poster.material_override = material
@@ -1440,7 +1519,7 @@ func _queue_feature_slots(slots: Array, titles: Array, queued: Array[String]) ->
 		var path := str(item.get("thumb", ""))
 		if path.is_empty():
 			continue
-		if path == str(slot["item"].get("thumb", "")) and slot["material"].albedo_texture != null:
+		if path == str(slot["item"].get("thumb", "")) and slot["material"].albedo_texture != null and slot["material"].albedo_texture != NEIGHBORHOOD_POSTER:
 			continue
 		slot["pending"] = item
 		if not queued.has(path):
@@ -1650,38 +1729,6 @@ func _build_lobby_highlight() -> void:
 		bar.mesh = mesh
 		lobby_highlight.add_child(bar)
 	lobby_highlight.hide()
-
-# Department colors are accents, not replacements for the readable text signs.
-func _department_accent(title: String) -> Color:
-	var type := title.to_upper()
-	if "COMEDY" in type or "FAMILY" in type:
-		return Color("7cc4b0")
-	if "HORROR" in type or "THRILLER" in type:
-		return Color("cd8583")
-	if "SCI" in type or "FANTASY" in type:
-		return Color("a4a7e3")
-	if "DRAMA" in type or "ROMANCE" in type:
-		return Color("d7a589")
-	if "TV" in type or "ANIMATION" in type:
-		return Color("7cb6d9")
-	return RetroTheme.GOLD
-
-func _tapered_endcap() -> ArrayMesh:
-	# A prism, narrow at the crown and wide at the foot. Same physical rack
-	# bounds as before; no change to collision, cover slots or selection.
-	var v := PackedVector3Array([
-		Vector3(-0.11, 0, -1.36), Vector3(-0.11, 0, 1.36),
-		Vector3(-0.11, 4.90, 0.76), Vector3(-0.11, 4.90, -0.76),
-		Vector3(0.11, 0, -1.36), Vector3(0.11, 0, 1.36),
-		Vector3(0.11, 4.90, 0.76), Vector3(0.11, 4.90, -0.76)])
-	var faces := [[0, 3, 2, 1], [4, 5, 6, 7], [0, 1, 5, 4], [3, 7, 6, 2], [0, 4, 7, 3], [1, 2, 6, 5]]
-	var builder := SurfaceTool.new()
-	builder.begin(Mesh.PRIMITIVE_TRIANGLES)
-	for face in faces:
-		for index in [face[0], face[1], face[2], face[0], face[2], face[3]]:
-			builder.add_vertex(v[index])
-	builder.generate_normals()
-	return builder.commit()
 
 func set_banner_text(text: String) -> void:
 	rental_banner_text = BannerSettings.sanitize_banner(text)

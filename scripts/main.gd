@@ -965,18 +965,10 @@ func _test_visual_polish() -> void:
 	if full_store.rack_count > 0:
 		var shadows: MultiMeshInstance3D = full_store.geometry.find_child("BakedRackContactShadows", true, false)
 		assert(is_instance_valid(shadows) and shadows.multimesh.instance_count == full_store.rack_count, "Rack contact shadows are not batched")
-	var taper: ArrayMesh = full_store._tapered_endcap()
-	var vertices: PackedVector3Array = taper.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
-	var bottom := 0.0
-	var top := 0.0
-	for vertex in vertices:
-		if vertex.y < 0.1:
-			bottom = maxf(bottom, absf(vertex.z))
-		elif vertex.y > 4.8:
-			top = maxf(top, absf(vertex.z))
-	assert(bottom > top and top > 0.0, "Rack end panel is not A-shaped")
+	if full_store.rack_count > 0:
+		var endcaps: MultiMeshInstance3D = full_store.geometry.find_child("NeighborhoodEndcaps", true, false)
+		assert(is_instance_valid(endcaps) and endcaps.multimesh.instance_count == full_store.rack_count * 2, "Each full rack end should use the shared neighborhood finish")
 	assert(full_store.cases[0].mesh == full_store.cases[1].mesh and full_store.covers[0].mesh == full_store.covers[1].mesh, "Case meshes are not shared")
-	assert(full_store._department_accent("ACTION") != full_store._department_accent("COMEDY"), "Department accents not distinguishable")
 	assert(not diagnostics.visible and diagnostics_button.text == "Show diagnostics", "Landing screen should be clean by default")
 	_toggle_diagnostics()
 	assert(diagnostics.visible and diagnostics_button.text == "Hide diagnostics", "Diagnostics became inaccessible")
