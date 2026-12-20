@@ -31,10 +31,16 @@ def manifest_issues(root):
         entry = launchers[0]
         if not any({VR, LAUNCHER} <= tags for tags in categories(entry)):
             issues.append("MAIN, LAUNCHER and the VR category must share one intent filter")
-        for prop, expected in {"exported": "true", "enabled": "true", "launchMode": "singleTask",
-                               "screenOrientation": "landscape", "resizeableActivity": "false"}.items():
-            if entry.get(NS + prop, "true" if prop == "enabled" else "") != expected:
-                issues.append(f"QuestActivity {prop} must be {expected}")
+        # apkanalyzer emits decimal integers for compiled enum attributes.
+        # Verify both representations without accepting any other enum value.
+        for prop, expected in {
+            "exported": {"true"}, "enabled": {"true"},
+            "launchMode": {"singleTask", "2"}, "screenOrientation": {"landscape", "0"},
+            "resizeableActivity": {"false"},
+        }.items():
+            actual = entry.get(NS + prop, "true" if prop == "enabled" else "")
+            if actual not in expected:
+                issues.append(f"QuestActivity {prop} has unexpected value {actual!r}")
     if any("android.intent.category.HOME" in c for node in components for c in categories(node)):
         issues.append("Retro Rental must not register as a system HOME launcher")
     features = {node.get(NS + "name"): node for node in root.findall("uses-feature")}
