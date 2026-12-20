@@ -163,6 +163,7 @@ jobs:
           grep -Fq "package: name='com.svenblitz.retrorental.quest'" build/preview-info.txt || diagnose "Expected isolated Quest package ID"
           grep -Fq "application-label:'Retro Rental Quest Preview'" build/preview-info.txt || diagnose "Expected Retro Rental Quest Preview app label"
           grep -Eq "^native-code:[[:space:]]+'arm64-v8a'[[:space:]]*$" build/preview-info.txt || diagnose "Expected arm64 only"
+          grep -Eq "^launchable-activity: name='[^']*\\.RetroRentalQuestLauncher'" build/preview-info.txt || diagnose "Missing Retro Rental Quest launchable activity"
           grep -Fq 'com.oculus.intent.category.VR' build/preview-manifest.txt || diagnose "Missing Quest launcher category"
           grep -Fq 'org.godotengine.plugin.v2.RetroRentalVault' build/preview-manifest.txt || diagnose "Missing Android playback plugin"
           grep -Fq 'android.hardware.vr.headtracking' build/preview-manifest.txt || diagnose "Missing Quest headtracking feature"
