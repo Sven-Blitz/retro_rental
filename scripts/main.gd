@@ -842,13 +842,31 @@ func _test_fire_tv_all_shelf_covers() -> void:
 	var far_path := str(full_store.bays[far_key / full_store.SLOTS_PER_BAY]["items"][far_key % full_store.SLOTS_PER_BAY]["thumb"])
 	assert(full_queue.any(func(request): return request["key"] == far_key), "Distant cover was not queued at the entrance")
 	var first_path := str(full_queue[0]["path"])
-	assert(_take_full_poster_request()["path"] == first_path, "Fire Stick must dispatch without proximity sorting")
+	var first_request := _take_full_poster_request()
+	assert(first_request["path"] == first_path, "Fire Stick must dispatch without proximity sorting")
 	while not full_queue.is_empty():
 		var request := _take_full_poster_request()
 		assert(not request.is_empty(), "Cover was dropped before dispatch")
 		if request["path"] == far_path:
 			full_store.set_cover(far_key, Image.create(32, 48, false, Image.FORMAT_RGB8))
 	assert(full_store.camera.position == entrance and full_store.shared_cover_textures.has(far_path))
+	# Opening the store must not turn off retries for its queued shelf covers.
+	_ensure_full_workers()
+	var missed := first_request.duplicate(true)
+	missed["id"] = 8675309
+	full_worker_jobs[0] = missed
+	full_workers[0].last_poster_failure = plex._poster_http_failure(HTTPRequest.RESULT_TIMEOUT, 0)
+	_full_worker_failed(8675309, 0)
+	assert(retry_queue.size() == 1, "An in-store cover timeout was silently dropped")
+	full_store.request_missing_covers()
+	assert(not full_queue.any(func(entry): return entry["path"] == first_path),
+		"Resuming the store bypassed the pending retry")
+	var retry := _take_ready_retry(Time.get_ticks_msec() + POSTER_RETRY_DELAYS_MS[0])
+	assert(retry.get("keys") == first_request["keys"] and retry.get("attempt") == 1)
+	retry["id"] = 8675310
+	full_worker_jobs[0] = retry
+	_full_worker_ready(8675310, Image.create(32, 48, false, Image.FORMAT_RGB8), 0)
+	assert(full_store.shared_cover_textures.has(first_path) and full_store.camera.position == entrance)
 	_close_plex()
 	fire_tv_stick = false
 	print("RETRO_RENTAL_FIRE_TV_ALL_COVERS_OK")
@@ -1724,6 +1742,9 @@ func _update_diagnostics() -> void:
 		diagnostics.text += " | Resume lookup: " + ("Ready" if _native_has_method(bridge, &"previewResume") else "Unavailable")
 	if fire_tv_stick:
 		diagnostics.text += "\nFire TV Stick: all shelf covers load in the background"
+		if full_store_session and load_phase.is_empty():
+			diagnostics.text += "\nArtwork: %d shelf slots queued | %d active | %d retrying | %d unavailable" % [
+				full_queue.size(), _full_active_count(), retry_queue.size(), preload_failed.size()]
 	if not last_artwork_summary.is_empty():
 		diagnostics.text += "\n" + last_artwork_summary
 
@@ -2141,14 +2162,14 @@ func _tick_catalog_sync() -> void:
 	var in_store: bool = full_store_session and full_store.active and full_store.interaction_enabled and not plex_panel.visible and load_phase.is_empty() and not main_canvas.visible
 	if full_store_session and app_in_foreground and not plex.server_url.is_empty() and not offline_probe_busy and not ("--smoke-test" in OS.get_cmdline_user_args()) and Time.get_ticks_msec() >= offline_probe_at:
 		_check_store_connection()
-	plex.background_inventory_paused = plex.offline or not in_store or (fire_tv_stick and (not full_queue.is_empty() or _full_active_count() > 0))
+	plex.background_inventory_paused = plex.offline or not in_store or (fire_tv_stick and (not full_queue.is_empty() or not retry_queue.is_empty() or _full_active_count() > 0))
 	if catalog_libraries.is_empty() or not in_store or plex.offline:
 		return
 	var now := Time.get_ticks_msec()
 	if feature_rotate_at > 0 and now >= feature_rotate_at:
 		feature_rotate_at = now + FEATURE_ROTATE_MS
 		_refresh_feature_artwork()
-	if not catalog_sync_busy and catalog_sync_at > 0 and now >= catalog_sync_at and _full_active_count() == 0 and full_queue.is_empty() and full_background.is_empty():
+	if not catalog_sync_busy and catalog_sync_at > 0 and now >= catalog_sync_at and _full_active_count() == 0 and full_queue.is_empty() and full_background.is_empty() and retry_queue.is_empty():
 		catalog_sync_busy = true
 		catalog_sync_at = now + CATALOG_SYNC_MS
 		plex.load_store_inventory(catalog_libraries, true)
@@ -2846,6 +2867,11 @@ func _full_cover_requested(key: int, item: Dictionary) -> void:
 					if not request["keys"].has(key):
 						request["keys"].append(key)
 					return
+			for request in retry_queue:
+				if request["path"] == path:
+					if not request["keys"].has(key):
+						request["keys"].append(key)
+					return
 			for request in full_queue:
 				if request["key"] == key and request["path"] == path:
 					return
@@ -3088,6 +3114,9 @@ func _full_next_poster() -> void:
 		full_worker_jobs[i] = request
 		full_workers[i].load_poster(str(request["path"]), poster_request_id)
 
+func _is_fire_tv_background_cover(request: Dictionary) -> bool:
+	return fire_tv_stick and full_store_session and load_phase.is_empty() and not request["keys"].is_empty()
+
 func _full_worker_ready(request_id: int, image: Image, index: int) -> void:
 	if index < 0 or index >= full_worker_jobs.size():
 		return
@@ -3099,8 +3128,10 @@ func _full_worker_ready(request_id: int, image: Image, index: int) -> void:
 		full_store.set_feature_cover(str(request["path"]), image)
 		for key in request["keys"]:
 			full_store.set_cover(key, image)
-	if load_phase in ["artwork", "display"] and int(request.get("attempt", 0)) > 0:
+	if (load_phase in ["artwork", "display"] or _is_fire_tv_background_cover(request)) and int(request.get("attempt", 0)) > 0:
 		retry_recovered += 1
+	if _is_fire_tv_background_cover(request):
+		preload_failed.erase(str(request["path"]))
 	if load_phase == "artwork":
 		if not full_workers[index].last_poster_from_cache:
 			_record_network_success(Time.get_ticks_msec())
@@ -3118,7 +3149,7 @@ func _full_worker_failed(request_id: int, index: int) -> void:
 	if request.is_empty() or int(request["id"]) != request_id:
 		return
 	full_worker_jobs[index] = {}
-	if load_phase in ["artwork", "display"]:
+	if load_phase in ["artwork", "display"] or (_is_fire_tv_background_cover(request) and not plex.offline):
 		_handle_artwork_failure(request, full_workers[index].last_poster_failure, Time.get_ticks_msec())
 	_schedule_full_pump()
 
