@@ -20,8 +20,9 @@ func _ready() -> void:
 	var rows := VBoxContainer.new()
 	rows.add_theme_constant_override("separation", 13)
 	card.add_child(rows)
+	rows.add_child(RetroTheme.logo(66))
 	var title := Label.new()
-	title.text = "Welcome to Retro Rental"
+	title.text = "Welcome to Retro Rentals"
 	title.add_theme_font_size_override("font_size", 35)
 	RetroTheme.ink(title, "font_color", RetroTheme.GOLD)
 	rows.add_child(title)

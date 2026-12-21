@@ -14,3 +14,7 @@ The four entrance graphics are original vector layouts. Their fixed lettering is
 outlined from [Oswald](https://fonts.google.com/specimen/Oswald) and
 [Caveat](https://fonts.google.com/specimen/Caveat), both SIL Open Font License
 typefaces. No additional font files or third-party graphics are shipped.
+
+The Retro Rentals ticket logo and launcher icon are original artwork. The logo
+uses lettering outlined from Oswald and DM Mono (SIL Open Font License); no
+font files are bundled for the logo.

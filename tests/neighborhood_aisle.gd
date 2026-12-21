@@ -84,6 +84,18 @@ func _check() -> void:
 		{"title": "Singles", "kind": "genre", "items": fixtures.slice(741, 742)},
 		{"title": "Double Feature", "kind": "collection", "items": fixtures.slice(742)},
 	])
+	var ticket := preload("res://assets/retro_rentals_ticket.png")
+	var ticket_image := ticket.get_image()
+	assert(ticket_image.get_pixel(2, ticket_image.get_height() / 2).a == 0.0, "The ticket notch must be transparent")
+	for id in ["Entrance", "Checkout", "Overhead", "CustomBannerBadge", "search_front", "search_back", "continue_front", "continue_back"]:
+		var logo: MeshInstance3D = store.geometry.get_node("TicketLogo_" + id)
+		assert(logo.mesh.material.albedo_texture == ticket)
+		assert(is_equal_approx(logo.mesh.size.x / logo.mesh.size.y, 2.5), "The ticket logo must not stretch")
+	assert(store.rental_banner_ticket.visible and not store.rental_banner.visible)
+	store.set_banner_text("Shawn's Video Store")
+	assert(not store.rental_banner_ticket.visible and store.rental_banner_badge.visible and store.rental_banner.visible)
+	store.set_banner_text("")
+	assert(store.rental_banner_ticket.visible and not store.rental_banner_badge.visible)
 	assert(store.compact_centers.size() == 1, "The small collection should stay in a wire rack")
 	assert(store.pool_keys.size() == fixtures.size(), "The remodel must preserve every cover")
 	assert(store.rack_count > 3)

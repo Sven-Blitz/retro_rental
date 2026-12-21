@@ -909,7 +909,7 @@ func _test_device_settings() -> void:
 
 func _test_server_banner() -> void:
 	var banner: Label3D = full_store.geometry.get_node("ServerRentalsBanner")
-	assert(banner.text == "Retro Rentals" and not banner.double_sided, "The default banner must not depend on Plex")
+	assert(banner.text == "Retro Rentals" and not banner.double_sided and not banner.visible, "The default banner uses the logo, not server text")
 	var reverse: Label3D
 	for detail in full_store.geometry.get_children():
 		if detail is Label3D and detail.text.contains("CHECKOUT"):
@@ -918,7 +918,7 @@ func _test_server_banner() -> void:
 	var original_reverse := reverse.text
 	var geometry_count: int = full_store.geometry.get_child_count()
 	full_store.set_banner_text("  Shawn's Video Store  ")
-	assert(banner.text == "Shawn's Video Store" and full_store.geometry.get_child_count() == geometry_count, "Custom full text must update the banner in place")
+	assert(banner.text == "Shawn's Video Store" and banner.visible and full_store.geometry.get_child_count() == geometry_count, "Custom full text must update the banner in place")
 	full_store.set_banner_text("W".repeat(80) + "\nB")
 	assert(banner.scale.x < 1.0 and banner.text.length() == DeviceSettings.BANNER_LIMIT, "Long custom text must fit on one line")
 	full_store.set_banner_text("\t\n " + String.chr(8238))
@@ -1294,12 +1294,11 @@ func _build_scene() -> void:
 	_box(Vector3(18.4, 0.09, 0.53), Vector3(4.6, 5.95, -0.75), RetroTheme.GOLD, true)
 	_box(Vector3(18.4, 0.09, 0.53), Vector3(4.6, 4.13, -0.75), RetroTheme.GOLD, true)
 	_box(Vector3(18.6, 0.25, 1.2), Vector3(4.6, 4.02, -0.88), Color("101d32"))
-	_menu_sign("RETRO RENTAL", Vector3(4.6, 5.14, -0.72), 100, 0.011, RetroTheme.CREAM)
-	# Single storefront fascia logo with no fake third-party brand marks.
 	var logo := Sprite3D.new()
-	logo.texture = preload("res://assets/retro_rental.svg")
-	logo.pixel_size = 0.0023
-	logo.position = Vector3(0.15, 5.12, -0.70)
+	logo.name = "StorefrontTicketLogo"
+	logo.texture = RetroTheme.TICKET_LOGO
+	logo.pixel_size = 1.48 / float(logo.texture.get_height())
+	logo.position = Vector3(4.6, 5.12, -0.70)
 	logo.shaded = false
 	add_child(logo)
 	for center in [-1.3, 10.5]:
@@ -1387,15 +1386,8 @@ func _build_interface() -> void:
 	layout.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	layout.add_theme_constant_override("separation", 10)
 	row.add_child(layout)
-	var brand := HBoxContainer.new()
-	brand.add_theme_constant_override("separation", 16)
-	brand.add_child(RetroTheme.logo(82))
-	var heading := Label.new()
-	heading.text = "RETRO\nRENTAL"
-	heading.add_theme_color_override("font_color", RetroTheme.CREAM)
-	heading.add_theme_font_size_override("font_size", 34)
-	heading.add_theme_constant_override("line_spacing", -4)
-	brand.add_child(heading)
+	var brand := RetroTheme.logo(100)
+	brand.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	layout.add_child(brand)
 	status = Label.new()
 	status.text = "Connect your media library to enter the store."
