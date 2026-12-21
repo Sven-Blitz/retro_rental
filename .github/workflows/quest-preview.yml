@@ -119,6 +119,7 @@ jobs:
         run: |
           set -euo pipefail
           timeout 60 godot --headless --path . --script res://quest/smoke.gd 2>&1 | tee build/quest-smoke.log
+          timeout 60 godot --headless --path . --script res://tests/neighborhood_aisle.gd 2>&1 | tee build/neighborhood-aisle.log
           grep -q RETRO_RENTAL_QUEST_SMOKE_OK build/quest-smoke.log
           if grep -E 'SCRIPT ERROR:|Parse Error:|ERROR:' build/quest-smoke.log; then exit 1; fi
           godot --headless --path . --script res://quest/generate_actions.gd

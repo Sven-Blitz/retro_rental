@@ -1,6 +1,8 @@
-# Retro Rental
+# Retro Rentals
 
-Retro Rental turns your Plex libraries into a walkable video rental store inspired by the late ’80s and early ’90s. Browse shelves by genre or collection, pick up a case, and play something from your own library or a Plex server shared with you.
+<img src="assets/retro_rentals_ticket.png" width="480" alt="Retro Rentals, your neighborhood video store.">
+
+Your neighborhood video store. Walk the aisles of a 3D rental shop, browse your Plex movies and TV shows, and pick something to watch. Browse by genre or collection, pick up a DVD-style case, and play something from your own library or a Plex server shared with you. The store takes its cues from the late ’80s and early ’90s.
 
 It’s an independently built Android and Android TV app inspired by Halcyon’s walkable video store. Retro Rental connects directly to Plex using your account. It doesn’t use Halcyon code or art, and it doesn’t require a Halcyon server, a browser, or a separate Retro Rental server.
 
@@ -8,11 +10,12 @@ It’s an independently built Android and Android TV app inspired by Halcyon’s
 
 ## What you can do today
 
-- **Walk the store or browse a 2D directory.** Explore a checkerboard lobby, teal and burgundy signs, and shelves of DVD cases. Genres and collections with fewer than 15 titles use square wire racks with 18 slots across four sides and three rows. Unused slots stay empty. Use a TV remote, touch controls, or a gamepad.
+- **Walk the store or browse a 2D directory.** Explore a late-’80s and early-’90s neighborhood video store with warm wall lighting, woodgrain shelf ends, framed movie posters, and DVD-style cases. The movie posters on the walls and shelf ends rotate together without duplicates. Find a Movie and Continue Watching are at the tile edge and open from either side. Genres and collections with 1–8 titles share standard shelves, one labeled row per group. Groups with 9–14 titles use square wire racks with 18 slots across four sides and three rows; groups with 15 or more have dedicated shelves. Unused slots stay empty. Use a TV remote, touch controls, or a gamepad.
 - **Find a title and follow directions to its shelf.** Search from Find a Movie or the Checkout desk. Directions are available from those search results, not from individual title pages.
 - **Watch and pick up where you left off.** Open movie and TV-series details, browse seasons and episodes, use Continue Watching or your rental queue, and resume playback. The Android player supports compatible audio and subtitle tracks, including subtitle search through Plex when available. Title pages can play trailers when Plex provides them.
 - **Browse multiple Plex servers together.** Select one or more servers your Plex account can access to fill a single store. Plex is the only supported media source.
-- **Make the store yours.** Open Settings from the computer near Checkout. Customize the **Retro Rentals** banner, choose your menu colors, sharpen box fronts, or switch between **Genres and Collections** and **Just Genres** without restarting. The entrance overview explains the controls and points you to Checkout and Find a Movie. Look for Ashley’s Treats, the lobby’s popcorn and candy stand.
+- **Browse the last synced store offline.** After one successful online sync on this version, you can browse cached covers, title details, seasons and episodes, and edit your rental queue when Plex is unreachable. A small **Offline** badge shows when you’re browsing saved data. Playback and trailers still need Plex; movies aren’t downloaded.
+- **Make the store yours.** Open Settings from the computer near Checkout. Customize the **Retro Rentals** banner, choose your menu colors, sharpen box fronts, or switch between **Genres** (the default) and **Genres & Collections** under Store layout without restarting. Saved layout choices are kept when updating. The entrance overview explains the controls and points you to Checkout and Find a Movie. Look for Ashley’s Treats, the lobby’s popcorn and candy stand.
 
 ## Install and update
 
@@ -33,13 +36,11 @@ For updates, install the new APK **over** the existing Retro Rental installation
 
 **Phases 1–3: foundation shipped.** Plex sign-in and playback, the 3D store and 2D directory, remote navigation, shared-server browsing, title search and shelf guidance, and appearance controls are in the app. The app is available for direct download.
 
-**Phase 4: store refresh and TV performance.** The new store, Plex multi-server browsing, and in-store Settings are here. Library loading adapts to Plex response times, and repeat visits open from the saved catalog after signing in. The store rotates recent releases, new library additions, and Staff Picks on the featured displays and posters. Roku development is paused.
+**Phase 4: complete.** The neighborhood video store, Plex multi-server browsing, in-store Settings, and offline browsing of the last synced store are available on Android. Featured displays and posters rotate recent releases, new library additions, and Staff Picks. On supported Fire TV Sticks, the store queues shelf and rack covers in the background without waiting for you to walk up to them. The shelf texture defaults to 128 px on Fire TV and 192 px on other devices. Change it in **Settings → Graphics & performance**.
 
-1. Measure Plex reconnect, catalog loading, artwork and shelf preparation, and time to first usable input on the Shield. The goal is a cached start under 10 seconds, not a measured result.
-2. Validate saved-catalog startup and background sync on real devices. Cover art loads as needed; a refreshed shelf layout appears the next time you enter the store.
-3. On supported Fire TV Sticks, the store loads nearby box fronts first and brings in other aisles as you walk. Cover resolution is unchanged. Next, measure memory and tune device performance presets.
-4. Evaluate a lightweight **2.5D store** for lower-powered hardware. This would be a separate option from the existing 2D directory.
-5. Test cached and cold starts, large libraries, shared-server switches, and longer playback sessions on Shield, Fire TV, and Android phones before calling Phase 4 complete.
+**Latest branding update.** The blue-and-gold ticket-stub mark now appears on the Android launcher and throughout the store. You can still give the overhead banner your own name.
+
+**Maintenance and future ideas.** Startup, large-library performance, and playback checks continue as device maintenance. A separate lightweight 2.5D store and movie downloads are deferred. Plex remains the only supported media source. Roku and direct smart TV builds are not in active development.
 
 ## Feedback
 

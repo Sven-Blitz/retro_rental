@@ -338,13 +338,16 @@ func _refresh() -> void:
 		var value = draft[key]
 		var caption := ("On" if value else "Off") if value is bool else str(value).capitalize()
 		if key == "departments":
-			caption = "Just Genres" if value == "genres only" else "Genres and Collections"
+			caption = "Genres" if value == "genres only" else "Genres & Collections"
 		if key == "store_banner":
 			caption = str(value)
 		elif key == "timeout":
 			caption += " sec"
 		elif key == "cover_resolution":
-			caption += " px"
+			if value == DeviceSettings.AUTO_SHELF_RESOLUTION:
+				caption = "Device default (%d px)" % DeviceSettings.shelf_resolution(value)
+			else:
+				caption += " px"
 			if value == 140:
 				caption += " (slightly sharper)"
 		elif key == "cache_budget_mb":

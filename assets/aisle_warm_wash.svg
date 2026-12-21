@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="64" viewBox="0 0 256 64">
+  <defs><radialGradient id="wash" cx=".5" cy=".48" r=".49" gradientUnits="objectBoundingBox">
+    <stop offset="0" stop-color="#ffe5a9" stop-opacity=".86"/>
+    <stop offset=".67" stop-color="#e8b86b" stop-opacity=".45"/>
+    <stop offset="1" stop-color="#d99849" stop-opacity="0"/>
+  </radialGradient></defs>
+  <rect width="256" height="64" fill="url(#wash)"/>
+</svg>
