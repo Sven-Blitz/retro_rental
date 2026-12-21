@@ -1,6 +1,8 @@
-# Retro Rental
+# Retro Rentals
 
-Retro Rental turns your Plex libraries into a walkable video rental store inspired by the late ’80s and early ’90s. Browse shelves by genre or collection, pick up a case, and play something from your own library or a Plex server shared with you.
+<img src="assets/retro_rentals_ticket.png" width="480" alt="Retro Rentals, your neighborhood video store.">
+
+Your neighborhood video store. Walk the aisles of a 3D rental shop, browse your Plex movies and TV shows, and pick something to watch. Browse by genre or collection, pick up a DVD-style case, and play something from your own library or a Plex server shared with you. The store takes its cues from the late ’80s and early ’90s.
 
 It’s an independently built Android and Android TV app inspired by Halcyon’s walkable video store. Retro Rental connects directly to Plex using your account. It doesn’t use Halcyon code or art, and it doesn’t require a Halcyon server, a browser, or a separate Retro Rental server.
 
@@ -35,6 +37,8 @@ For updates, install the new APK **over** the existing Retro Rental installation
 **Phases 1–3: foundation shipped.** Plex sign-in and playback, the 3D store and 2D directory, remote navigation, shared-server browsing, title search and shelf guidance, and appearance controls are in the app. The app is available for direct download.
 
 **Phase 4: complete.** The neighborhood video store, Plex multi-server browsing, in-store Settings, and offline browsing of the last synced store are available on Android. Featured displays and posters rotate recent releases, new library additions, and Staff Picks. On supported Fire TV Sticks, the store queues shelf and rack covers in the background without waiting for you to walk up to them. The shelf texture defaults to 128 px on Fire TV and 192 px on other devices. Change it in **Settings → Graphics & performance**.
+
+**Latest branding update.** The blue-and-gold ticket-stub mark now appears on the Android launcher and throughout the store. You can still give the overhead banner your own name.
 
 **Maintenance and future ideas.** Startup, large-library performance, and playback checks continue as device maintenance. A separate lightweight 2.5D store and movie downloads are deferred. Plex remains the only supported media source. Roku and direct smart TV builds are not in active development.
 

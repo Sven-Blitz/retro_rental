@@ -9,7 +9,6 @@ const ERA_MINT := Color("8bd3bf")
 const ERA_ROSE := Color("e99eb0")
 const ERA_CREAM := Color("f6e4c9")
 const ERA_GOLD := Color("f3c88a")
-const VIDEO_STORE_ART = preload("res://assets/video_store_1991.svg")
 const LOBBY_GRAPHICS = [
 	preload("res://assets/entrance_neighborhood.svg"),
 	preload("res://assets/entrance_video_club.svg"),
@@ -92,6 +91,8 @@ var info_panel: PanelContainer
 var diagnostics_label: Label
 var geometry: Node3D
 var rental_banner: Label3D
+var rental_banner_ticket: MeshInstance3D
+var rental_banner_badge: MeshInstance3D
 var rental_banner_text := BannerSettings.DEFAULT_BANNER
 var lobby_displays: Array[Dictionary] = []
 var lobby_highlight: Node3D
@@ -338,6 +339,8 @@ func show_catalog(sections: Array, reuse_cover_textures: bool = false) -> void:
 	checkout_count_labels.clear()
 	lobby_highlight = null
 	rental_banner = null
+	rental_banner_ticket = null
+	rental_banner_badge = null
 	for child in geometry.get_children():
 		geometry.remove_child(child)
 		child.queue_free()
@@ -458,7 +461,7 @@ func show_catalog(sections: Array, reuse_cover_textures: bool = false) -> void:
 	_box(Vector3(40, 4.5, 0.2), Vector3(-24, 2.25, FRONT_Z), Color("eee4d1"))
 	_box(Vector3(40, 4.5, 0.2), Vector3(24, 2.25, FRONT_Z), Color("eee4d1"))
 	_box(Vector3(8, 3.7, 0.2), Vector3(0, 6.35, FRONT_Z), ERA_PLUM)
-	_store_sign("RETRO RENTAL", Vector3(0, 6.4, FRONT_Z - 0.16), PI, 64)
+	_ticket_sign("Entrance", Vector3(0, 6.4, FRONT_Z - 0.16), PI, 5.9)
 	_store_sign("MOVIE COLLECTION", Vector3(0, 7.65, back_z + 0.35), 0.0, 56)
 	# Plum runner and vintage checkout fixtures.
 	for side in [-1.0, 1.0]:
@@ -470,13 +473,7 @@ func show_catalog(sections: Array, reuse_cover_textures: bool = false) -> void:
 	_box(Vector3(0.8, 0.15, 0.65), Vector3(18, 2.2, 12), Color("30343b"))
 	_box(Vector3(0.72, 0.62, 0.48), Vector3(18, 2.55, 12), Color("30343b"))
 	_box(Vector3(0.57, 0.44, 0.025), Vector3(18, 2.55, 12.25), Color("244a80"), true)
-	var emblem := Sprite3D.new()
-	emblem.texture = preload("res://assets/retro_rental.svg")
-	emblem.pixel_size = 0.004
-	emblem.position = Vector3(19, 0.95, 10.72)
-	emblem.scale = Vector3(0.65, 0.65, 0.65)
-	emblem.rotation.y = PI
-	geometry.add_child(emblem)
+	_ticket_sign("Checkout", Vector3(19, 0.95, 10.72), PI, 2.15)
 	_build_store_finish(back_z, depth, center_z)
 	_add_contact_shadows()
 	_add_lobby_details()
@@ -1194,15 +1191,11 @@ func _lobby_graphic(center: Vector3, yaw: float, size: Vector2, style: int) -> v
 	var panel := _neighborhood_quad(LOBBY_GRAPHICS[style], size, center + outward * 0.105, yaw)
 	panel.name = "RetroLobbyGraphic_%d" % style
 
-func _video_store_mural(location: Vector3, yaw: float, pixel_size: float) -> void:
-	var mural := Sprite3D.new()
-	mural.name = "VideoStore1991Mural_%d_%d" % [roundi(location.x * 10.0), roundi(location.z * 10.0)]
-	mural.texture = VIDEO_STORE_ART
-	mural.pixel_size = pixel_size
-	mural.position = location
-	mural.rotation.y = yaw
-	mural.shaded = false
-	geometry.add_child(mural)
+func _ticket_sign(id: String, location: Vector3, yaw: float, width: float) -> MeshInstance3D:
+	var ratio := float(RetroTheme.TICKET_LOGO.get_height()) / RetroTheme.TICKET_LOGO.get_width()
+	var sign := _neighborhood_quad(RetroTheme.TICKET_LOGO, Vector2(width, width * ratio), location, yaw)
+	sign.name = "TicketLogo_" + id
+	return sign
 
 func _add_neighborhood_wall_finish(back_z: float, depth: float, center_z: float) -> void:
 	# Three shared warm textures evoke cove lighting; there is no extra light.
@@ -1476,7 +1469,7 @@ func _add_retail_finishes() -> void:
 	_box(Vector3(6.4, 0.12, 0.14), Vector3(19, 1.9, 10.79), Color("efbd56"))
 	_box(Vector3(0.9, 0.12, 0.65), Vector3(17.1, 2.2, 12.0), Color("30343b"))
 	_box(Vector3(0.72, 0.08, 0.42), Vector3(17.1, 2.3, 12.0), Color("bcb6a7"))
-	_store_sign("WELCOME TO RETRO RENTAL", Vector3(0, 5.35, FRONT_Z - 0.18), PI, 36)
+	_store_sign("WELCOME IN", Vector3(0, 4.91, FRONT_Z - 0.18), PI, 27)
 
 var featured_materials: Dictionary = {}
 var featured_posters: Array[Dictionary] = []
@@ -1906,6 +1899,10 @@ func _update_rental_banner() -> void:
 	if not is_instance_valid(rental_banner):
 		return
 	rental_banner.text = rental_banner_text
+	var use_ticket := rental_banner_text == BannerSettings.DEFAULT_BANNER
+	rental_banner.visible = not use_ticket
+	rental_banner_ticket.visible = use_ticket
+	rental_banner_badge.visible = not use_ticket
 	var sign_font: Font = rental_banner.font if rental_banner.font != null else ThemeDB.fallback_font
 	var width := sign_font.get_string_size(rental_banner.text, HORIZONTAL_ALIGNMENT_LEFT, -1, rental_banner.font_size).x
 	width = (width + 2.0 * rental_banner.outline_size) * rental_banner.pixel_size
@@ -1918,7 +1915,8 @@ func _add_wayfinding() -> void:
 	header.name = "VideoStore1991Marquee"
 	for side in [-1.0, 1.0]:
 		_box(Vector3(16.85, 0.075, 0.32), banner_center + Vector3(0, float(side) * 0.58, 0), ERA_MINT if side > 0 else ERA_ROSE, true)
-	_video_store_mural(banner_center + Vector3(-7.45, 0, 0.14), 0.0, 0.0038)
+	rental_banner_ticket = _ticket_sign("Overhead", banner_center + Vector3(0, 0, 0.16), 0.0, 2.50)
+	rental_banner_badge = _ticket_sign("CustomBannerBadge", banner_center + Vector3(-7.42, 0, 0.16), 0.0, 1.65)
 	rental_banner = _store_sign("", banner_center + Vector3(0, 0.04, 0.17), 0, 48, 4)
 	rental_banner.name = "ServerRentalsBanner"
 	_update_rental_banner()
@@ -2092,7 +2090,7 @@ func _build_kiosk(x: float, title: String, subtitle: String, station: String) ->
 		_box(Vector3(1.76, 1.28, 0.045), pos + Vector3(0, 2.85, side * 0.38), Color("102e25"), true)
 		for i in range(8):
 			_box(Vector3(1.67, 0.018, 0.012), pos + Vector3(0, 2.30 + i * 0.155, side * 0.42), Color("234b35"), true)
-		_store_sign("RETRO RENTAL", pos + Vector3(0, 3.22, side * 0.45), yaw, 15, 2)
+		_ticket_sign(station + ("_front" if side > 0.0 else "_back"), pos + Vector3(0, 3.23, side * 0.45), yaw, 0.98)
 		_store_sign("SELECT", pos + Vector3(0, 2.83, side * 0.45), yaw, 22, 3)
 		_store_sign(subtitle.to_upper(), pos + Vector3(0, 2.51, side * 0.45), yaw, 10, 2)
 		interactive_stations.append({"station": station, "title": title, "position": pos + Vector3(0, 2.58, side * 0.45), "side": side, "half": Vector2(1.1, 1.62)})

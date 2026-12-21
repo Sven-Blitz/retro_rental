@@ -150,10 +150,12 @@ static func progress(bar: ProgressBar) -> void:
 	ink(bar, "font_outline_color", NAVY)
 	bar.add_theme_constant_override("outline_size", 5)
 
-static func logo(side: float) -> TextureRect:
+const TICKET_LOGO = preload("res://assets/retro_rentals_ticket.png")
+
+static func logo(height: float) -> TextureRect:
 	var icon := TextureRect.new()
-	icon.texture = preload("res://assets/retro_rental.svg")
-	icon.custom_minimum_size = Vector2(side, side)
+	icon.texture = TICKET_LOGO
+	icon.custom_minimum_size = Vector2(height * float(TICKET_LOGO.get_width()) / TICKET_LOGO.get_height(), height)
 	icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	icon.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
