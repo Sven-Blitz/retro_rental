@@ -51,7 +51,10 @@ const RACK_Z := 12.0
 const RACK_COLUMNS := 5
 const ROOM_HALF_WIDTH := 44.0
 const FRONT_Z := 19.0
-const RENTAL_BANNER_TEXT_WIDTH := 12.9
+const RENTAL_BANNER_TICKET_X := 6.83
+const RENTAL_BANNER_TICKET_WIDTH := 2.4
+const RENTAL_BANNER_TICKET_GAP := 0.34
+const RENTAL_BANNER_TEXT_WIDTH := 2.0 * (RENTAL_BANNER_TICKET_X - RENTAL_BANNER_TICKET_WIDTH * 0.5 - RENTAL_BANNER_TICKET_GAP)
 const RACK_START_Z := -4.0
 # Keep an open center path but flank both perimeter aisles a bit more closely.
 const PERIMETER_RACK_X := 33.15
@@ -91,8 +94,6 @@ var info_panel: PanelContainer
 var diagnostics_label: Label
 var geometry: Node3D
 var rental_banner: Label3D
-var rental_banner_ticket: MeshInstance3D
-var rental_banner_badge: MeshInstance3D
 var rental_banner_text := BannerSettings.DEFAULT_BANNER
 var lobby_displays: Array[Dictionary] = []
 var lobby_highlight: Node3D
@@ -339,8 +340,6 @@ func show_catalog(sections: Array, reuse_cover_textures: bool = false) -> void:
 	checkout_count_labels.clear()
 	lobby_highlight = null
 	rental_banner = null
-	rental_banner_ticket = null
-	rental_banner_badge = null
 	for child in geometry.get_children():
 		geometry.remove_child(child)
 		child.queue_free()
@@ -1899,10 +1898,6 @@ func _update_rental_banner() -> void:
 	if not is_instance_valid(rental_banner):
 		return
 	rental_banner.text = rental_banner_text
-	var use_ticket := rental_banner_text == BannerSettings.DEFAULT_BANNER
-	rental_banner.visible = not use_ticket
-	rental_banner_ticket.visible = use_ticket
-	rental_banner_badge.visible = not use_ticket
 	var sign_font: Font = rental_banner.font if rental_banner.font != null else ThemeDB.fallback_font
 	var width := sign_font.get_string_size(rental_banner.text, HORIZONTAL_ALIGNMENT_LEFT, -1, rental_banner.font_size).x
 	width = (width + 2.0 * rental_banner.outline_size) * rental_banner.pixel_size
@@ -1915,9 +1910,9 @@ func _add_wayfinding() -> void:
 	header.name = "VideoStore1991Marquee"
 	for side in [-1.0, 1.0]:
 		_box(Vector3(16.85, 0.075, 0.32), banner_center + Vector3(0, float(side) * 0.58, 0), ERA_MINT if side > 0 else ERA_ROSE, true)
-	rental_banner_ticket = _ticket_sign("Overhead", banner_center + Vector3(0, 0, 0.16), 0.0, 2.50)
-	rental_banner_badge = _ticket_sign("CustomBannerBadge", banner_center + Vector3(-7.42, 0, 0.16), 0.0, 1.65)
-	rental_banner = _store_sign("", banner_center + Vector3(0, 0.04, 0.17), 0, 48, 4)
+	_ticket_sign("OverheadLeft", banner_center + Vector3(-RENTAL_BANNER_TICKET_X, 0, 0.16), 0.0, RENTAL_BANNER_TICKET_WIDTH)
+	_ticket_sign("OverheadRight", banner_center + Vector3(RENTAL_BANNER_TICKET_X, 0, 0.16), 0.0, RENTAL_BANNER_TICKET_WIDTH)
+	rental_banner = _store_sign("", banner_center + Vector3(0, 0, 0.17), 0, 62, 4)
 	rental_banner.name = "ServerRentalsBanner"
 	_update_rental_banner()
 	_store_sign("←  CHECKOUT     •     FEATURED  →", banner_center - Vector3(0, 0, 0.17), PI, 32)

@@ -87,15 +87,23 @@ func _check() -> void:
 	var ticket := preload("res://assets/retro_rentals_ticket.png")
 	var ticket_image := ticket.get_image()
 	assert(ticket_image.get_pixel(2, ticket_image.get_height() / 2).a == 0.0, "The ticket notch must be transparent")
-	for id in ["Entrance", "Checkout", "Overhead", "CustomBannerBadge", "search_front", "search_back", "continue_front", "continue_back"]:
+	for id in ["Entrance", "Checkout", "OverheadLeft", "OverheadRight", "search_front", "search_back", "continue_front", "continue_back"]:
 		var logo: MeshInstance3D = store.geometry.get_node("TicketLogo_" + id)
 		assert(logo.mesh.material.albedo_texture == ticket)
 		assert(is_equal_approx(logo.mesh.size.x / logo.mesh.size.y, 2.5), "The ticket logo must not stretch")
-	assert(store.rental_banner_ticket.visible and not store.rental_banner.visible)
-	store.set_banner_text("Shawn's Video Store")
-	assert(not store.rental_banner_ticket.visible and store.rental_banner_badge.visible and store.rental_banner.visible)
-	store.set_banner_text("")
-	assert(store.rental_banner_ticket.visible and not store.rental_banner_badge.visible)
+	var left_logo: MeshInstance3D = store.geometry.get_node("TicketLogo_OverheadLeft")
+	var right_logo: MeshInstance3D = store.geometry.get_node("TicketLogo_OverheadRight")
+	var banner: Label3D = store.rental_banner
+	assert(left_logo.position.x < banner.position.x and right_logo.position.x > banner.position.x)
+	assert(is_equal_approx((left_logo.position.x + right_logo.position.x) * 0.5, banner.position.x))
+	assert(is_equal_approx(left_logo.position.y, banner.position.y) and is_equal_approx(right_logo.position.y, banner.position.y))
+	for name in ["Retro Rentals", "Shawn's Video Store", "W".repeat(DeviceSettings.BANNER_LIMIT), ""]:
+		store.set_banner_text(name)
+		assert(left_logo.visible and right_logo.visible and banner.visible, "Both logos and the center text always show")
+		assert(banner.text == DeviceSettings.sanitize_banner(name))
+		var font: Font = banner.font if banner.font != null else ThemeDB.fallback_font
+		var width := (font.get_string_size(banner.text, HORIZONTAL_ALIGNMENT_LEFT, -1, banner.font_size).x + 2.0 * banner.outline_size) * banner.pixel_size * banner.scale.x
+		assert(width * 0.5 < right_logo.position.x - right_logo.mesh.size.x * 0.5, "A long banner name must not overlap the ticket logos")
 	assert(store.compact_centers.size() == 1, "The small collection should stay in a wire rack")
 	assert(store.pool_keys.size() == fixtures.size(), "The remodel must preserve every cover")
 	assert(store.rack_count > 3)

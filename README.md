@@ -38,7 +38,7 @@ For updates, install the new APK **over** the existing Retro Rental installation
 
 **Phase 4: complete.** The neighborhood video store, Plex multi-server browsing, in-store Settings, and offline browsing of the last synced store are available on Android. Featured displays and posters rotate recent releases, new library additions, and Staff Picks. On supported Fire TV Sticks, the store queues shelf and rack covers in the background without waiting for you to walk up to them. The shelf texture defaults to 128 px on Fire TV and 192 px on other devices. Change it in **Settings → Graphics & performance**.
 
-**Latest branding update.** The blue-and-gold ticket-stub mark now appears on the Android launcher and throughout the store. You can still give the overhead banner your own name.
+**Latest branding update.** The blue-and-gold ticket-stub mark now appears on the Android launcher and throughout the store. Two tickets flank the overhead banner’s name, which defaults to **Retro Rentals** and can be changed in Settings.
 
 **Maintenance and future ideas.** Startup, large-library performance, and playback checks continue as device maintenance. A separate lightweight 2.5D store and movie downloads are deferred. Plex remains the only supported media source. Roku and direct smart TV builds are not in active development.
 
