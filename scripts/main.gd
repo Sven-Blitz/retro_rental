@@ -910,7 +910,7 @@ func _test_device_settings() -> void:
 
 func _test_server_banner() -> void:
 	var banner: Label3D = full_store.geometry.get_node("ServerRentalsBanner")
-	assert(banner.text == "Retro Rentals" and not banner.double_sided and not banner.visible, "The default banner uses the logo, not server text")
+	assert(banner.text == "Retro Rentals" and not banner.double_sided and banner.visible, "The default name must appear between the logos, not depend on Plex")
 	var reverse: Label3D
 	for detail in full_store.geometry.get_children():
 		if detail is Label3D and detail.text.contains("CHECKOUT"):
