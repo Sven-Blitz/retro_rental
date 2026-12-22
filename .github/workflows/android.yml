@@ -240,6 +240,9 @@ jobs:
           grep -q "versionCode='$GITHUB_RUN_NUMBER'" build/apk-info.txt
           grep -q "versionName='0.4.$GITHUB_RUN_NUMBER'" build/apk-info.txt
           grep -q 'android.intent.category.LEANBACK_LAUNCHER' build/manifest-info.txt
+          grep -Eq 'android:banner\([^)]*\)=@0x[[:xdigit:]]+' build/manifest-info.txt
+          unzip -Z1 "$apk" > build/apk-entries.txt
+          grep -Eq '^res/drawable-xhdpi(-v4)?/retro_rentals_tv_banner\.png$' build/apk-entries.txt
           grep -q 'arm64-v8a' build/apk-info.txt
           grep -q 'x86_64' build/apk-info.txt
           grep -q 'armeabi-v7a' build/apk-info.txt
