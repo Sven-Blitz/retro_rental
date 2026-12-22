@@ -40,6 +40,8 @@ For updates, install the new APK **over** the existing Retro Rental installation
 
 **Latest branding update.** The blue-and-gold ticket-stub mark now appears on the Android launcher and throughout the store. Two tickets flank the overhead banner’s name, which defaults to **Retro Rentals** and can be changed in Settings.
 
+**Startup and Android TV maintenance.** Store preparation now reports progress as shelves, fixtures, and DVD cases are built. Android TV builds include dedicated ticket-stub launcher artwork.
+
 **Maintenance and future ideas.** Startup, large-library performance, and playback checks continue as device maintenance. A separate lightweight 2.5D store and movie downloads are deferred. Plex remains the only supported media source. Roku and direct smart TV builds are not in active development.
 
 ## Feedback

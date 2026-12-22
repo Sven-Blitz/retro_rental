@@ -48,7 +48,10 @@ func _run() -> void:
 	assert(plex._connection_unavailable([false, null, 0, HTTPRequest.RESULT_CANT_RESOLVE]))
 	assert(plex._open_offline_inventory(auth, primary, [primary, "fixture-secondary"]))
 	assert(plex.offline and app.offline_badge.visible and plex.cache.scope == scope)
-	for i in range(6):
+	# Store preparation yields frames while the loading overlay is active.
+	for i in range(240):
+		if app.full_store.active:
+			break
 		await process_frame
 	assert(app.full_store_session and app.full_store.active and app.full_sections.size() > 0)
 	assert(app.beta_items.has(episode["ratingKey"]) and not plex.valid_media_key("42"))
