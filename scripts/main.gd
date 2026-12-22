@@ -226,11 +226,11 @@ func _refresh_download_overlay() -> void:
 	var stage: int = {"reconnect": 0, "catalog": 1, "artwork": 2, "building": 3, "display": 3}.get(load_phase, 0)
 	for i in range(download_stage_labels.size()):
 		RetroTheme.ink(download_stage_labels[i], "font_color", RetroTheme.GOLD if i == stage else (RetroTheme.TEAL if i < stage else RetroTheme.MUTED))
-	download_progress.indeterminate = load_phase in ["reconnect", "catalog", "building"] or (load_phase == "display" and not display_geometry_ready)
+	download_progress.indeterminate = load_phase in ["reconnect", "catalog", "building"]
 	download_progress.value = loading_bar.value if not download_progress.indeterminate else 0.0
 	var count := "Discovering assets…" if load_phase in ["reconnect", "catalog", "building"] else "%d / %d" % [preload_done, preload_total]
 	if load_phase == "display":
-		count = "%d / %d shelf covers" % [display_done, display_total]
+		count = "%d / %d shelf covers" % [display_done, display_total] if display_geometry_ready else "Artwork loaded"
 	download_stats.text = "DOWNLOAD SPEED     %s/s\nASSETS PROCESSED     %s\nDATA DOWNLOADED     %s\nELAPSED TIME     %02d:%02d" % [String.humanize_size(int(download_rate)), count, String.humanize_size(received), int(float(seconds) / 60.0), seconds % 60]
 	if load_phase in ["artwork", "display"]:
 		download_stats.text += "\nACTIVE WORKERS     %d / %d\nRETRIES     %d started · %d recovered · %d waiting\nUNRESOLVED ASSETS     %d" % [_full_active_count(), _poster_worker_limit(), retry_attempts, retry_recovered, retry_queue.size(), preload_failed.size()]
@@ -296,6 +296,9 @@ func _build_download_overlay(layer: CanvasLayer) -> void:
 
 var display_total := 0
 var display_done := 0
+var display_build_token := 0
+var display_build_yield_us := 0
+var display_build_value := 0.0
 var display_geometry_ready := false
 var full_store_session := false
 var shelf_queue: Array[int] = []
@@ -2269,7 +2272,7 @@ func _update_loading_progress() -> void:
 		loading_bar.value = 100.0 * float(preload_done) / float(preload_total) if preload_total > 0 else 100.0
 		plex_text.text = "Loading artwork… " + str(preload_done) + " / " + str(preload_total)
 	elif load_phase == "display":
-		loading_bar.value = 100.0 * float(display_done) / float(display_total) if display_total > 0 else 0.0
+		loading_bar.value = lerpf(85.0, 100.0, float(display_done) / display_total) if display_total > 0 else 100.0
 		plex_text.text = "Preparing your rental store… %d / %d shelf covers" % [display_done, display_total]
 
 func _loading_failed() -> void:
@@ -2308,6 +2311,24 @@ func _enter_with_fallback() -> void:
 	load_phase = "building"
 	_prepare_store_display.call_deferred()
 
+# Render on actual build milestones or after a slice of main-thread work.
+func _store_build_checkpoint(fraction: float, stage: String, token: int) -> bool:
+	if token != display_build_token or load_phase != "display":
+		return false
+	var now := Time.get_ticks_usec()
+	var message := "Preparing your rental store… " + stage
+	if now - display_build_yield_us < 50000 and message == plex_text.text:
+		return true
+	display_build_value = maxf(fraction, display_build_value)
+	loading_bar.value = display_build_value * (100.0 if warm_catalog_start or fire_tv_stick else 85.0)
+	plex_text.text = message
+	# The transfer stats are throttled separately, but show current build progress.
+	download_progress.value = loading_bar.value
+	download_status.text = message
+	await get_tree().process_frame
+	display_build_yield_us = Time.get_ticks_usec()
+	return token == display_build_token and load_phase == "display"
+
 func _prepare_store_display() -> void:
 	if load_phase != "building":
 		return
@@ -2318,12 +2339,16 @@ func _prepare_store_display() -> void:
 	display_total = 0
 	display_done = 0
 	display_geometry_ready = false
-	_update_loading_progress()
+	display_build_token += 1
+	var token := display_build_token
+	display_build_value = 0.0
+	loading_bar.value = 0.0
+	plex_text.text = "Preparing your rental store… Sorting titles"
 	if not ("--smoke-test" in OS.get_cmdline_user_args()):
 		_refresh_download_overlay()
 		await get_tree().process_frame
 		await get_tree().process_frame
-		if load_phase != "display":
+		if token != display_build_token or load_phase != "display":
 			return
 	full_queue.clear()
 	full_background.clear()
@@ -2333,7 +2358,14 @@ func _prepare_store_display() -> void:
 	_set_original_scene_visible(false)
 	full_store.indexing_note = ""
 	full_store.interaction_enabled = false
-	full_store.show_catalog(full_sections)
+	if "--smoke-test" in OS.get_cmdline_user_args():
+		full_store.show_catalog(full_sections)
+	else:
+		full_store.hide_room()
+		display_build_yield_us = Time.get_ticks_usec()
+		await full_store.show_catalog(full_sections, false, _store_build_checkpoint.bind(token))
+		if token != display_build_token or load_phase != "display":
+			return
 	display_total = full_queue.size()
 	display_geometry_ready = true
 	if warm_catalog_start or fire_tv_stick:

@@ -145,6 +145,9 @@ jobs:
           grep -q 'arm64-v8a' build/preview-info.txt
           grep -q 'armeabi-v7a' build/preview-info.txt
           grep -q 'android.intent.category.LEANBACK_LAUNCHER' build/preview-manifest.txt
+          grep -Eq 'android:banner\([^)]*\)=@0x[[:xdigit:]]+' build/preview-manifest.txt
+          unzip -Z1 "$apk" > build/apk-entries.txt
+          grep -Eq '^res/drawable-xhdpi(-v4)?/retro_rentals_tv_banner\.png$' build/apk-entries.txt
           grep -q 'org.godotengine.plugin.v2.RetroRentalVault' build/preview-manifest.txt
           (cd build && sha256sum retro-rental-preview.apk > preview-sha256.txt)
       - name: Upload installable preview APK

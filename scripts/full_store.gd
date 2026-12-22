@@ -332,7 +332,7 @@ func _compact_layout(count: int, rows: int) -> Array[Vector3]:
 			result.append(Vector3(x, 0.0, pod_z))
 	return result
 
-func show_catalog(sections: Array, reuse_cover_textures: bool = false) -> void:
+func show_catalog(sections: Array, reuse_cover_textures: bool = false, progress := Callable()) -> void:
 	clear_route()
 	route_grid = null
 	bays.clear()
@@ -345,6 +345,8 @@ func show_catalog(sections: Array, reuse_cover_textures: bool = false) -> void:
 		child.queue_free()
 	rack_centers.clear()
 	compact_centers.clear()
+	if progress.is_valid() and not await progress.call(0.02, "Sorting titles"):
+		return
 	var compact_count := 0
 	var compact_faces := 0
 	var shared_bay: Dictionary = {}
@@ -390,6 +392,8 @@ func show_catalog(sections: Array, reuse_cover_textures: bool = false) -> void:
 			locations.append({"origin": center, "yaw": 0.0, "wall": false})
 			locations.append({"origin": center, "yaw": PI, "wall": false})
 	compact_centers = _compact_layout(compact_count, rack_rows)
+	if progress.is_valid() and not await progress.call(0.08, "Arranging shelves"):
+		return
 	var start := 0
 	while start < bays.size():
 		if bays[start]["compact"]:
@@ -409,6 +413,8 @@ func show_catalog(sections: Array, reuse_cover_textures: bool = false) -> void:
 		var anchor: Vector3 = seed["origin"]
 		var department_positions: Array[Vector3] = []
 		for i in range(start, finish):
+			if progress.is_valid() and not await progress.call(lerpf(0.08, 0.30, float(i) / bays.size()), "Arranging shelves"):
+				return
 			var best_index := 0
 			var best_score := INF
 			for j in range(locations.size()):
@@ -433,6 +439,8 @@ func show_catalog(sections: Array, reuse_cover_textures: bool = false) -> void:
 			if not bool(location["wall"]) and not rack_centers.has(origin):
 				rack_centers.append(origin)
 		start = finish
+	if progress.is_valid() and not await progress.call(0.30, "Building the storefront"):
+		return
 	rack_count = rack_centers.size()
 	var depth := FRONT_Z - back_z
 	var center_z := (back_z + FRONT_Z) * 0.5
@@ -474,6 +482,8 @@ func show_catalog(sections: Array, reuse_cover_textures: bool = false) -> void:
 	_box(Vector3(0.57, 0.44, 0.025), Vector3(18, 2.55, 12.25), Color("244a80"), true)
 	_ticket_sign("Checkout", Vector3(19, 0.95, 10.72), PI, 2.15)
 	_build_store_finish(back_z, depth, center_z)
+	if progress.is_valid() and not await progress.call(0.40, "Building the lobby"):
+		return
 	_add_contact_shadows()
 	_add_lobby_details()
 	_build_interactive_stations()
@@ -488,6 +498,8 @@ func show_catalog(sections: Array, reuse_cover_textures: bool = false) -> void:
 	_add_wayfinding()
 	if rack_count > 0:
 		_rack_meshes()
+	if progress.is_valid() and not await progress.call(0.50, "Adding signs and fixtures"):
+		return
 	_add_neighborhood_endcaps()
 	_seed_movie_posters()
 	for wall in range(bays.size()):
@@ -506,10 +518,17 @@ func show_catalog(sections: Array, reuse_cover_textures: bool = false) -> void:
 	camera.rotation = Vector3.ZERO
 	browsing = false
 	back_selected = false
+	if progress.is_valid() and not await progress.call(0.63, "Preparing DVD cases"):
+		return
 	var cover_count := 0
 	for bay in bays:
 		cover_count += bay["items"].size()
-	_ensure_cover_slots(cover_count)
+	if progress.is_valid():
+		await _ensure_cover_slots(cover_count, progress)
+		if progress.is_valid() and not await progress.call(0.81, "Placing DVD cases"):
+			return
+	else:
+		_ensure_cover_slots(cover_count)
 	if not reuse_cover_textures:
 		shared_cover_textures.clear()
 	for n in range(pool_keys.size()):
@@ -517,11 +536,16 @@ func show_catalog(sections: Array, reuse_cover_textures: bool = false) -> void:
 		cases[n].hide()
 		covers[n].hide()
 		(covers[n].material_override as StandardMaterial3D).albedo_texture = null
+	if progress.is_valid():
+		await _place_covers(progress)
+		if progress.is_valid() and not await progress.call(1.0, "Store layout ready"):
+			return
+	else:
+		_place_covers()
 	active = true
 	visible = true
 	overlay.visible = true
 	camera.current = true
-	_place_covers()
 	_update_info()
 
 func pause_room() -> void:
@@ -592,13 +616,15 @@ func _case_position(bay: int, slot: int) -> Vector3:
 	var z := 0.82 + float(row) * 0.09
 	return origin + Basis(Vector3.UP, float(bays[bay]["yaw"])) * Vector3(x, y, z)
 
-func _place_covers() -> void:
+func _place_covers(progress := Callable()) -> void:
 	cover_indices.clear()
 	var n := 0
 	for bay in range(bays.size()):
 		var yaw: float = bays[bay]["yaw"]
 		var basis := Basis(Vector3.UP, yaw)
 		for slot in range(bays[bay]["items"].size()):
+			if progress.is_valid() and not await progress.call(lerpf(0.81, 0.99, float(n) / cases.size()), "Placing DVD cases"):
+				return
 			var pos := _case_position(bay, slot)
 			var key := bay * SLOTS_PER_BAY + slot
 			pool_keys[n] = key
@@ -1020,13 +1046,15 @@ func go_back() -> void:
 	else:
 		exit_requested.emit()
 
-func _ensure_cover_slots(count: int) -> void:
+func _ensure_cover_slots(count: int, progress := Callable()) -> void:
 	if case_body_mesh == null:
 		case_body_mesh = BoxMesh.new()
 		case_body_mesh.size = Vector3(0.91, 1.10, 0.14)
 		case_cover_mesh = QuadMesh.new()
 		case_cover_mesh.size = Vector2(0.70, 1.05)
 	while cases.size() < count:
+		if progress.is_valid() and not await progress.call(lerpf(0.63, 0.81, float(cases.size()) / count), "Preparing DVD cases"):
+			return
 		var body := MeshInstance3D.new()
 		body.mesh = case_body_mesh
 		var mat := StandardMaterial3D.new()
