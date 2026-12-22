@@ -146,8 +146,19 @@ jobs:
           grep -q 'armeabi-v7a' build/preview-info.txt
           grep -q 'android.intent.category.LEANBACK_LAUNCHER' build/preview-manifest.txt
           grep -Eq 'android:banner\([^)]*\)=@0x[[:xdigit:]]+' build/preview-manifest.txt
-          unzip -Z1 "$apk" > build/apk-entries.txt
-          grep -Eq '^res/drawable-xhdpi(-v4)?/retro_rentals_tv_banner\.png$' build/apk-entries.txt
+          # AAPT2 optimizes resource filenames; resolve the banner from the APK manifest.
+          python3 - "$apk" "build/preview-info.txt" <<'PY'
+          import re, struct, sys, zipfile
+          from pathlib import Path
+          text = Path(sys.argv[2]).read_text()
+          match = re.search(r"^application:.*\bbanner='([^']+)'", text, re.M)
+          assert match, "APK has no resolved TV banner"
+          with zipfile.ZipFile(sys.argv[1]) as apk:
+              data = apk.read(match.group(1))
+          assert data[:8] == b"\x89PNG\r\n\x1a\n" and data[12:16] == b"IHDR", "TV banner is not a PNG"
+          assert struct.unpack(">II", data[16:24]) == (320, 180), "TV banner must be 320 x 180"
+          print("Verified 320 x 180 Android TV banner:", match.group(1))
+          PY
           grep -q 'org.godotengine.plugin.v2.RetroRentalVault' build/preview-manifest.txt
           (cd build && sha256sum retro-rental-preview.apk > preview-sha256.txt)
       - name: Upload installable preview APK
