@@ -2,6 +2,7 @@ extends Node3D
 const BannerSettings = preload("res://scripts/device_settings.gd")
 const RetroTheme = preload("res://scripts/retro_theme.gd")
 const StoreSurfaces = preload("res://scripts/store_surfaces.gd")
+const StoreCatalog = preload("res://scripts/store_catalog.gd")
 const ERA_TEAL := Color("23696a")
 const ERA_BURGUNDY := Color("663249")
 const ERA_PLUM := Color("382638")
@@ -358,6 +359,8 @@ func show_catalog(sections: Array, reuse_cover_textures: bool = false, progress 
 		var items: Array = section["items"]
 		if items.is_empty():
 			continue
+		if section.get("kind") in ["music", "audiobook"]:
+			continue
 		var grouped: bool = section.get("kind") in ["genre", "collection"]
 		var caption := str(section.get("title", "TITLES"))
 		if grouped and items.size() <= SHARED_ROW_LIMIT:
@@ -373,6 +376,11 @@ func show_catalog(sections: Array, reuse_cover_textures: bool = false, progress 
 		else:
 			for offset in range(0, items.size(), rack_fill):
 				_add_bay(str(section.get("title", "TITLES")), items.slice(offset, offset + rack_fill), offset == 0, false)
+	for audio_bay in StoreCatalog.audio_bay_plan(sections, mini(rack_fill, SLOTS_PER_BAY), SHARED_ROW_LIMIT, SHARED_SHELF_ROWS):
+		_add_bay(audio_bay["title"], audio_bay["items"], audio_bay["first"], false)
+		bays[-1]["audio_ranges"] = audio_bay["audio_ranges"]
+		if audio_bay.has("short_rows"):
+			bays[-1]["short_rows"] = audio_bay["short_rows"]
 	if bays.is_empty():
 		return
 	rack_rows = maxi(2, ceili(float(compact_count) / (COMPACT_POD_X.size() * COMPACT_POD_SIZE)))
@@ -600,6 +608,9 @@ func _short_case_x(index: int, count: int) -> float:
 func _department_for_slot(bay: int, slot: int) -> String:
 	if bays[bay].has("short_rows"):
 		return str(bays[bay]["short_rows"][_short_row_for_slot(bay, slot)]["title"])
+	for group in bays[bay].get("audio_ranges", []):
+		if slot >= int(group["first"]) and slot < int(group["first"]) + int(group["count"]):
+			return str(group["title"])
 	return str(bays[bay]["title"])
 
 func _case_position(bay: int, slot: int) -> Vector3:
@@ -2177,7 +2188,7 @@ func find_departments(query: String) -> Array[String]:
 	if needle.is_empty():
 		return result
 	for bay in bays:
-		var departments: Array = bay["short_rows"] if bay.has("short_rows") else [bay]
+		var departments: Array = bay.get("audio_ranges", bay.get("short_rows", [bay]))
 		for group in departments:
 			var title := str(group["title"])
 			if title.to_lower().contains(needle) and not result.has(title):
@@ -2188,7 +2199,7 @@ func find_department(title: String) -> Dictionary:
 	var result: Dictionary = {}
 	var best := INF
 	for bay in range(bays.size()):
-		var groups: Array = bays[bay]["short_rows"] if bays[bay].has("short_rows") else [bays[bay]]
+		var groups: Array = bays[bay].get("audio_ranges", bays[bay].get("short_rows", [bays[bay]]))
 		for group in groups:
 			if str(group["title"]) != title:
 				continue
