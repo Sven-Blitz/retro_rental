@@ -35,7 +35,7 @@ var beta_items: Dictionary = {}
 var beta_neighbors: Dictionary = {}
 var beta_libraries: Array = []
 var beta_continue_origin := false
-const LibrarySelection = preload("res://scripts/media/library_selection.gd")
+const LibrarySelection = preload("res://scripts/library_selection.gd")
 var library_modes: Dictionary = {}
 var ask_library_selection := false
 var library_picker_origin := "setup"
@@ -367,6 +367,16 @@ func _ready() -> void:
 		device_preferences = DeviceSettings.load_preferences(settings_path)
 	_apply_device_preferences()
 	_update_diagnostics()
+	# Launch the actual exported pack in CI, without a source checkout available.
+	if "--packaged-startup-test" in OS.get_cmdline_user_args():
+		await get_tree().process_frame
+		if not main_canvas.visible or not is_instance_valid(connect_button) or not LibrarySelection.modes_for([{"key": "1", "type": "movie"}], {}).has("1"):
+			push_error("Packaged startup did not initialize the title screen and library selector")
+			get_tree().quit(1)
+			return
+		print("RETRO_RENTAL_PACKAGED_STARTUP_OK")
+		get_tree().quit(0)
+		return
 	if "--smoke-test" in OS.get_cmdline_user_args():
 		var shared_plex_test = preload("res://tests/shared_plex_connection.gd").new()
 		add_child(shared_plex_test)

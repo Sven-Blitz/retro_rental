@@ -1,7 +1,7 @@
 extends SceneTree
 
 const PlexFixture = preload("res://tests/shared_plex_fixture.gd")
-const Selection = preload("res://scripts/media/library_selection.gd")
+const Selection = preload("res://scripts/library_selection.gd")
 const StoreCatalog = preload("res://scripts/store_catalog.gd")
 const MAIN = preload("res://scenes/main.tscn")
 const PAGE := "X-Plex-Container-Start=0&X-Plex-Container-Size=40"
