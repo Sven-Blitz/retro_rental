@@ -4,12 +4,17 @@ func build(inventory: Array, collections: Array) -> Array:
 	var sections: Array = []
 	var movies: Array = []
 	var shows: Array = []
+	var audio := {"music": [], "audiobook": []}
 	var genres: Dictionary = {}
 	var assigned: Dictionary = {}
 	for item in inventory:
 		if not item is Dictionary:
 			continue
-		if str(item.get("_library_type", item.get("type", ""))) == "show":
+		var category := str(item.get("_library_type", item.get("type", "")))
+		if category in audio:
+			if str(item.get("type", "")) == "album":
+				audio[category].append(item)
+		elif category == "show":
 			shows.append(item)
 		else:
 			movies.append(item)
@@ -51,4 +56,19 @@ func build(inventory: Array, collections: Array) -> Array:
 		sections.append({"title": genre, "items": genres[genre], "kind": "genre" if genre != "OTHER MOVIES" else "other"})
 	if not shows.is_empty():
 		sections.append({"title": "TV SHOWS", "items": shows})
+	for category in ["music", "audiobook"]:
+		var by_genre := {}
+		var label := "MUSIC" if category == "music" else "BOOKS ON TAPE"
+		for item in audio[category]:
+			var genre := ""
+			for tag in item.get("Genre", []):
+				if tag is Dictionary and not str(tag.get("tag", "")).strip_edges().is_empty():
+					genre = str(tag["tag"]).to_upper()
+					break
+			var name: String = label + (" • " + genre if not genre.is_empty() else "")
+			by_genre.get_or_add(name, []).append(item)
+		var names := by_genre.keys()
+		names.sort()
+		for name in names:
+			sections.append({"title": name, "kind": category, "items": by_genre[name]})
 	return sections

@@ -109,6 +109,13 @@ jobs:
           timeout 60 godot --headless --path . --script res://tests/plex_inventory_workers.gd 2>&1 | tee build/plex_inventory_workers.log
           grep -q RETRO_RENTAL_PLEX_INVENTORY_WORKERS_OK build/plex_inventory_workers.log
           if grep -E 'SCRIPT ERROR:|Parse Error:|ERROR:' build/plex_inventory_workers.log; then exit 1; fi
+      - name: Test selectable media categories
+        shell: bash
+        run: |
+          set -euo pipefail
+          timeout 60 godot --headless --path . --script res://tests/media_categories.gd 2>&1 | tee build/media-categories.log
+          grep -q RETRO_RENTAL_MEDIA_CATEGORIES_OK build/media-categories.log
+          if grep -E 'SCRIPT ERROR:|Parse Error:|ERROR:' build/media-categories.log; then exit 1; fi
       - name: Test native playback helpers
         shell: bash
         run: |

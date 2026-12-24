@@ -64,6 +64,12 @@ final class RetroRentalPlayer extends Dialog {
     private static final int MUTED = 0xffa9bbd1;
     private static final long HIDE_AFTER_MS = 5000;
     private final Handler handler = new Handler(Looper.getMainLooper());
+    private float listeningSpeed = 1f;
+    private long sleepDeadline = 0;
+    private final Runnable sleepTimer = () -> {
+        sleepDeadline = 0;
+        setPlaying(false);
+    };
     private final FrameLayout frame;
     private final PlayerView video;
     private ExoPlayer player;
@@ -253,7 +259,8 @@ final class RetroRentalPlayer extends Dialog {
         LinearLayout tracks = new LinearLayout(activity);
         tracks.setGravity(Gravity.CENTER_VERTICAL);
         audio = action("Audio", false, () -> showTrackChoices(C.TRACK_TYPE_AUDIO));
-        subtitles = action("Subtitles: Off", false, () -> showTrackChoices(C.TRACK_TYPE_TEXT));
+        subtitles = action(request.isAudio ? "Speed: 1.0x" : "Subtitles: Off", false,
+                () -> { if (request.isAudio) showSpeed(); else showTrackChoices(C.TRACK_TYPE_TEXT); });
         audio.setSingleLine(true);
         audio.setEllipsize(TextUtils.TruncateAt.END);
         subtitles.setSingleLine(true);
@@ -367,7 +374,7 @@ final class RetroRentalPlayer extends Dialog {
             addChoice("Exit playback", this::dismiss, false);
             choiceRows.getChildAt(0).requestFocus();
         } else if (resumePosition > 0) {
-            openChooser("resume", "Continue watching?");
+            openChooser("resume", request.isAudio ? "Continue listening?" : "Continue watching?");
             addChoice("Resume from " + PlaybackMath.timeLabel(resumePosition), () -> startAt(resumePosition), true);
             addChoice("Start from beginning", () -> startAt(0), false);
             addChoice("Exit playback", this::dismiss, false);
@@ -436,7 +443,8 @@ final class RetroRentalPlayer extends Dialog {
             player = new ExoPlayer.Builder(getContext())
                     .setMediaSourceFactory(new DefaultMediaSourceFactory(http))
                     .build();
-            player.setAudioAttributes(AudioAttributes.DEFAULT, true);
+            player.setAudioAttributes(request.isAudiobook ? new AudioAttributes.Builder()
+                    .setContentType(C.AUDIO_CONTENT_TYPE_SPEECH).setUsage(C.USAGE_MEDIA).build() : AudioAttributes.DEFAULT, true);
             player.setHandleAudioBecomingNoisy(true);
             player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon()
                      .setPreferredAudioLanguage(request.audioLanguage.isEmpty() ? null : request.audioLanguage)
@@ -468,7 +476,7 @@ final class RetroRentalPlayer extends Dialog {
                             if (!request.isAlternateProvider()) bookmark.save(0, duration, true);
                             progress.report("stopped", duration, duration);
                         }
-                        if (request.autoplay && startedPlayback && !request.nextKey.isEmpty())
+                        if (request.autoplay && startedPlayback && !request.nextKey.isEmpty() && sleepDeadline == 0)
                             navigateEpisode(request.nextKey, "auto");
                         else dismiss();
                     }
@@ -594,8 +602,11 @@ final class RetroRentalPlayer extends Dialog {
                 addChoice(name, () -> switchQuality(option, effectivePosition()), quality.equals(option));
             }
         }
-        if (!request.previousKey.isEmpty()) addChoice("Previous episode", () -> navigateEpisode(request.previousKey, "auto"), false);
-        if (!request.nextKey.isEmpty()) addChoice("Next episode", () -> navigateEpisode(request.nextKey, "auto"), false);
+        if (request.isAudio) {
+            addChoice("Sleep timer", this::showSleepTimer, false);
+        }
+        if (!request.previousKey.isEmpty()) addChoice(request.isAudio ? "Previous track / chapter" : "Previous episode", () -> navigateEpisode(request.previousKey, "auto"), false);
+        if (!request.nextKey.isEmpty()) addChoice(request.isAudio ? "Next track / chapter" : "Next episode", () -> navigateEpisode(request.nextKey, "auto"), false);
         Format format = player == null ? null : player.getVideoFormat();
         Format audioFormat = player == null ? null : player.getAudioFormat();
         String info = (quality.endsWith("p") ? "Plex HLS" : "Direct play") +
@@ -604,6 +615,38 @@ final class RetroRentalPlayer extends Dialog {
         addChoice(info, this::closeChooser, false);
         addChoice("Back to playback", this::closeChooser, false);
         choiceRows.getChildAt(0).requestFocus();
+    }
+
+    private void showSpeed() {
+        openChooser("speed", "Listening speed");
+        for (float speed : new float[]{0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f}) {
+            addChoice(speed + "x", () -> {
+                listeningSpeed = speed;
+                if (player != null) player.setPlaybackSpeed(speed);
+                closeChooser();
+                refreshControls();
+            }, Math.abs(listeningSpeed - speed) < 0.01f);
+        }
+        addChoice("Back to playback", this::closeChooser, false);
+        choiceRows.getChildAt(0).requestFocus();
+    }
+
+    private void showSleepTimer() {
+        long remaining = Math.max(0, (sleepDeadline - android.os.SystemClock.uptimeMillis()) / 60000);
+        openChooser("sleep", sleepDeadline == 0 ? "Sleep timer" : "Sleep timer • " + remaining + " min remaining");
+        addChoice("Off", () -> setSleepTimer(0), sleepDeadline == 0);
+        for (int minutes : new int[]{15, 30, 45, 60}) {
+            addChoice(minutes + " minutes", () -> setSleepTimer(minutes), false);
+        }
+        addChoice("Back to playback", this::closeChooser, false);
+        choiceRows.getChildAt(0).requestFocus();
+    }
+
+    private void setSleepTimer(int minutes) {
+        handler.removeCallbacks(sleepTimer);
+        sleepDeadline = minutes == 0 ? 0 : android.os.SystemClock.uptimeMillis() + minutes * 60000L;
+        if (minutes > 0) handler.postDelayed(sleepTimer, minutes * 60000L);
+        closeChooser();
     }
 
     private void openChooser(String mode, String title) {
@@ -1024,7 +1067,7 @@ final class RetroRentalPlayer extends Dialog {
         audio.setEnabled(ready && hasTrack(C.TRACK_TYPE_AUDIO));
         subtitles.setEnabled(ready);
         audio.setText("Audio: " + selectedTrackName(C.TRACK_TYPE_AUDIO, "Automatic"));
-        subtitles.setText("Subtitles: " + selectedTrackName(C.TRACK_TYPE_TEXT, "Off"));
+        subtitles.setText(request.isAudio ? "Speed: " + listeningSpeed + "x" : "Subtitles: " + selectedTrackName(C.TRACK_TYPE_TEXT, "Off"));
         seek.setEnabled(canSeek);
         play.setText(playRequested && !failed ? "Pause" : "Play");
         if (!ready || !canSeek) total.setText("--:--");
@@ -1094,7 +1137,7 @@ final class RetroRentalPlayer extends Dialog {
 
     private void scheduleHide() {
         handler.removeCallbacks(hideControls);
-        if (!released && choiceMode.isEmpty() && prepared && !failed && !buffering && !dragging && playRequested)
+        if (!request.isAudio && !released && choiceMode.isEmpty() && prepared && !failed && !buffering && !dragging && playRequested)
             handler.postDelayed(hideControls, HIDE_AFTER_MS);
     }
 

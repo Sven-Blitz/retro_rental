@@ -21,13 +21,15 @@ static func find_titles(catalog: Dictionary, query: String, filter: String = "al
 		if not item is Dictionary:
 			continue
 		var kind := str(item.get("type", ""))
-		if filter == "all" and kind not in ["movie", "show"]:
+		if filter == "all" and kind not in ["movie", "show", "album"]:
 			continue
 		if filter in ["movie", "show", "episode"] and kind != filter:
 			continue
+		if filter in ["music", "audiobook"] and (kind != "album" or str(item.get("_library_type", "")) != filter):
+			continue
 		if filter == "recommended" and (kind != "movie" or number(item.get("viewCount", 0)) > 0 or number(item.get("viewOffset", 0)) > 0):
 			continue
-		var haystack := (str(item.get("title", "")) + " " + str(item.get("grandparentTitle", "")) + " " + str(item.get("year", "")) + " " + " ".join(genres(item))).to_lower()
+		var haystack := (str(item.get("title", "")) + " " + str(item.get("grandparentTitle", "")) + " " + str(item.get("parentTitle", "")) + " " + str(item.get("year", "")) + " " + " ".join(genres(item))).to_lower()
 		var matches := true
 		for term in terms:
 			if not haystack.contains(term):

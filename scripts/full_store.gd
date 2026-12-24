@@ -85,6 +85,8 @@ var cases: Array[MeshInstance3D] = []
 var covers: Array[MeshInstance3D] = []
 var case_body_mesh: BoxMesh
 var case_cover_mesh: QuadMesh
+var audio_body_mesh: BoxMesh
+var audio_cover_mesh: QuadMesh
 var contact_shadow_texture: ImageTexture
 var camera: Camera3D
 var overlay: CanvasLayer
@@ -518,14 +520,14 @@ func show_catalog(sections: Array, reuse_cover_textures: bool = false, progress 
 	camera.rotation = Vector3.ZERO
 	browsing = false
 	back_selected = false
-	if progress.is_valid() and not await progress.call(0.63, "Preparing DVD cases"):
+	if progress.is_valid() and not await progress.call(0.63, "Preparing media cases"):
 		return
 	var cover_count := 0
 	for bay in bays:
 		cover_count += bay["items"].size()
 	if progress.is_valid():
 		await _ensure_cover_slots(cover_count, progress)
-		if progress.is_valid() and not await progress.call(0.81, "Placing DVD cases"):
+		if progress.is_valid() and not await progress.call(0.81, "Placing media cases"):
 			return
 	else:
 		_ensure_cover_slots(cover_count)
@@ -623,7 +625,7 @@ func _place_covers(progress := Callable()) -> void:
 		var yaw: float = bays[bay]["yaw"]
 		var basis := Basis(Vector3.UP, yaw)
 		for slot in range(bays[bay]["items"].size()):
-			if progress.is_valid() and not await progress.call(lerpf(0.81, 0.99, float(n) / cases.size()), "Placing DVD cases"):
+			if progress.is_valid() and not await progress.call(lerpf(0.81, 0.99, float(n) / cases.size()), "Placing media cases"):
 				return
 			var pos := _case_position(bay, slot)
 			var key := bay * SLOTS_PER_BAY + slot
@@ -637,6 +639,9 @@ func _place_covers(progress := Callable()) -> void:
 			covers[n].rotation.y = yaw
 			var material: StandardMaterial3D = covers[n].material_override
 			var item: Dictionary = bays[bay]["items"][slot]
+			var audio_case := str(item.get("type", "")) == "album"
+			cases[n].mesh = audio_body_mesh if audio_case else case_body_mesh
+			covers[n].mesh = audio_cover_mesh if audio_case else case_cover_mesh
 			var path := str(item.get("thumb", ""))
 			material.albedo_texture = shared_cover_textures.get(path) if not path.is_empty() else null
 			material.albedo_color = Color.WHITE if material.albedo_texture else Color("b9c5dc")
@@ -1052,8 +1057,12 @@ func _ensure_cover_slots(count: int, progress := Callable()) -> void:
 		case_body_mesh.size = Vector3(0.91, 1.10, 0.14)
 		case_cover_mesh = QuadMesh.new()
 		case_cover_mesh.size = Vector2(0.70, 1.05)
+		audio_body_mesh = BoxMesh.new()
+		audio_body_mesh.size = Vector3(0.91, 0.91, 0.14)
+		audio_cover_mesh = QuadMesh.new()
+		audio_cover_mesh.size = Vector2(0.83, 0.83)
 	while cases.size() < count:
-		if progress.is_valid() and not await progress.call(lerpf(0.63, 0.81, float(cases.size()) / count), "Preparing DVD cases"):
+		if progress.is_valid() and not await progress.call(lerpf(0.63, 0.81, float(cases.size()) / count), "Preparing media cases"):
 			return
 		var body := MeshInstance3D.new()
 		body.mesh = case_body_mesh
@@ -2083,8 +2092,9 @@ func _build_interactive_stations() -> void:
 		var label := _store_sign("", Vector3(19.0, 3.43, 12.0 + facing * 1.28), 0.0 if facing > 0.0 else PI, 23, 4)
 		checkout_count_labels.append(label)
 	set_rental_count(rental_count)
-	_build_kiosk(SEARCH_KIOSK_X, "FIND A MOVIE", "Search & browse", "search")
-	_build_kiosk(CONTINUE_KIOSK_X, "CONTINUE WATCHING", "Resume your rentals", "continue")
+	var has_audio := bays.any(func(bay): return bay["items"].any(func(item): return str(item.get("type", "")) == "album"))
+	_build_kiosk(SEARCH_KIOSK_X, "FIND A TITLE" if has_audio else "FIND A MOVIE", "Search & browse", "search")
+	_build_kiosk(CONTINUE_KIOSK_X, "WATCH / LISTEN" if has_audio else "CONTINUE WATCHING", "Resume your rentals", "continue")
 	_build_settings_desk()
 
 func _build_settings_desk() -> void:
