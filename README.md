@@ -41,7 +41,7 @@ For updates, install the new APK **over** the existing Retro Rental installation
 
 **Latest branding update.** The blue-and-gold ticket-stub mark now appears on the Android launcher and throughout the store. Two tickets flank the overhead banner’s name, which defaults to **Retro Rentals** and can be changed in Settings.
 
-**Startup and Android TV maintenance.** Store preparation now reports progress as shelves, fixtures, and DVD cases are built. Android TV builds include dedicated ticket-stub launcher artwork.
+**Startup and Android TV maintenance.** Store preparation now reports progress as shelves, fixtures, and DVD cases are built. Android TV builds include dedicated ticket-stub launcher artwork. The media library selector is included in the Android package so the title screen loads correctly after updating.
 
 **Media library expansion.** Select movies, TV, music and audiobooks by library across your Plex servers, with dedicated audio shelves and foreground listening controls. [Media library guide](docs/MEDIA_LIBRARY_PREVIEW.md). Background audio and embedded audiobook chapters remain future ideas.
 

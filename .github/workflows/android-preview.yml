@@ -67,6 +67,18 @@ jobs:
           timeout 60 godot --headless --path . -- --smoke-test 2>&1 | tee build/smoke.log
           grep -q RETRO_RENTAL_SMOKE_OK build/smoke.log
           if grep -E 'SCRIPT ERROR:|Parse Error:|ERROR:' build/smoke.log; then exit 1; fi
+      - name: Launch exported Android resource pack
+        shell: bash
+        run: |
+          set -euo pipefail
+          pack_dir="$(mktemp -d "$RUNNER_TEMP/retro-pack-test.XXXXXX")"
+          godot --headless --path . --export-pack Android "$pack_dir/retro-startup.pck" 2>&1 | tee build/pack-export.log
+          test -s "$pack_dir/retro-startup.pck"
+          # Run outside the repo: a missing packaged script cannot fall back to source.
+          timeout 60 godot --headless --path "$pack_dir" --main-pack "$pack_dir/retro-startup.pck" -- --packaged-startup-test 2>&1 | tee build/pack-startup.log
+          grep -q RETRO_RENTAL_PACKAGED_STARTUP_OK build/pack-startup.log
+          if grep -E 'SCRIPT ERROR:|Parse Error:|ERROR:' build/pack-startup.log; then exit 1; fi
+          rm -rf "$pack_dir"
       - name: Test selectable media categories
         shell: bash
         run: |
