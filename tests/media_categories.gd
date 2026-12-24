@@ -82,6 +82,7 @@ func _run() -> void:
 	assert(app.library_modes[audio[0]["key"]] == "music")
 	button.pressed.emit()
 	assert(app.library_modes[audio[0]["key"]] == "audiobook")
+	await _test_library_picker_navigation(app, libs, modes)
 	app._index_beta_catalog(result["items"], result["children"])
 	var book: Dictionary = sections[1]["items"][0]
 	var tracks: Array = app._album_tracks(book["ratingKey"])
@@ -106,6 +107,59 @@ func _run() -> void:
 	await process_frame
 	print("RETRO_RENTAL_MEDIA_CATEGORIES_OK")
 	quit()
+
+func _test_library_picker_navigation(app: Node, libs: Array, modes: Dictionary) -> void:
+	# Enough entries to force scrolling, as on a large multi-server library.
+	app.beta_libraries = libs.duplicate(true)
+	app.library_modes = modes.duplicate()
+	for index in range(20):
+		app.beta_libraries.append({"key": "extra_%d" % index, "type": "artist", "title": "Audiobooks %d" % index})
+	app._render_library_selection()
+	await process_frame
+	await process_frame
+	var scroll: ScrollContainer = app.plex_list.get_parent()
+	assert(app.plex_actions.get_parent() == scroll.get_parent() and app.plex_actions.visible and not app.plex_close.visible)
+	assert(app.library_cancel.get_parent() == app.plex_actions and app.library_submit.get_parent() == app.plex_actions)
+	assert(app.library_submit.get_global_rect().position.x >= scroll.get_global_rect().end.x, "Library actions must be to the right of the scrolling list")
+	var save_rect: Rect2 = app.library_submit.get_global_rect()
+	assert(root.get_visible_rect().encloses(save_rect), "Save must be fully visible")
+	var last: Button = app.library_rows[-1]
+	last.grab_focus()
+	await process_frame
+	await process_frame
+	assert(scroll.scroll_vertical > 0, "The focused library must scroll into view")
+	assert(app.library_submit.get_global_rect() == save_rect, "Scrolling must not move Save")
+	assert(last.get_node(last.focus_neighbor_right) == app.library_submit)
+	assert(app.library_submit.get_node(app.library_submit.focus_neighbor_left) == last)
+	_press_remote("ui_right")
+	assert(root.gui_get_focus_owner() == app.library_submit, "Right from the last library must reach Save")
+	_press_remote("ui_up")
+	assert(root.gui_get_focus_owner() == app.library_cancel, "Up from Save must reach Back")
+	_press_remote("ui_left")
+	assert(root.gui_get_focus_owner() == last, "Left must return to the last focused library")
+	app.library_modes.clear()
+	app._refresh_library_submit()
+	assert(app.library_submit.disabled and last.get_node(last.focus_neighbor_right) == app.library_cancel)
+	_press_remote("ui_right")
+	assert(root.gui_get_focus_owner() == app.library_cancel, "Right must reach Back when Save is disabled")
+	app.beta_libraries = []
+	app._render_library_selection()
+	assert(app.library_rows.size() == 1 and app.library_rows[0].text == "Scan again" and app.library_submit.disabled)
+	assert(app.library_rows[0].get_node(app.library_rows[0].focus_neighbor_right) == app.library_cancel)
+	app.beta_libraries = libs
+	app.library_modes = modes
+	app.library_picker_origin = "manage"
+	app.library_cancel.pressed.emit()
+	assert(app.plex_screen == "beta_manage" and not app.plex_actions.visible and app.plex_close.visible)
+	assert(app.plex_actions.get_child_count() == 0, "Other screens must restore the original full-width list")
+
+func _press_remote(action: StringName) -> void:
+	var event := InputEventAction.new()
+	event.action = action
+	event.pressed = true
+	root.push_input(event)
+	event.pressed = false
+	root.push_input(event)
 
 func _reply(kind: String, entries: Array) -> Array:
 	return [true, {"MediaContainer": {kind: entries, "totalSize": entries.size()}}, 200]

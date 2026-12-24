@@ -40,6 +40,8 @@ var library_modes: Dictionary = {}
 var ask_library_selection := false
 var library_picker_origin := "setup"
 var library_submit: Button
+var library_cancel: Button
+var library_rows: Array[Button] = []
 const BETA_LIBRARY_PATH := "user://retro_rental_libraries.cfg"
 var full_sections: Array = []
 var store_catalog_items: Array = []
@@ -315,6 +317,8 @@ var plex: Node
 var plex_panel: PanelContainer
 var plex_text: Label
 var plex_list: VBoxContainer
+var plex_actions: VBoxContainer
+var plex_close: Button
 var plex_screen := "connect"
 var current_library := ""
 var current_library_type := ""
@@ -1798,24 +1802,45 @@ func _build_plex_interface() -> void:
 	RetroTheme.progress(loading_bar)
 	loading_bar.visible = false
 	layout.add_child(loading_bar)
+	var body := HBoxContainer.new()
+	body.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	body.add_theme_constant_override("separation", 24)
+	layout.add_child(body)
 	var scroll := ScrollContainer.new()
 	scroll.follow_focus = true
+	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	layout.add_child(scroll)
+	body.add_child(scroll)
 	plex_list = VBoxContainer.new()
 	plex_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	plex_list.add_theme_constant_override("separation", 8)
 	scroll.add_child(plex_list)
+	# Only Library Selection uses this fixed, non-scrolling action column.
+	plex_actions = VBoxContainer.new()
+	plex_actions.custom_minimum_size.x = 350
+	plex_actions.add_theme_constant_override("separation", 12)
+	body.add_child(plex_actions)
+	plex_actions.hide()
 	var close := Button.new()
 	close.text = "Back"
 	close.custom_minimum_size = Vector2(320, 56)
 	_brand_button(close)
 	close.pressed.connect(_plex_back)
 	layout.add_child(close)
+	plex_close = close
 	_build_download_overlay(layer)
 	plex_panel.visible = false
 
 func _clear_plex_list() -> void:
+	# Restore the ordinary full-width layout whenever a Plex screen is rebuilt.
+	plex_actions.hide()
+	plex_close.show()
+	library_rows.clear()
+	library_cancel = null
+	library_submit = null
+	for child in plex_actions.get_children():
+		plex_actions.remove_child(child)
+		child.queue_free()
 	detail_trailer_button = null
 	detail_trailer_key = ""
 	detail_trailer_notice = null
@@ -4289,7 +4314,10 @@ func _render_library_selection() -> void:
 	main_canvas.hide()
 	_clear_plex_list()
 	plex_text.text = "Select media libraries for your rental experience. Music libraries can be classified as Music or Audiobooks."
-	_browse_button("Back without saving", _cancel_library_picker).grab_focus()
+	plex_actions.show()
+	plex_close.hide()
+	library_cancel = _browse_button("Back out without saving", _cancel_library_picker, plex_actions)
+	library_submit = _browse_button("Save and Open Store", _save_beta_libraries, plex_actions)
 	for kind in ["movie", "show", "artist"]:
 		var group := beta_libraries.filter(func(item): return str(item.get("type", "")) == kind)
 		if group.is_empty():
@@ -4303,6 +4331,7 @@ func _render_library_selection() -> void:
 			if kind == "artist":
 				var button := _browse_button(_library_mode_caption(item), func(): pass)
 				button.pressed.connect(_cycle_audio_library.bind(item, button))
+				_register_library_row(button)
 			else:
 				var toggle := CheckButton.new()
 				toggle.text = str(item["title"])
@@ -4311,11 +4340,26 @@ func _render_library_selection() -> void:
 				toggle.button_pressed = library_modes.get(key, "off") == kind
 				toggle.toggled.connect(_toggle_video_library.bind(key, kind))
 				plex_list.add_child(toggle)
-	library_submit = _browse_button("Save & open store", _save_beta_libraries)
-	_refresh_library_submit()
-	if beta_libraries.is_empty():
+				_register_library_row(toggle)
+	if library_rows.is_empty():
 		plex_text.text = "No supported libraries found on these servers."
-		_browse_button("Scan again", _load_libraries)
+		_register_library_row(_browse_button("Scan again", _load_libraries))
+	_refresh_library_submit()
+	for index in range(library_rows.size()):
+		var row := library_rows[index]
+		row.focus_neighbor_top = row.get_path_to(library_rows[maxi(0, index - 1)])
+		row.focus_neighbor_bottom = row.get_path_to(library_rows[mini(library_rows.size() - 1, index + 1)])
+	library_rows[0].grab_focus()
+
+func _register_library_row(row: Button) -> void:
+	row.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	library_rows.append(row)
+	row.focus_entered.connect(_remember_library_row.bind(row))
+
+func _remember_library_row(row: Button) -> void:
+	# Left returns to the last selected row, including one currently scrolled.
+	library_cancel.focus_neighbor_left = library_cancel.get_path_to(row)
+	library_submit.focus_neighbor_left = library_submit.get_path_to(row)
 
 func _library_mode_caption(item: Dictionary) -> String:
 	var mode := str(library_modes.get(str(item["key"]), "off"))
@@ -4335,6 +4379,14 @@ func _toggle_video_library(enabled: bool, key: String, kind: String) -> void:
 func _refresh_library_submit() -> void:
 	if is_instance_valid(library_submit):
 		library_submit.disabled = LibrarySelection.selected(beta_libraries, library_modes).is_empty()
+		# Right reaches Save directly whenever available, otherwise reaches Back.
+		var target := library_cancel if library_submit.disabled else library_submit
+		for row in library_rows:
+			row.focus_neighbor_right = row.get_path_to(target)
+		library_cancel.focus_neighbor_top = library_cancel.get_path_to(library_cancel)
+		library_cancel.focus_neighbor_bottom = library_cancel.get_path_to(target)
+		library_submit.focus_neighbor_top = library_submit.get_path_to(library_cancel)
+		library_submit.focus_neighbor_bottom = library_submit.get_path_to(library_submit)
 
 func _cancel_library_picker() -> void:
 	match library_picker_origin:
