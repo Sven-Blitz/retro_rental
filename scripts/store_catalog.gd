@@ -60,15 +60,81 @@ func build(inventory: Array, collections: Array) -> Array:
 		var by_genre := {}
 		var label := "MUSIC" if category == "music" else "BOOKS ON TAPE"
 		for item in audio[category]:
-			var genre := ""
-			for tag in item.get("Genre", []):
-				if tag is Dictionary and not str(tag.get("tag", "")).strip_edges().is_empty():
-					genre = str(tag["tag"]).to_upper()
-					break
+			var genre := _audio_genre(item, category)
 			var name: String = label + (" • " + genre if not genre.is_empty() else "")
 			by_genre.get_or_add(name, []).append(item)
 		var names := by_genre.keys()
 		names.sort()
 		for name in names:
-			sections.append({"title": name, "kind": category, "items": by_genre[name]})
+			var members: Array = by_genre[name]
+			if category == "audiobook":
+				members.sort_custom(func(a, b):
+					var author_a := str(a.get("parentTitle", ""))
+					var author_b := str(b.get("parentTitle", ""))
+					var author_order := author_a.naturalnocasecmp_to(author_b)
+					if author_order != 0:
+						return author_order < 0
+					return str(a.get("title", "")).naturalnocasecmp_to(str(b.get("title", ""))) < 0)
+			sections.append({"title": name, "kind": category, "items": members})
 	return sections
+
+
+## Plex may deliver distinct Genre entries or a semicolon-delimited legacy tag.
+## Media classification is already explicit in _library_type. Ignore generic
+## audiobook format markers when selecting its subject genre.
+static func _audio_genre(item: Dictionary, category: String) -> String:
+	for entry in item.get("Genre", []):
+		if not entry is Dictionary:
+			continue
+		var raw := str(entry.get("tag", "")).replace("\\", ";").replace("|", ";")
+		for part in raw.split(";", false):
+			var tag := part.strip_edges().to_upper()
+			if tag.is_empty():
+				continue
+			if category == "audiobook" and tag in ["AUDIOBOOK", "AUDIOBOOKS", "AUDIO BOOK", "AUDIO BOOKS", "SPEECH", "SPOKEN WORD", "BOOKS ON TAPE"]:
+				continue
+			if category == "audiobook" and tag in ["SCI-FI", "SCI FI", "SCIFI"]:
+				return "SCIENCE FICTION"
+			return tag
+	return ""
+
+## Pack adjacent genre groups consecutively, using one bay until capacity is
+## reached. Audio categories never mix with movie/TV or with each other.
+## Ranges retain searchable genre labels even when the physical shelf needs
+## the ordinary dense arrangement instead of four dedicated labeled rows.
+static func audio_bay_plan(sections: Array, capacity: int, row_limit: int, row_count: int) -> Array:
+	var plan: Array = []
+	capacity = maxi(1, capacity)
+	for category in ["music", "audiobook"]:
+		var label := "MUSIC" if category == "music" else "BOOKS ON TAPE"
+		var bay: Dictionary = {}
+		var first := true
+		for section in sections:
+			if not section is Dictionary or section.get("kind") != category or not section.get("items") is Array:
+				continue
+			var items: Array = section["items"]
+			var offset := 0
+			while offset < items.size():
+				if bay.is_empty():
+					bay = {"title": label, "items": [], "first": first, "audio_ranges": []}
+					first = false
+				var take := mini(items.size() - offset, capacity - bay["items"].size())
+				bay["audio_ranges"].append({"title": str(section.get("title", label)), "first": bay["items"].size(), "count": take})
+				bay["items"].append_array(items.slice(offset, offset + take))
+				offset += take
+				if bay["items"].size() == capacity:
+					_finish_audio_bay(bay, row_limit, row_count)
+					plan.append(bay)
+					bay = {}
+		if not bay.is_empty():
+			_finish_audio_bay(bay, row_limit, row_count)
+			plan.append(bay)
+	return plan
+
+static func _finish_audio_bay(bay: Dictionary, row_limit: int, row_count: int) -> void:
+	var ranges: Array = bay["audio_ranges"]
+	if ranges.size() == 1:
+		bay["title"] = ranges[0]["title"]
+	elif ranges.size() <= row_count and ranges.all(func(group): return int(group["count"]) <= row_limit):
+		# Each compact genre has its own labeled row, all within one shelf.
+		bay["short_rows"] = ranges
