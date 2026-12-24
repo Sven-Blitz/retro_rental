@@ -42,6 +42,8 @@ For updates, install the new APK **over** the existing Retro Rental installation
 
 **Startup and Android TV maintenance.** Store preparation now reports progress as shelves, fixtures, and DVD cases are built. Android TV builds include dedicated ticket-stub launcher artwork.
 
+**Media libraries (preview).** An isolated Android preview adds selectable Plex movie, TV, music and audiobook libraries. [Preview guide](docs/MEDIA_LIBRARY_PREVIEW.md). This is not yet part of the signed public release.
+
 **Maintenance and future ideas.** Startup, large-library performance, and playback checks continue as device maintenance. A separate lightweight 2.5D store and movie downloads are deferred. Plex remains the only supported media source. Roku and direct smart TV builds are not in active development.
 
 ## Feedback

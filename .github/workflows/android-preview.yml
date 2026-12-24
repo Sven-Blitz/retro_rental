@@ -2,7 +2,7 @@ name: Android side-by-side preview
 
 on:
   push:
-    branches: [android-media-sources-preview]
+    branches: [android-media-sources-preview, android-library-categories-preview]
 
 permissions:
   contents: read
@@ -67,6 +67,13 @@ jobs:
           timeout 60 godot --headless --path . -- --smoke-test 2>&1 | tee build/smoke.log
           grep -q RETRO_RENTAL_SMOKE_OK build/smoke.log
           if grep -E 'SCRIPT ERROR:|Parse Error:|ERROR:' build/smoke.log; then exit 1; fi
+      - name: Test selectable media categories
+        shell: bash
+        run: |
+          set -euo pipefail
+          timeout 60 godot --headless --path . --script res://tests/media_categories.gd 2>&1 | tee build/media-categories.log
+          grep -q RETRO_RENTAL_MEDIA_CATEGORIES_OK build/media-categories.log
+          if grep -E 'SCRIPT ERROR:|Parse Error:|ERROR:' build/media-categories.log; then exit 1; fi
       - name: Test native playback helpers
         shell: bash
         run: |
