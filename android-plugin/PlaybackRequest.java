@@ -14,7 +14,7 @@ final class PlaybackRequest {
     final Uri uri;
     final int resumeMs, durationMs, viewCount, previewMs;
     final long viewedAt;
-    final boolean enableSubtitles, autoplay, isTrailer;
+    final boolean enableSubtitles, autoplay, isTrailer, isAudio, isAudiobook;
     final String quality, audioLanguage, subtitleLanguage, subtitleSize, subtitleColor, subtitlePosition, nextKey, previousKey;
     final int mediaIndex, partIndex;
     final List<Marker> markers = new ArrayList<>();
@@ -33,7 +33,9 @@ final class PlaybackRequest {
         this.viewedAt = viewedAt; this.enableSubtitles = enableSubtitles;
         this.resumeMode = resumeMode; this.previewMs = previewMs; this.partPath = partPath;
         this.isTrailer = options.optBoolean("is_trailer", false);
-        this.quality = isTrailer ? "direct" : allowed(options.optString("quality"), "auto", "auto", "direct", "1080p", "720p", "480p");
+        this.isAudio = !isTrailer && options.optBoolean("is_audio", false);
+        this.isAudiobook = isAudio && "audiobook".equals(options.optString("audio_category"));
+        this.quality = (isTrailer || isAudio) ? "direct" : allowed(options.optString("quality"), "auto", "auto", "direct", "1080p", "720p", "480p");
         this.audioLanguage = language(options.optString("audio_language"));
         this.subtitleLanguage = allowed(options.optString("subtitle_language"), "automatic", "off", "automatic", "en", "es", "fr", "de", "ja");
         this.subtitleSize = allowed(options.optString("subtitle_size"), "normal", "small", "normal", "large");
@@ -143,7 +145,7 @@ final class PlaybackRequest {
     private static String language(String value) {
         return value.matches("[a-z]{2}") ? value : "";
     }
-    boolean canTranscode() { return !ratingKey.isEmpty() && !server.isEmpty() && !clientId.isEmpty(); }
+    boolean canTranscode() { return !isAudio && !ratingKey.isEmpty() && !server.isEmpty() && !clientId.isEmpty(); }
     Uri transcodeUri(String quality, String session) {
         String resolution = "1920x1080", bitrate = "8000";
         if ("720p".equals(quality)) { resolution = "1280x720"; bitrate = "4000"; }

@@ -4,13 +4,13 @@ The Quest APK is an experimental second export of Retro Rental from the same rep
 
 Use the right controller and trigger to select on the setup panel. Once the store is ready, the app enters the walkable store automatically. Look around with the headset, walk with the left stick, snap-turn with the right stick, and point and pull the right trigger to select a case or a station. The pointer turns gold over selectable items. Details open on the panel; closing them returns to VR. **B** toggles the panel and the walkable store once the store is ready. Start seated or standing in place and use the controllers instead of walking around the room.
 
-The headset uses the same blue-and-gold ticket-stub art, corrected lobby signs, and neighborhood store as the latest Android build. The headset app, launcher, and saved data remain separate.
+The headset includes the shared Android v0.4.185 improvements: ticket-stub branding and customizable overhead banner, real storefront preparation progress, dedicated media library selection, compact audiobook genre shelves, square audio cases, and the two-column library picker with persistent Back and Save actions. Select a Plex music library as Music, Audiobooks or Off. Audio playback, movie playback and controller comfort still need physical-headset testing; phone background playback and embedded M4B chapter navigation are not implemented. The headset app, launcher, and saved data remain separate.
 
 This is a headset test build, not a Meta Horizon Store release. It uses the preview workflow artifact from `quest-openxr-preview` and is intended for sideloading. A new preview may require reinstalling the Quest preview app; it does not overwrite the standard APK. Nothing here verifies performance, controller comfort, or native movie playback on a physical headset. The existing playback bridge is included; an immersive theater and in-headset playback still need device testing. No movie-download support is enabled for Quest.
 
 ## Build separation
 
-The Quest workflow uses the 64-bit Quest export preset and temporarily changes the entry scene only in its isolated checkout. It runs the standard app smoke tests plus Quest panel/rack ray tests before export. The standalone Android preset still uses the normal main scene and excludes the Quest overlay code.
+The Quest workflow uses the 64-bit Quest export preset and temporarily changes the entry scene only in its isolated checkout. It runs the standard app smoke tests, media categories, offline and loading progress tests, plus Quest panel/rack ray tests and a startup test from the exported Quest resource pack before export. The standalone Android preset still uses the normal main scene and excludes the Quest overlay code.
 
 ## Preview checklist
 

@@ -55,7 +55,7 @@ func remember_offline_inventory(libraries: Array) -> void:
 		return
 	var selected: Array = []
 	for library in libraries:
-		selected.append({"key": str(library["key"]), "title": str(library.get("title", "")), "type": str(library.get("type", ""))})
+		selected.append({"key": str(library["key"]), "title": str(library.get("title", "")), "type": str(library.get("type", "")), "mode": str(library.get("mode", library.get("type", "")))})
 	file.store_string(JSON.stringify({"scope": cache.scope, "libraries": selected,
 		"source_keys": active_sources.keys()}))
 	var result := file.get_error()
@@ -834,7 +834,7 @@ func load_libraries() -> void:
 				browse_error.emit("Could not load libraries from " + str(route["name"]) + ". Check its connection and retry.")
 				return
 			for item in source_reply[1]["MediaContainer"].get("Directory", []):
-				if item is Dictionary and str(item.get("type", "")) in ["movie", "show"] and valid_media_key(str(item.get("key", ""))):
+				if item is Dictionary and str(item.get("type", "")) in ["movie", "show", "artist"] and valid_media_key(str(item.get("key", ""))):
 					combined.append({"key": str(item["key"]), "title": str(item.get("title", "Library")) + " (" + str(route["name"]) + ")", "type": str(item["type"])})
 		libraries_ready.emit(combined)
 		return
@@ -851,7 +851,7 @@ func load_libraries() -> void:
 	var directories = reply[1]["MediaContainer"].get("Directory", [])
 	if directories is Array:
 		for item in directories:
-			if item is Dictionary and str(item.get("type", "")) in ["movie", "show"] and str(item.get("key", "")).is_valid_int():
+			if item is Dictionary and str(item.get("type", "")) in ["movie", "show", "artist"] and str(item.get("key", "")).is_valid_int():
 				result.append({"key": str(item["key"]), "title": str(item.get("title", "Library")), "type": str(item["type"])})
 	libraries_ready.emit(result)
 
@@ -917,7 +917,7 @@ func _inventory_page(state: Dictionary, stage: Dictionary, job: Dictionary) -> v
 	_inventory_inflight += 1
 	stage["active"] += 1
 	var started := Time.get_ticks_msec()
-	var path := str(job["path"]) + "?X-Plex-Container-Start=%d&X-Plex-Container-Size=%d" % [job["offset"], PAGE_SIZE]
+	var path := str(job["path"]) + ("&" if "?" in str(job["path"]) else "?") + "X-Plex-Container-Start=%d&X-Plex-Container-Size=%d" % [job["offset"], PAGE_SIZE]
 	var reply := await _store_cached_metadata(path, str(job["source"]), bool(state["background"]))
 	_inventory_inflight -= 1
 	stage["active"] -= 1
@@ -1016,12 +1016,19 @@ func load_store_inventory(libraries: Array, background: bool = false) -> void:
 		"background": background, "ceiling": BACKGROUND_INVENTORY_MAX if background else INVENTORY_MAX}
 	var library_jobs: Array = []
 	var collection_lists: Array = []
+	var audio_tracks: Array = []
 	for library in libraries:
 		if not library is Dictionary or not valid_media_key(str(library.get("key", ""))):
 			continue
 		var key := str(library["key"])
 		var prefix := "/library/sections/" + native_key(key)
-		library_jobs.append(_inventory_job(key, prefix + "/all", library))
+		if str(library.get("type", "")) == "artist":
+			if str(library.get("mode", "")) not in ["music", "audiobook"]:
+				continue
+			library_jobs.append(_inventory_job(key, prefix + "/all?type=9", library))
+			audio_tracks.append(_inventory_job(key, prefix + "/all?type=10", library))
+		else:
+			library_jobs.append(_inventory_job(key, prefix + "/all", library))
 		if str(library.get("type", "")) == "movie":
 			collection_lists.append(_inventory_job(key, prefix + "/collections", library))
 	if not await _load_inventory_stage(state, library_jobs, "Loading library titles", not background):
@@ -1029,16 +1036,18 @@ func load_store_inventory(libraries: Array, background: bool = false) -> void:
 	var inventory: Array = []
 	var show_jobs: Array = []
 	for job in library_jobs:
-		var library_type := str(job["data"].get("type", ""))
+		var library_type := str(job["data"].get("mode", job["data"].get("type", "")))
 		for item in job["items"]:
 			if not item is Dictionary:
+				continue
+			if library_type in ["music", "audiobook"] and str(item.get("type", "")) != "album":
 				continue
 			item["_library_type"] = library_type
 			inventory.append(item)
 			var key := str(item.get("ratingKey", ""))
 			if library_type == "show" and valid_media_key(key):
 				show_jobs.append(_inventory_job(key, "/library/metadata/" + native_key(key) + "/children"))
-	if not await _load_inventory_stage(state, collection_lists + show_jobs, "Loading collection lists and TV seasons"):
+	if not await _load_inventory_stage(state, collection_lists + show_jobs + audio_tracks, "Loading collections, seasons and audio tracks"):
 		return
 	var collection_jobs: Array = []
 	var season_jobs: Array = []
@@ -1068,6 +1077,16 @@ func load_store_inventory(libraries: Array, background: bool = false) -> void:
 		tv_artwork.append_array(show_job["items"].filter(func(item): return item is Dictionary))
 		for season_job in show_job.get("seasons", []):
 			tv_artwork.append_array(season_job["items"].filter(func(item): return item is Dictionary))
+	# Store child metadata for offline chapter lists and exact per-track progress.
+	var album_keys := {}
+	for item in inventory:
+		if str(item.get("type", "")) == "album":
+			album_keys[str(item.get("ratingKey", ""))] = true
+	for job in audio_tracks:
+		for item in job["items"]:
+			if item is Dictionary and str(item.get("type", "")) == "track" and album_keys.has(str(item.get("parentRatingKey", ""))):
+				item["_library_type"] = str(job["data"]["mode"])
+				tv_artwork.append(item)
 	if background:
 		background_inventory_ready.emit(inventory, collections, tv_artwork)
 	else:
@@ -1086,7 +1105,11 @@ func _snapshot_path(libraries: Array) -> String:
 func _snapshot_signature(libraries: Array) -> String:
 	var keys: Array[String] = []
 	for library in libraries:
-		keys.append(str(library["key"]))
+		var key := str(library["key"])
+		# Preserve old movie/TV snapshot fingerprints while isolating audio modes.
+		if str(library.get("type", "")) == "artist":
+			key += ":" + str(library.get("mode", ""))
+		keys.append(key)
 	keys.sort()
 	return JSON.stringify(keys).sha256_text()
 
@@ -1358,7 +1381,7 @@ func _sanitize_container(source: Dictionary) -> Dictionary:
 			if not item is Dictionary:
 				continue
 			var filtered := {}
-			for key in ["key", "title", "type", "ratingKey", "year", "summary", "thumb", "art", "rating", "audienceRating", "contentRating", "duration", "parentRatingKey", "grandparentRatingKey", "index", "parentIndex", "grandparentTitle", "addedAt", "originallyAvailableAt", "viewOffset", "viewCount", "lastViewedAt"]:
+			for key in ["key", "title", "type", "ratingKey", "year", "summary", "thumb", "art", "rating", "audienceRating", "contentRating", "duration", "parentRatingKey", "grandparentRatingKey", "index", "parentIndex", "parentTitle", "grandparentTitle", "addedAt", "originallyAvailableAt", "viewOffset", "viewCount", "lastViewedAt"]:
 				if item.has(key):
 					filtered[key] = str(item[key]).split("?")[0] if key in ["thumb", "art"] else item[key]
 			var genres: Array = []

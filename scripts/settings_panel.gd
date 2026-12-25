@@ -4,6 +4,8 @@ const DeviceSettings = preload("res://scripts/device_settings.gd")
 
 signal apply_requested(values: Dictionary)
 signal cancel_requested
+signal media_libraries_requested
+var media_library_button: Button
 
 var draft: Dictionary = {}
 var choices: Dictionary = {}
@@ -82,6 +84,8 @@ func _ready() -> void:
 	error_label.add_theme_font_size_override("font_size", 17)
 	error_label.hide()
 	content.add_child(error_label)
+	media_library_button = _button("Media libraries • Choose movies, TV, music and audiobooks", func(): media_libraries_requested.emit())
+	rows.add_child(media_library_button)
 	var footer := HBoxContainer.new()
 	footer.add_theme_constant_override("separation", 10)
 	content.add_child(footer)
@@ -98,6 +102,7 @@ func _ready() -> void:
 	var ordered: Array[Button] = []
 	for key in choices:
 		ordered.append(choices[key])
+	ordered.append(media_library_button)
 	ordered.append(apply_button)
 	for i in range(ordered.size()):
 		ordered[i].focus_neighbor_top = ordered[i].get_path_to(ordered[maxi(i - 1, 0)])
@@ -355,3 +360,6 @@ func _refresh() -> void:
 		elif key in ["audio_language", "subtitle_language"]:
 			caption = {"en": "English", "es": "Spanish", "fr": "French", "de": "German", "ja": "Japanese"}.get(value, caption)
 		choices[key].text = caption + "  ›"
+
+func set_media_libraries_available(available: bool) -> void:
+	media_library_button.disabled = not available

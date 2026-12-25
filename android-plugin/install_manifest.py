@@ -1,4 +1,6 @@
 import pathlib
+import re
+import shutil
 import sys
 p = pathlib.Path(sys.argv[1])
 text = p.read_text(encoding="utf-8")
@@ -10,4 +12,21 @@ if marker not in text:
     if text.count("</application>") != 1:
         raise SystemExit("Expected exactly one application element")
     text = text.replace("</application>", '<meta-data android:name="org.godotengine.plugin.v2.RetroRentalVault" android:value="com.svenblitz.retrorental.RetroRentalVault" />\n    </application>')
-    p.write_text(text, encoding="utf-8")
+# Godot generates a separate export manifest; Gradle merges this base
+# application attribute into the APK without changing the mobile icon.
+banner = '@drawable/retro_rentals_tv_banner'
+application = list(re.finditer(r'<application\b[^>]*>', text))
+if len(application) != 1:
+    raise SystemExit("Expected exactly one application start tag")
+opening = application[0]
+existing = re.search(r'android:banner\s*=\s*["\']([^"\']+)["\']', opening.group())
+if existing and existing.group(1) != banner:
+    raise SystemExit("Existing application banner does not match Retro Rentals")
+if not existing:
+    offset = opening.start() + len("<application")
+    text = text[:offset] + f' android:banner="{banner}"' + text[offset:]
+resource_dir = p.parent / 'res' / 'drawable-xhdpi'
+resource_dir.mkdir(parents=True, exist_ok=True)
+filename = 'retro_rentals_tv_banner.png'
+shutil.copyfile(pathlib.Path(__file__).with_name(filename), resource_dir / filename)
+p.write_text(text, encoding="utf-8")

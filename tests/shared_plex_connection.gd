@@ -47,7 +47,7 @@ func run() -> void:
 	plex.connected.connect(func(_name): plex.load_libraries())
 	await plex.select_server(0)
 	assert(plex.server_url == "https://relay.example" and plex.server_token == "fixture-shared-token", "Secure relay fallback failed")
-	assert(collected.size() == 2 and collected[0]["key"] == "7" and collected[1]["key"] == "9", "Authorized shared movie and TV libraries must load")
+	assert(collected.size() == 3 and collected[0]["key"] == "7" and collected[1]["key"] == "9" and collected[2]["type"] == "artist", "Authorized shared movie, TV and music libraries must load")
 	assert(plex.calls == [
 		[DISCOVERY, HTTPClient.METHOD_GET, "fixture-account-token"],
 		["https://local.example:32400" + LIBRARIES, HTTPClient.METHOD_GET, "fixture-shared-token"],
@@ -60,7 +60,7 @@ func run() -> void:
 	plex.server_connection_failed.connect(func(reason): failures.append(reason))
 	plex.requests["https://relay.example" + LIBRARIES + "/"] = [false, null, 0, HTTPRequest.RESULT_TLS_HANDSHAKE_ERROR]
 	await plex.select_server(0)
-	assert(plex.server_url == "https://relay.example" and plex.servers.size() == 1 and collected.size() == 2, "A failed switch must leave the existing server and choices intact")
+	assert(plex.server_url == "https://relay.example" and plex.servers.size() == 1 and collected.size() == 3, "A failed switch must leave the existing server and choices intact")
 	assert(failures.size() == 1 and "Local: DNS lookup failed" in failures[0] and "Remote: HTTP 401" in failures[0] and "Relay: TLS check failed" in failures[0], "Connection diagnostics must distinguish DNS, access, and TLS")
 	assert(not "fixture-shared-token" in failures[0] and not "direct.example" in failures[0], "Connection diagnostics must omit tokens and addresses")
 	plex.servers[0]["token"] = ""

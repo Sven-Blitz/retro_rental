@@ -2,7 +2,7 @@ name: Android side-by-side preview
 
 on:
   push:
-    branches: [android-media-sources-preview]
+    branches: [android-media-sources-preview, android-library-categories-preview]
 
 permissions:
   contents: read
@@ -67,6 +67,25 @@ jobs:
           timeout 60 godot --headless --path . -- --smoke-test 2>&1 | tee build/smoke.log
           grep -q RETRO_RENTAL_SMOKE_OK build/smoke.log
           if grep -E 'SCRIPT ERROR:|Parse Error:|ERROR:' build/smoke.log; then exit 1; fi
+      - name: Launch exported Android resource pack
+        shell: bash
+        run: |
+          set -euo pipefail
+          pack_dir="$(mktemp -d "$RUNNER_TEMP/retro-pack-test.XXXXXX")"
+          godot --headless --path . --export-pack Android "$pack_dir/retro-startup.pck" 2>&1 | tee build/pack-export.log
+          test -s "$pack_dir/retro-startup.pck"
+          # Run outside the repo: a missing packaged script cannot fall back to source.
+          timeout 60 godot --headless --path "$pack_dir" --main-pack "$pack_dir/retro-startup.pck" -- --packaged-startup-test 2>&1 | tee build/pack-startup.log
+          grep -q RETRO_RENTAL_PACKAGED_STARTUP_OK build/pack-startup.log
+          if grep -E 'SCRIPT ERROR:|Parse Error:|ERROR:' build/pack-startup.log; then exit 1; fi
+          rm -rf "$pack_dir"
+      - name: Test selectable media categories
+        shell: bash
+        run: |
+          set -euo pipefail
+          timeout 60 godot --headless --path . --script res://tests/media_categories.gd 2>&1 | tee build/media-categories.log
+          grep -q RETRO_RENTAL_MEDIA_CATEGORIES_OK build/media-categories.log
+          if grep -E 'SCRIPT ERROR:|Parse Error:|ERROR:' build/media-categories.log; then exit 1; fi
       - name: Test native playback helpers
         shell: bash
         run: |
@@ -145,6 +164,20 @@ jobs:
           grep -q 'arm64-v8a' build/preview-info.txt
           grep -q 'armeabi-v7a' build/preview-info.txt
           grep -q 'android.intent.category.LEANBACK_LAUNCHER' build/preview-manifest.txt
+          grep -Eq 'android:banner\([^)]*\)=@0x[[:xdigit:]]+' build/preview-manifest.txt
+          # AAPT2 optimizes resource filenames; resolve the banner from the APK manifest.
+          python3 - "$apk" "build/preview-info.txt" <<'PY'
+          import re, struct, sys, zipfile
+          from pathlib import Path
+          text = Path(sys.argv[2]).read_text()
+          match = re.search(r"^application:.*\bbanner='([^']+)'", text, re.M)
+          assert match, "APK has no resolved TV banner"
+          with zipfile.ZipFile(sys.argv[1]) as apk:
+              data = apk.read(match.group(1))
+          assert data[:8] == b"\x89PNG\r\n\x1a\n" and data[12:16] == b"IHDR", "TV banner is not a PNG"
+          assert struct.unpack(">II", data[16:24]) == (320, 180), "TV banner must be 320 x 180"
+          print("Verified 320 x 180 Android TV banner:", match.group(1))
+          PY
           grep -q 'org.godotengine.plugin.v2.RetroRentalVault' build/preview-manifest.txt
           (cd build && sha256sum retro-rental-preview.apk > preview-sha256.txt)
       - name: Upload installable preview APK

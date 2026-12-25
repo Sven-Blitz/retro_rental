@@ -2,7 +2,7 @@
 
 <img src="assets/retro_rentals_ticket.png" width="480" alt="Retro Rentals, your neighborhood video store.">
 
-Your neighborhood video store. Walk the aisles of a 3D rental shop, browse your Plex movies and TV shows, and pick something to watch. Browse by genre or collection, pick up a DVD-style case, and play something from your own library or a Plex server shared with you. The store takes its cues from the late ’80s and early ’90s.
+Your neighborhood video store. Walk the aisles of a 3D rental shop, browse your Plex movies, TV shows, music and audiobooks, and pick something to watch or listen to. Browse by genre or collection, pick up a DVD-style or square audio case, and play something from your own library or a Plex server shared with you. The store takes its cues from the late ’80s and early ’90s.
 
 It’s an independently built Android and Android TV app inspired by Halcyon’s walkable video store. Retro Rental connects directly to Plex using your account. It doesn’t use Halcyon code or art, and it doesn’t require a Halcyon server, a browser, or a separate Retro Rental server.
 
@@ -10,11 +10,12 @@ It’s an independently built Android and Android TV app inspired by Halcyon’s
 
 ## What you can do today
 
-- **Walk the store or browse a 2D directory.** Explore a late-’80s and early-’90s neighborhood video store with warm wall lighting, woodgrain shelf ends, framed movie posters, and DVD-style cases. The movie posters on the walls and shelf ends rotate together without duplicates. Find a Movie and Continue Watching are at the tile edge and open from either side. Genres and collections with 1–8 titles share standard shelves, one labeled row per group. Groups with 9–14 titles use square wire racks with 18 slots across four sides and three rows; groups with 15 or more have dedicated shelves. Unused slots stay empty. Use a TV remote, touch controls, or a gamepad.
-- **Find a title and follow directions to its shelf.** Search from Find a Movie or the Checkout desk. Directions are available from those search results, not from individual title pages.
+- **Walk the store or browse a 2D directory.** Explore a late-’80s and early-’90s neighborhood video store with warm wall lighting, woodgrain shelf ends, framed movie posters, and DVD-style cases. The movie posters on the walls and shelf ends rotate together without duplicates. The search and continue-playback podiums are at the tile edge and open from either side. Audio libraries add square album and audiobook cases. Genres and collections with 1–8 titles share standard shelves, one labeled row per group. Groups with 9–14 titles use square wire racks with 18 slots across four sides and three rows; groups with 15 or more have dedicated shelves. Unused slots stay empty. Use a TV remote, touch controls, or a gamepad.
+- **Find a title and follow directions to its shelf.** Search from the Find a Title (Find a Movie for video-only stores) or Checkout desk. Directions are available from those search results, not from individual title pages.
 - **Watch and pick up where you left off.** Open movie and TV-series details, browse seasons and episodes, use Continue Watching or your rental queue, and resume playback. The Android player supports compatible audio and subtitle tracks, including subtitle search through Plex when available. Title pages can play trailers when Plex provides them.
-- **Browse multiple Plex servers together.** Select one or more servers your Plex account can access to fill a single store. Plex is the only supported media source.
-- **Browse the last synced store offline.** After one successful online sync on this version, you can browse cached covers, title details, seasons and episodes, and edit your rental queue when Plex is unreachable. A small **Offline** badge shows when you’re browsing saved data. Playback and trailers still need Plex; movies aren’t downloaded.
+- **Choose media libraries from multiple Plex servers.** Select which movie and TV libraries to include, then classify individual Plex Music libraries as Music, Audiobooks or Off. Use Settings → Media libraries to change your selection without restarting. New music and audiobook libraries default to Off; existing movie and TV selections are retained.
+- **Listen to music and audiobooks.** Browse album and book covers, track or chapter lists, then stream with playback speed and resume controls. Book progress uses Plex track metadata and local playback bookmarks. Enable Store track progress in the audiobook library’s advanced settings. Embedded M4B chapter navigation and background playback with the phone screen locked are not yet supported.
+- **Browse the last synced store offline.** After one successful online sync on this version, you can browse cached covers, title details, seasons, episodes, albums and audio track lists, and edit your rental queue when Plex is unreachable. A small **Offline** badge shows when you’re browsing saved data. Playback and trailers still need Plex; media downloads are not enabled.
 - **Make the store yours.** Open Settings from the computer near Checkout. Customize the **Retro Rentals** banner, choose your menu colors, sharpen box fronts, or switch between **Genres** (the default) and **Genres & Collections** under Store layout without restarting. Saved layout choices are kept when updating. The entrance overview explains the controls and points you to Checkout and Find a Movie. Look for Ashley’s Treats, the lobby’s popcorn and candy stand.
 
 ## Install and update
@@ -39,6 +40,10 @@ For updates, install the new APK **over** the existing Retro Rental installation
 **Phase 4: complete.** The neighborhood video store, Plex multi-server browsing, in-store Settings, and offline browsing of the last synced store are available on Android. Featured displays and posters rotate recent releases, new library additions, and Staff Picks. On supported Fire TV Sticks, the store queues shelf and rack covers in the background without waiting for you to walk up to them. The shelf texture defaults to 128 px on Fire TV and 192 px on other devices. Change it in **Settings → Graphics & performance**.
 
 **Latest branding update.** The blue-and-gold ticket-stub mark now appears on the Android launcher and throughout the store. Two tickets flank the overhead banner’s name, which defaults to **Retro Rentals** and can be changed in Settings.
+
+**Startup and Android TV maintenance.** Store preparation now reports progress as shelves, fixtures, and DVD cases are built. Android TV builds include dedicated ticket-stub launcher artwork. The media library selector is included in the Android package so the title screen loads correctly after updating.
+
+**Media library expansion.** Select movies, TV, music and audiobooks by library across your Plex servers, with dedicated audio shelves and foreground listening controls. [Media library guide](docs/MEDIA_LIBRARY_PREVIEW.md). Background audio and embedded audiobook chapters remain future ideas.
 
 **Maintenance and future ideas.** Startup, large-library performance, and playback checks continue as device maintenance. A separate lightweight 2.5D store and movie downloads are deferred. Plex remains the only supported media source. Roku and direct smart TV builds are not in active development.
 

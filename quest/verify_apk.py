@@ -81,6 +81,8 @@ def main():
                 issues.append(f"Missing ARM64 {lib}")
         if "assets/_cl_" not in names or b"--xr_mode_openxr" not in archive.read("assets/_cl_"):
             issues.append("Missing Godot's runtime OpenXR launch flag")
+        if not any(path in names for path in ("assets/scripts/library_selection.gdc", "assets/scripts/library_selection.gd")):
+            issues.append("Missing packaged shared media library selector")
         if "assets/project.binary" not in names or b"res://quest/launch.tscn" not in archive.read("assets/project.binary"):
             issues.append("Packaged Godot project does not use the Quest entry scene")
     for issue in issues:

@@ -34,6 +34,11 @@ func _check() -> void:
 	store.inspect_requested.connect(func(item: Dictionary): emitted.append(item))
 	store.select_ray(slot + outward * 2.0, -outward)
 	assert(emitted == [movie], "Controller selection did not use the shared detail signal")
+	var book := {"ratingKey": "quest-book", "title": "Quest Book", "type": "album", "_library_type":"audiobook"}
+	store.show_catalog([{"title": "BOOKS ON TAPE", "items": [book], "kind":"audiobook"}])
+	var book_slot: Vector3 = store._case_position(0, 0)
+	var book_ray := Basis(Vector3.UP, float(store.bays[0]["yaw"])).z
+	assert(store.ray_target(book_slot + book_ray * 2.0, -book_ray).get("item", {}) == book, "Controller must target the square audiobook cases")
 	store.queue_free()
 	_check_direct_entry(movie)
 	print("RETRO_RENTAL_QUEST_SMOKE_OK")
@@ -49,6 +54,15 @@ func _check_direct_entry(movie: Dictionary) -> void:
 	stage.head.position = Vector3(0.22, 3.15, 0.08)
 	stage._sync_view(true)
 	assert(not stage.immersive and stage.panel.visible, "Setup and loading should stay on the panel")
+	stage.app.beta_libraries = [{"key":"1", "title":"Movies", "type":"movie"}, {"key":"2", "title":"Books", "type":"artist"}]
+	stage.app.library_modes = {"1":"movie", "2":"audiobook"}
+	stage.app._render_library_selection()
+	assert(stage.app.plex_actions.visible and stage.app.library_submit.visible and not stage.app.library_submit.disabled)
+	assert(stage.app.library_rows.size() == 2 and stage.app.library_rows[0].get_node(stage.app.library_rows[0].focus_neighbor_right) == stage.app.library_submit)
+	stage._sync_view(true)
+	assert(stage.panel.visible and not stage.immersive, "Library selection stays on the Quest panel")
+	stage.app.plex_panel.hide()
+	stage.app._clear_plex_list()
 	var shared_store: Node3D = stage.app.full_store
 	shared_store.show_catalog([{"title": "Test", "items": [movie]}])
 	stage.app._open_store_overview()

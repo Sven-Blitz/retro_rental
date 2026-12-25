@@ -62,6 +62,19 @@ jobs:
           timeout 60 godot --headless --path . -- --smoke-test 2>&1 | tee build/smoke.log
           grep -q RETRO_RENTAL_SMOKE_OK build/smoke.log
           if grep -E 'SCRIPT ERROR:|Parse Error:|ERROR:' build/smoke.log; then exit 1; fi
+      - name: Test shared media categories and startup regressions
+        shell: bash
+        run: |
+          set -euo pipefail
+          for suite in media_categories offline_store store_progress plex_inventory_workers plex_multi_server; do
+            timeout 60 godot --headless --path . --script "res://tests/$suite.gd" 2>&1 | tee "build/$suite.log"
+            if grep -E 'SCRIPT ERROR:|Parse Error:|ERROR:' "build/$suite.log"; then exit 1; fi
+          done
+          grep -q RETRO_RENTAL_MEDIA_CATEGORIES_OK build/media_categories.log
+          grep -q RETRO_RENTAL_OFFLINE_STORE_OK build/offline_store.log
+          grep -q 'Store preparation progress and cancellation passed' build/store_progress.log
+          grep -q RETRO_RENTAL_PLEX_INVENTORY_WORKERS_OK build/plex_inventory_workers.log
+          grep -q RETRO_RENTAL_MULTI_PLEX_OK build/plex_multi_server.log
       - name: Test native playback helpers
         shell: bash
         run: |
@@ -127,6 +140,17 @@ jobs:
           mkdir -p android/build/src/main/java/com/svenblitz/retrorental/quest
           cp quest/QuestActivity.java android/build/src/main/java/com/svenblitz/retrorental/quest/
           python3 quest/configure_export.py manifest android/build/src/main/AndroidManifest.xml
+      - name: Launch exported Quest resource pack with simulated headset
+        shell: bash
+        run: |
+          set -euo pipefail
+          pack_dir="$(mktemp -d "$RUNNER_TEMP/quest-pack-test.XXXXXX")"
+          godot --headless --path . --export-pack "Meta Quest Preview" "$pack_dir/quest-startup.pck" 2>&1 | tee build/quest-pack-export.log
+          test -s "$pack_dir/quest-startup.pck"
+          timeout 60 godot --headless --xr-mode off --path "$pack_dir" --main-pack "$pack_dir/quest-startup.pck" --script res://quest/smoke.gd 2>&1 | tee build/quest-pack-startup.log
+          grep -q RETRO_RENTAL_QUEST_SMOKE_OK build/quest-pack-startup.log
+          if grep -E 'SCRIPT ERROR:|Parse Error:|ERROR:' build/quest-pack-startup.log; then exit 1; fi
+          rm -rf "$pack_dir"
       - name: Export and verify isolated preview APK
         shell: bash
         run: |

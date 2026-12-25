@@ -2,6 +2,7 @@ extends Node3D
 const BannerSettings = preload("res://scripts/device_settings.gd")
 const RetroTheme = preload("res://scripts/retro_theme.gd")
 const StoreSurfaces = preload("res://scripts/store_surfaces.gd")
+const StoreCatalog = preload("res://scripts/store_catalog.gd")
 const ERA_TEAL := Color("23696a")
 const ERA_BURGUNDY := Color("663249")
 const ERA_PLUM := Color("382638")
@@ -85,6 +86,8 @@ var cases: Array[MeshInstance3D] = []
 var covers: Array[MeshInstance3D] = []
 var case_body_mesh: BoxMesh
 var case_cover_mesh: QuadMesh
+var audio_body_mesh: BoxMesh
+var audio_cover_mesh: QuadMesh
 var contact_shadow_texture: ImageTexture
 var camera: Camera3D
 var overlay: CanvasLayer
@@ -332,7 +335,7 @@ func _compact_layout(count: int, rows: int) -> Array[Vector3]:
 			result.append(Vector3(x, 0.0, pod_z))
 	return result
 
-func show_catalog(sections: Array, reuse_cover_textures: bool = false) -> void:
+func show_catalog(sections: Array, reuse_cover_textures: bool = false, progress := Callable()) -> void:
 	clear_route()
 	route_grid = null
 	bays.clear()
@@ -345,6 +348,8 @@ func show_catalog(sections: Array, reuse_cover_textures: bool = false) -> void:
 		child.queue_free()
 	rack_centers.clear()
 	compact_centers.clear()
+	if progress.is_valid() and not await progress.call(0.02, "Sorting titles"):
+		return
 	var compact_count := 0
 	var compact_faces := 0
 	var shared_bay: Dictionary = {}
@@ -353,6 +358,8 @@ func show_catalog(sections: Array, reuse_cover_textures: bool = false) -> void:
 			continue
 		var items: Array = section["items"]
 		if items.is_empty():
+			continue
+		if section.get("kind") in ["music", "audiobook"]:
 			continue
 		var grouped: bool = section.get("kind") in ["genre", "collection"]
 		var caption := str(section.get("title", "TITLES"))
@@ -369,6 +376,11 @@ func show_catalog(sections: Array, reuse_cover_textures: bool = false) -> void:
 		else:
 			for offset in range(0, items.size(), rack_fill):
 				_add_bay(str(section.get("title", "TITLES")), items.slice(offset, offset + rack_fill), offset == 0, false)
+	for audio_bay in StoreCatalog.audio_bay_plan(sections, mini(rack_fill, SLOTS_PER_BAY), SHARED_ROW_LIMIT, SHARED_SHELF_ROWS):
+		_add_bay(audio_bay["title"], audio_bay["items"], audio_bay["first"], false)
+		bays[-1]["audio_ranges"] = audio_bay["audio_ranges"]
+		if audio_bay.has("short_rows"):
+			bays[-1]["short_rows"] = audio_bay["short_rows"]
 	if bays.is_empty():
 		return
 	rack_rows = maxi(2, ceili(float(compact_count) / (COMPACT_POD_X.size() * COMPACT_POD_SIZE)))
@@ -390,6 +402,8 @@ func show_catalog(sections: Array, reuse_cover_textures: bool = false) -> void:
 			locations.append({"origin": center, "yaw": 0.0, "wall": false})
 			locations.append({"origin": center, "yaw": PI, "wall": false})
 	compact_centers = _compact_layout(compact_count, rack_rows)
+	if progress.is_valid() and not await progress.call(0.08, "Arranging shelves"):
+		return
 	var start := 0
 	while start < bays.size():
 		if bays[start]["compact"]:
@@ -409,6 +423,8 @@ func show_catalog(sections: Array, reuse_cover_textures: bool = false) -> void:
 		var anchor: Vector3 = seed["origin"]
 		var department_positions: Array[Vector3] = []
 		for i in range(start, finish):
+			if progress.is_valid() and not await progress.call(lerpf(0.08, 0.30, float(i) / bays.size()), "Arranging shelves"):
+				return
 			var best_index := 0
 			var best_score := INF
 			for j in range(locations.size()):
@@ -433,6 +449,8 @@ func show_catalog(sections: Array, reuse_cover_textures: bool = false) -> void:
 			if not bool(location["wall"]) and not rack_centers.has(origin):
 				rack_centers.append(origin)
 		start = finish
+	if progress.is_valid() and not await progress.call(0.30, "Building the storefront"):
+		return
 	rack_count = rack_centers.size()
 	var depth := FRONT_Z - back_z
 	var center_z := (back_z + FRONT_Z) * 0.5
@@ -474,6 +492,8 @@ func show_catalog(sections: Array, reuse_cover_textures: bool = false) -> void:
 	_box(Vector3(0.57, 0.44, 0.025), Vector3(18, 2.55, 12.25), Color("244a80"), true)
 	_ticket_sign("Checkout", Vector3(19, 0.95, 10.72), PI, 2.15)
 	_build_store_finish(back_z, depth, center_z)
+	if progress.is_valid() and not await progress.call(0.40, "Building the lobby"):
+		return
 	_add_contact_shadows()
 	_add_lobby_details()
 	_build_interactive_stations()
@@ -488,6 +508,8 @@ func show_catalog(sections: Array, reuse_cover_textures: bool = false) -> void:
 	_add_wayfinding()
 	if rack_count > 0:
 		_rack_meshes()
+	if progress.is_valid() and not await progress.call(0.50, "Adding signs and fixtures"):
+		return
 	_add_neighborhood_endcaps()
 	_seed_movie_posters()
 	for wall in range(bays.size()):
@@ -506,10 +528,17 @@ func show_catalog(sections: Array, reuse_cover_textures: bool = false) -> void:
 	camera.rotation = Vector3.ZERO
 	browsing = false
 	back_selected = false
+	if progress.is_valid() and not await progress.call(0.63, "Preparing media cases"):
+		return
 	var cover_count := 0
 	for bay in bays:
 		cover_count += bay["items"].size()
-	_ensure_cover_slots(cover_count)
+	if progress.is_valid():
+		await _ensure_cover_slots(cover_count, progress)
+		if progress.is_valid() and not await progress.call(0.81, "Placing media cases"):
+			return
+	else:
+		_ensure_cover_slots(cover_count)
 	if not reuse_cover_textures:
 		shared_cover_textures.clear()
 	for n in range(pool_keys.size()):
@@ -517,11 +546,16 @@ func show_catalog(sections: Array, reuse_cover_textures: bool = false) -> void:
 		cases[n].hide()
 		covers[n].hide()
 		(covers[n].material_override as StandardMaterial3D).albedo_texture = null
+	if progress.is_valid():
+		await _place_covers(progress)
+		if progress.is_valid() and not await progress.call(1.0, "Store layout ready"):
+			return
+	else:
+		_place_covers()
 	active = true
 	visible = true
 	overlay.visible = true
 	camera.current = true
-	_place_covers()
 	_update_info()
 
 func pause_room() -> void:
@@ -574,6 +608,9 @@ func _short_case_x(index: int, count: int) -> float:
 func _department_for_slot(bay: int, slot: int) -> String:
 	if bays[bay].has("short_rows"):
 		return str(bays[bay]["short_rows"][_short_row_for_slot(bay, slot)]["title"])
+	for group in bays[bay].get("audio_ranges", []):
+		if slot >= int(group["first"]) and slot < int(group["first"]) + int(group["count"]):
+			return str(group["title"])
 	return str(bays[bay]["title"])
 
 func _case_position(bay: int, slot: int) -> Vector3:
@@ -592,13 +629,15 @@ func _case_position(bay: int, slot: int) -> Vector3:
 	var z := 0.82 + float(row) * 0.09
 	return origin + Basis(Vector3.UP, float(bays[bay]["yaw"])) * Vector3(x, y, z)
 
-func _place_covers() -> void:
+func _place_covers(progress := Callable()) -> void:
 	cover_indices.clear()
 	var n := 0
 	for bay in range(bays.size()):
 		var yaw: float = bays[bay]["yaw"]
 		var basis := Basis(Vector3.UP, yaw)
 		for slot in range(bays[bay]["items"].size()):
+			if progress.is_valid() and not await progress.call(lerpf(0.81, 0.99, float(n) / cases.size()), "Placing media cases"):
+				return
 			var pos := _case_position(bay, slot)
 			var key := bay * SLOTS_PER_BAY + slot
 			pool_keys[n] = key
@@ -611,6 +650,9 @@ func _place_covers() -> void:
 			covers[n].rotation.y = yaw
 			var material: StandardMaterial3D = covers[n].material_override
 			var item: Dictionary = bays[bay]["items"][slot]
+			var audio_case := str(item.get("type", "")) == "album"
+			cases[n].mesh = audio_body_mesh if audio_case else case_body_mesh
+			covers[n].mesh = audio_cover_mesh if audio_case else case_cover_mesh
 			var path := str(item.get("thumb", ""))
 			material.albedo_texture = shared_cover_textures.get(path) if not path.is_empty() else null
 			material.albedo_color = Color.WHITE if material.albedo_texture else Color("b9c5dc")
@@ -1024,13 +1066,19 @@ func go_back() -> void:
 	else:
 		exit_requested.emit()
 
-func _ensure_cover_slots(count: int) -> void:
+func _ensure_cover_slots(count: int, progress := Callable()) -> void:
 	if case_body_mesh == null:
 		case_body_mesh = BoxMesh.new()
 		case_body_mesh.size = Vector3(0.91, 1.10, 0.14)
 		case_cover_mesh = QuadMesh.new()
 		case_cover_mesh.size = Vector2(0.70, 1.05)
+		audio_body_mesh = BoxMesh.new()
+		audio_body_mesh.size = Vector3(0.91, 0.91, 0.14)
+		audio_cover_mesh = QuadMesh.new()
+		audio_cover_mesh.size = Vector2(0.83, 0.83)
 	while cases.size() < count:
+		if progress.is_valid() and not await progress.call(lerpf(0.63, 0.81, float(cases.size()) / count), "Preparing media cases"):
+			return
 		var body := MeshInstance3D.new()
 		body.mesh = case_body_mesh
 		var mat := StandardMaterial3D.new()
@@ -2059,8 +2107,9 @@ func _build_interactive_stations() -> void:
 		var label := _store_sign("", Vector3(19.0, 3.43, 12.0 + facing * 1.28), 0.0 if facing > 0.0 else PI, 23, 4)
 		checkout_count_labels.append(label)
 	set_rental_count(rental_count)
-	_build_kiosk(SEARCH_KIOSK_X, "FIND A MOVIE", "Search & browse", "search")
-	_build_kiosk(CONTINUE_KIOSK_X, "CONTINUE WATCHING", "Resume your rentals", "continue")
+	var has_audio := bays.any(func(bay): return bay["items"].any(func(item): return str(item.get("type", "")) == "album"))
+	_build_kiosk(SEARCH_KIOSK_X, "FIND A TITLE" if has_audio else "FIND A MOVIE", "Search & browse", "search")
+	_build_kiosk(CONTINUE_KIOSK_X, "WATCH / LISTEN" if has_audio else "CONTINUE WATCHING", "Resume your rentals", "continue")
 	_build_settings_desk()
 
 func _build_settings_desk() -> void:
@@ -2143,7 +2192,7 @@ func find_departments(query: String) -> Array[String]:
 	if needle.is_empty():
 		return result
 	for bay in bays:
-		var departments: Array = bay["short_rows"] if bay.has("short_rows") else [bay]
+		var departments: Array = bay.get("audio_ranges", bay.get("short_rows", [bay]))
 		for group in departments:
 			var title := str(group["title"])
 			if title.to_lower().contains(needle) and not result.has(title):
@@ -2154,7 +2203,7 @@ func find_department(title: String) -> Dictionary:
 	var result: Dictionary = {}
 	var best := INF
 	for bay in range(bays.size()):
-		var groups: Array = bays[bay]["short_rows"] if bays[bay].has("short_rows") else [bays[bay]]
+		var groups: Array = bays[bay].get("audio_ranges", bays[bay].get("short_rows", [bays[bay]]))
 		for group in groups:
 			if str(group["title"]) != title:
 				continue
