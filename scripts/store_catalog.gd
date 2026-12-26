@@ -1,5 +1,5 @@
 extends RefCounted
-## Organize video shelves by collection/genre, music by genre and books by author.
+## Organize physical shelves by Plex collections and primary genre.
 func build(inventory: Array, collections: Array) -> Array:
 	var sections: Array = []
 	var movies: Array = []
@@ -56,66 +56,57 @@ func build(inventory: Array, collections: Array) -> Array:
 		sections.append({"title": genre, "items": genres[genre], "kind": "genre" if genre != "OTHER MOVIES" else "other"})
 	if not shows.is_empty():
 		sections.append({"title": "TV SHOWS", "items": shows})
-	var by_genre := {}
-	for item in audio["music"]:
-		var genre := _music_genre(item)
-		var name := "MUSIC" + (" • " + genre if not genre.is_empty() else "")
-		by_genre.get_or_add(name, []).append(item)
-	var names := by_genre.keys()
-	names.sort()
-	for name in names:
-		sections.append({"title": name, "kind": "music", "items": by_genre[name]})
-	var by_author := {}
-	for item in audio["audiobook"]:
-		var author := book_author(item)
-		var author_key := author.to_lower()
-		by_author.get_or_add(author_key, {"author": author, "items": []})["items"].append(item)
-	var author_keys := by_author.keys()
-	author_keys.sort_custom(func(a, b):
-		# Missing artist metadata is kept visible, after named authors.
-		if str(a).is_empty() != str(b).is_empty():
-			return not str(a).is_empty()
-		return str(a).naturalnocasecmp_to(str(b)) < 0)
-	for key in author_keys:
-		var group: Dictionary = by_author[key]
-		var members: Array = group["items"]
-		members.sort_custom(func(a, b):
-			var order := str(a.get("title", "")).naturalnocasecmp_to(str(b.get("title", "")))
-			if order == 0:
-				return str(a.get("ratingKey", "")) < str(b.get("ratingKey", ""))
-			return order < 0)
-		var caption := str(group["author"]).to_upper() if not str(key).is_empty() else "UNKNOWN AUTHOR"
-		sections.append({"title": "BOOKS ON TAPE • " + caption, "caption": caption, "kind": "audiobook", "items": members})
+	for category in ["music", "audiobook"]:
+		var by_genre := {}
+		var label := "MUSIC" if category == "music" else "BOOKS ON TAPE"
+		for item in audio[category]:
+			var genre := _audio_genre(item, category)
+			var name: String = label + (" • " + genre if not genre.is_empty() else "")
+			by_genre.get_or_add(name, []).append(item)
+		var names := by_genre.keys()
+		names.sort()
+		for name in names:
+			var members: Array = by_genre[name]
+			if category == "audiobook":
+				members.sort_custom(func(a, b):
+					var author_a := str(a.get("parentTitle", ""))
+					var author_b := str(b.get("parentTitle", ""))
+					var author_order := author_a.naturalnocasecmp_to(author_b)
+					if author_order != 0:
+						return author_order < 0
+					return str(a.get("title", "")).naturalnocasecmp_to(str(b.get("title", ""))) < 0)
+			sections.append({"title": name, "kind": category, "items": members})
 	return sections
 
 
-## A Plex Music library represents book authors as album parent artists.
-## Do not derive author names from title, genre, or narrator data.
-static func book_author(item: Dictionary) -> String:
-	var value = item.get("parentTitle", "")
-	return str(value).strip_edges() if value is String else ""
-
-
 ## Plex may deliver distinct Genre entries or a semicolon-delimited legacy tag.
-static func _music_genre(item: Dictionary) -> String:
+## Media classification is already explicit in _library_type. Ignore generic
+## audiobook format markers when selecting its subject genre.
+static func _audio_genre(item: Dictionary, category: String) -> String:
 	for entry in item.get("Genre", []):
 		if not entry is Dictionary:
 			continue
 		var raw := str(entry.get("tag", "")).replace("\\", ";").replace("|", ";")
 		for part in raw.split(";", false):
 			var tag := part.strip_edges().to_upper()
-			if not tag.is_empty():
-				return tag
+			if tag.is_empty():
+				continue
+			if category == "audiobook" and tag in ["AUDIOBOOK", "AUDIOBOOKS", "AUDIO BOOK", "AUDIO BOOKS", "SPEECH", "SPOKEN WORD", "BOOKS ON TAPE"]:
+				continue
+			if category == "audiobook" and tag in ["SCI-FI", "SCI FI", "SCIFI"]:
+				return "SCIENCE FICTION"
+			return tag
 	return ""
 
-## Pack music by genre as before. Give each book author a visible label:
-## small author groups share labeled rows; larger authors get their own bays.
-## Audio categories never mix with video or with each other.
+## Pack adjacent genre groups consecutively, using one bay until capacity is
+## reached. Audio categories never mix with movie/TV or with each other.
+## Ranges retain searchable genre labels even when the physical shelf needs
+## the ordinary dense arrangement instead of four dedicated labeled rows.
 static func audio_bay_plan(sections: Array, capacity: int, row_limit: int, row_count: int) -> Array:
 	var plan: Array = []
 	capacity = maxi(1, capacity)
-	for category in ["music"]:
-		var label := "MUSIC"
+	for category in ["music", "audiobook"]:
+		var label := "MUSIC" if category == "music" else "BOOKS ON TAPE"
 		var bay: Dictionary = {}
 		var first := true
 		for section in sections:
@@ -138,45 +129,7 @@ static func audio_bay_plan(sections: Array, capacity: int, row_limit: int, row_c
 		if not bay.is_empty():
 			_finish_audio_bay(bay, row_limit, row_count)
 			plan.append(bay)
-	plan.append_array(_author_bay_plan(sections, capacity, maxi(1, row_limit), maxi(1, row_count)))
 	return plan
-
-
-static func _author_bay_plan(sections: Array, capacity: int, row_limit: int, row_count: int) -> Array:
-	var plan: Array = []
-	var shared: Dictionary = {}
-	var label := "BOOKS ON TAPE"
-	for section in sections:
-		if not section is Dictionary or section.get("kind") != "audiobook" or not section.get("items") is Array:
-			continue
-		var items: Array = section["items"]
-		if items.is_empty():
-			continue
-		var title := str(section.get("title", label))
-		var caption := str(section.get("caption", title))
-		if items.size() <= mini(row_limit, capacity):
-			if not shared.is_empty() and (shared["audio_ranges"].size() >= row_count or shared["items"].size() + items.size() > capacity):
-				_finish_audio_bay(shared, row_limit, row_count)
-				plan.append(shared)
-				shared = {}
-			if shared.is_empty():
-				shared = {"title": label, "items": [], "first": plan.is_empty(), "audio_ranges": []}
-			shared["audio_ranges"].append({"title": title, "caption": caption, "first": shared["items"].size(), "count": items.size()})
-			shared["items"].append_array(items)
-		else:
-			if not shared.is_empty():
-				_finish_audio_bay(shared, row_limit, row_count)
-				plan.append(shared)
-				shared = {}
-			for offset in range(0, items.size(), capacity):
-				var chunk := items.slice(offset, offset + capacity)
-				plan.append({"title": title, "items": chunk, "first": plan.is_empty(),
-					"audio_ranges": [{"title": title, "caption": caption, "first": 0, "count": chunk.size()}]})
-	if not shared.is_empty():
-		_finish_audio_bay(shared, row_limit, row_count)
-		plan.append(shared)
-	return plan
-
 
 static func _finish_audio_bay(bay: Dictionary, row_limit: int, row_count: int) -> void:
 	var ranges: Array = bay["audio_ranges"]

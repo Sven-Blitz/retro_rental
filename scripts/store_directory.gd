@@ -1,6 +1,5 @@
 extends RefCounted
 ## Local catalog discovery: no new Plex requests for text matching or ranking.
-const StoreCatalog = preload("res://scripts/store_catalog.gd")
 static func genres(item: Dictionary) -> Array[String]:
 	var tags: Array[String] = []
 	for genre in item.get("Genre", []):
@@ -31,8 +30,6 @@ static func find_titles(catalog: Dictionary, query: String, filter: String = "al
 		if filter == "recommended" and (kind != "movie" or number(item.get("viewCount", 0)) > 0 or number(item.get("viewOffset", 0)) > 0):
 			continue
 		var haystack := (str(item.get("title", "")) + " " + str(item.get("grandparentTitle", "")) + " " + str(item.get("parentTitle", "")) + " " + str(item.get("year", "")) + " " + " ".join(genres(item))).to_lower()
-		if kind == "album" and item.get("_library_type") == "audiobook" and StoreCatalog.book_author(item).is_empty():
-			haystack += " unknown author"
 		var matches := true
 		for term in terms:
 			if not haystack.contains(term):
@@ -56,14 +53,6 @@ static func find_titles(catalog: Dictionary, query: String, filter: String = "al
 				var b_rank := 0 if b_title.to_lower() == needle else (1 if b_title.to_lower().begins_with(needle) else 2)
 				if a_rank != b_rank:
 					return a_rank < b_rank
-			if filter == "audiobook" and needle.is_empty():
-				var author_a := StoreCatalog.book_author(a)
-				var author_b := StoreCatalog.book_author(b)
-				if author_a.is_empty() != author_b.is_empty():
-					return not author_a.is_empty()
-				var author_order := author_a.naturalnocasecmp_to(author_b)
-				if author_order != 0:
-					return author_order < 0
 			var order := a_title.naturalnocasecmp_to(b_title)
 			if order == 0:
 				return str(a.get("ratingKey", "")) < str(b.get("ratingKey", ""))
