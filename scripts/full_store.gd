@@ -1474,7 +1474,7 @@ func _add_shared_row_signs() -> void:
 		for row in range(rows.size()):
 			var center := origin + basis * Vector3(0.0, 4.55 - float(row) * 1.2, 0.90 + float(row) * 0.09)
 			plates.append(Transform3D(basis.scaled_local(Vector3(2.25, 0.60, 0.065)), center))
-			var caption: String = rows[row]["title"]
+			var caption: String = rows[row].get("caption", rows[row]["title"])
 			var label := _store_sign(caption, center + basis.z * 0.05, bay["yaw"], 38, 3)
 			label.name = "SharedRowSign_%d_%d" % [index, row]
 			RetroTheme.paint(label, "modulate", RetroTheme.GOLD)

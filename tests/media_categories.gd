@@ -96,7 +96,10 @@ func _run() -> void:
 	app.full_store.show_catalog(layout_sections)
 	assert(app.full_store.bays.size() == 3, "One film bay, one music bay, one shared book bay")
 	assert(app.full_store.bays[2]["items"].size() == 4 and app.full_store.bays[2]["short_rows"].size() == 3)
-	assert(app.full_store.find_departments("Science Fiction").has("BOOKS ON TAPE • SCIENCE FICTION"))
+	assert(app.full_store.find_departments("Tolkien").has("BOOKS ON TAPE • TOLKIEN"))
+	assert(not app.full_store.find_department("BOOKS ON TAPE • TOLKIEN").is_empty())
+	assert(app.full_store._department_for_slot(2, 2) == "BOOKS ON TAPE • TOLKIEN")
+	assert(app.full_store.geometry.get_node("SharedRowSign_2_2").text == "TOLKIEN")
 	assert(not app.full_store.find_shelf("b2").is_empty())
 	var playback: Array = app._playback_sources({"Metadata": [{"type": "track", "ratingKey": 52, "duration": 60000, "viewOffset": 2000, "Media": [{"Part": [{"key": "/library/parts/52/audio.mp3"}]}]}]}, false, "52", "track")
 	assert(playback.size() == 1 and playback[0]["is_audio"] and playback[0]["rating_key"] == "52" and playback[0]["resume_ms"] == 2000)
@@ -169,7 +172,7 @@ func _test_audio_shelves() -> Array:
 	var items := [
 		{"type":"album", "_library_type":"audiobook", "title":"The Two Towers", "parentTitle":"Tolkien", "ratingKey":"b1","Genre":[{"tag":"Audiobook"},{"tag":"Fantasy"}]},
 		{"type":"album", "_library_type":"audiobook", "title":"We Are Legion", "parentTitle":"Taylor", "ratingKey":"b2","Genre":[{"tag":"Audiobook; Sci-Fi"}]},
-		{"type":"album", "_library_type":"audiobook", "title":"The Fellowship of the Ring", "parentTitle":"Tolkien","ratingKey":"b3","Genre":[{"tag":"Speech"},{"tag":"Fantasy"}]},
+		{"type":"album", "_library_type":"audiobook", "title":"The Fellowship of the Ring", "parentTitle":" tolkien ","ratingKey":"b3","Genre":[{"tag":"Speech"},{"tag":"Adventure"}]},
 		{"type":"album", "_library_type":"audiobook", "title":"Other", "parentTitle":"A","ratingKey":"b4","Genre":[{"tag":"Audiobook"}]},
 		{"type":"album", "_library_type":"music", "title":"Record", "ratingKey":"m1","Genre":[{"tag":"Rock"}]},
 		{"type":"movie","title":"Film","ratingKey":"f1","Genre":[{"tag":"Action"}]},
@@ -178,10 +181,20 @@ func _test_audio_shelves() -> Array:
 	assert(sections.size() == 5)
 	assert(sections[0]["title"] == "ACTION")
 	assert(sections[1]["title"] == "MUSIC • ROCK")
-	assert(sections[2]["title"] == "BOOKS ON TAPE")
-	assert(sections[3]["title"] == "BOOKS ON TAPE • FANTASY")
-	assert(sections[3]["items"][0]["ratingKey"] == "b3")
-	assert(sections[4]["title"] == "BOOKS ON TAPE • SCIENCE FICTION")
+	assert(sections[2]["title"] == "BOOKS ON TAPE • A")
+	assert(sections[3]["title"] == "BOOKS ON TAPE • TAYLOR")
+	assert(sections[4]["title"] == "BOOKS ON TAPE • TOLKIEN")
+	assert(sections[4]["items"].size() == 2 and sections[4]["items"][0]["ratingKey"] == "b3", "Books by one author must group across genres and capitalization")
+	var by_key := {}
+	for item in items:
+		by_key[item["ratingKey"]] = item
+	var directory = preload("res://scripts/store_directory.gd")
+	var books: Array = directory.find_titles(by_key, "", "audiobook")
+	assert(books.map(func(item): return item["ratingKey"]) == ["b4", "b2", "b3", "b1"])
+	assert(directory.find_titles(by_key, "Tolkien", "audiobook").size() == 2)
+	var named_and_unknown := catalog.build(items + [
+		{"type":"album", "_library_type":"audiobook", "title":"No author", "ratingKey":"unknown", "parentTitle":null}], [])
+	assert(named_and_unknown[-1]["title"] == "BOOKS ON TAPE • UNKNOWN AUTHOR")
 	var plan := StoreCatalog.audio_bay_plan(sections, 40, 8, 4)
 	assert(plan.size() == 2)
 	assert(plan[0]["items"].size() == 1 and plan[1]["items"].size() == 4)
@@ -190,9 +203,22 @@ func _test_audio_shelves() -> Array:
 	for i in range(45):
 		dense_sections.append({"kind":"audiobook","title":"BOOKS ON TAPE • %d" % i,"items":[{"ratingKey":str(i)}]})
 	var dense := StoreCatalog.audio_bay_plan(dense_sections,40,8,4)
-	assert(dense.size() == 2 and dense[0]["items"].size() == 40 and dense[1]["items"].size() == 5)
-	assert(not dense[0].has("short_rows") and dense[0]["audio_ranges"].size() == 40)
-	assert(dense[0]["first"] and not dense[1]["first"])
+	assert(dense.size() == 12 and dense[0]["items"].size() == 4 and dense[-1]["items"].size() == 1)
+	assert(dense[0]["short_rows"].size() == 4 and dense[0]["first"] and not dense[1]["first"])
 	var small := StoreCatalog.audio_bay_plan(dense_sections.slice(0,5),40,8,4)
-	assert(small.size() == 1 and small[0]["items"].size() == 5)
+	assert(small.size() == 2 and small[0]["items"].size() == 4 and small[1]["items"].size() == 1)
+	var prolific: Array = []
+	for i in range(45):
+		prolific.append({"ratingKey":"prolific-%d" % i})
+	var combined := StoreCatalog.audio_bay_plan(dense_sections.slice(0,2) + [
+		{"kind":"audiobook","title":"BOOKS ON TAPE • PROLIFIC","items":prolific}] + dense_sections.slice(2,5), 40,8,4)
+	assert(combined.size() == 4 and combined[1]["items"].size() == 40 and combined[2]["items"].size() == 5)
+	assert(combined[1]["title"] == "BOOKS ON TAPE • PROLIFIC" and combined[2]["title"] == combined[1]["title"])
+	assert(combined[0]["items"].size() == 2 and combined[3]["items"].size() == 3)
+	var limited := StoreCatalog.audio_bay_plan(dense_sections.slice(0,5),2,8,4)
+	assert(limited.size() == 3 and limited.all(func(bay): return bay["items"].size() <= 2))
+	for section in dense_sections:
+		section["kind"] = "music"
+	var music := StoreCatalog.audio_bay_plan(dense_sections,40,8,4)
+	assert(music.size() == 2 and music[0]["items"].size() == 40 and music[1]["items"].size() == 5, "Music retains dense genre packing")
 	return sections

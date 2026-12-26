@@ -4625,6 +4625,9 @@ func _render_directory() -> void:
 		var row := HBoxContainer.new()
 		plex_list.add_child(row)
 		var caption := _playback_caption(item, false)
+		if item.get("_library_type") == "audiobook" and item.get("type") == "album":
+			var author := preload("res://scripts/store_catalog.gd").book_author(item)
+			caption = (author if not author.is_empty() else "Unknown author") + "  •  " + caption
 		var year := _format_year(item.get("year", null))
 		if year != "Unknown":
 			caption += "  •  " + year
