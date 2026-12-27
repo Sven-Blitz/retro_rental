@@ -210,9 +210,11 @@ static func eye_lift(tracked_y: float) -> float:
 	return minf(base * 2.0, MAX_SPAWN_EYE_Y) - tracked_y
 
 func _set_panel_hint() -> void:
-	var hint := "Point and pull right trigger  •  B: recenter"
-	if _store_available() and manual_panel:
-		hint = "B: return to the VR store  •  Right trigger: select"
+	var hint := "A / right trigger: select  •  B: back"
+	if _store_available() and manual_panel and not _panel_has_back():
+		hint = "A / right trigger: select  •  B: return to VR store"
+	elif not _panel_has_back():
+		hint = "A / right trigger: select  •  B: recenter"
 	hint += "  •  X: graphics preset  •  Y: diagnostics"
 	if panel_hint.text != hint:
 		panel_hint.text = hint
@@ -288,11 +290,26 @@ func _show_panel() -> void:
 	_place_panel()
 	_set_panel_hint()
 
+func _right_controller_active() -> bool:
+	return is_instance_valid(right) and right.get_is_active()
+
+func _panel_has_back() -> bool:
+	return app != null and (app.store_overview.visible or app.settings_panel.visible or app.plex_panel.visible)
+
 func _right_button(button: String) -> void:
-	if not right.get_is_active():
+	if not _right_controller_active() or not is_instance_valid(app):
 		return
 	if button == "by_button":
-		if immersive:
+		# Use the shared app's canonical Back actions, rather than only
+		# repositioning the panel or sending a potentially consumed key event.
+		# Check modals first, even if the headset view has not switched yet.
+		if app.store_overview.visible:
+			app._close_store_overview()
+		elif app.settings_panel.visible:
+			app._close_settings()
+		elif app.plex_panel.visible:
+			app._plex_back()
+		elif immersive:
 			manual_panel = true
 			_show_panel()
 		elif _store_available() and not initial_panel:
@@ -300,7 +317,8 @@ func _right_button(button: String) -> void:
 			_enter_store()
 		else:
 			_place_panel()
-	elif button == "trigger_click":
+	elif button in ["trigger_click", "ax_button"]:
+		# A and trigger share the same aimed selection in both modes.
 		if immersive and _store_available():
 			app.full_store.select_ray(right.global_position, -right.global_basis.z)
 		elif not immersive:
@@ -360,7 +378,7 @@ func _hide_pointer() -> void:
 	dot.hide()
 
 func _controller_panel_hit() -> Dictionary:
-	if not right.get_is_active():
+	if not _right_controller_active():
 		return {}
 	return panel_hit(panel.global_transform, right.global_position, -right.global_basis.z)
 

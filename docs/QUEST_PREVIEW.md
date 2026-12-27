@@ -2,7 +2,7 @@
 
 The Quest APK is an experimental second export of Retro Rental from the same repository. It uses the same Plex connection, store scenes, settings, search, and rental queue code. There is no second copy of the store to maintain. Quest has its own package ID and app data: sign into Plex separately; this is not cross-device settings or queue sync. The regular Android APK and release workflow do not change.
 
-Use the right controller and trigger to select on the setup panel. Once the store is ready, the app enters the walkable store automatically. Look around with the headset, walk with the left stick, snap-turn with the right stick, and point and pull the right trigger to select a case or a station. The pointer turns gold over selectable items. Details open on the panel; closing them returns to VR. **B** toggles the panel and the walkable store once the store is ready. Start seated or standing in place and use the controllers instead of walking around the room.
+Point the right controller at the setup panel and press **A** or the **right trigger** to select. Once the store is ready, the app enters the walkable store automatically. Look around with the headset, walk with the left stick, snap-turn with the right stick, and point and press A or pull the right trigger to select a case or a station. The pointer turns gold over selectable items. Details open on the panel; closing them returns to VR. **B** goes back from setup, settings, and title/detail panels; when walking, it opens the panel, and from the manually opened panel it returns to the store. On the top-level app screen with no menu open, it recenters the panel. Start seated or standing in place and use the controllers instead of walking around the room.
 
 The headset includes the shared Android v0.4.185 improvements: ticket-stub branding and customizable overhead banner, real storefront preparation progress, dedicated media library selection, compact audiobook genre shelves, square audio cases, and the two-column library picker with persistent Back and Save actions. Select a Plex music library as Music, Audiobooks or Off. Audio playback, movie playback and controller comfort still need physical-headset testing; phone background playback and embedded M4B chapter navigation are not implemented. The headset app, launcher, and saved data remain separate.
 
@@ -22,7 +22,7 @@ Reference: [Meta's immersive Android manifest requirements](https://developers.m
 
 ## Quest graphics quality
 
-The High preset is the default. In the headset, press the left controller's **X** to cycle Performance, Balanced, High and Ultra, then fully restart the app to apply the saved preset. Press **Y** to toggle the FPS/estimated frame time, requested graphics settings, XR render target dimensions and approximate upgraded-cover texture memory overlay. Right-controller B remains the menu/store toggle.
+The High preset is the default. In the headset, press the left controller's **X** to cycle Performance, Balanced, High and Ultra, then fully restart the app to apply the saved preset. Press **Y** to toggle the FPS/estimated frame time, requested graphics settings, XR render target dimensions and approximate upgraded-cover texture memory overlay. Right-controller B handles Back and the menu/store toggle.
 
 | Preset | MSAA | Requested XR scale | Anisotropic filtering | Nearby / close paths |
 | --- | --- | --- | --- | --- |

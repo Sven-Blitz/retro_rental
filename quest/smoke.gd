@@ -64,6 +64,11 @@ func _check_direct_entry(movie: Dictionary) -> void:
 	assert(stage.app.library_rows.size() == 2 and stage.app.library_rows[0].get_node(stage.app.library_rows[0].focus_neighbor_right) == stage.app.library_submit)
 	stage._sync_view(true)
 	assert(stage.panel.visible and not stage.immersive, "Library selection stays on the Quest panel")
+	stage.simulate_right_active = true
+	stage.app.library_picker_origin = "manage"
+	stage._right_button("by_button")
+	assert(stage.app.plex_screen == "beta_manage" and stage.app.plex_panel.visible, "B must navigate back from library selection")
+	stage.simulate_right_active = false
 	stage.app.plex_panel.hide()
 	stage.app._clear_plex_list()
 	var shared_store: Node3D = stage.app.full_store
@@ -94,6 +99,38 @@ func _check_direct_entry(movie: Dictionary) -> void:
 	shared_store.resume_room()
 	stage._sync_view(true)
 	assert(stage.immersive and is_equal_approx(stage.origin.rotation.y, snap_yaw), "Closing details must return to walking without resetting the view")
+	# Exercise production button handling with a simulated active controller.
+	stage.simulate_right_active = true
+	stage.app.full_store_session = true
+	var case_pos: Vector3 = shared_store._case_position(0, 0)
+	var facing := Basis(Vector3.UP, float(shared_store.bays[0]["yaw"])).z
+	stage.right.global_position = case_pos + facing * 2.0
+	stage.right.look_at(case_pos)
+	for action in ["ax_button", "trigger_click"]:
+		stage._right_button(action)
+		assert(stage.app.plex_panel.visible and stage.app.plex_screen == "store_detail", "A and trigger must both select the aimed case")
+		stage._sync_view(true)
+		assert(stage.panel.visible and not stage.immersive)
+		stage._right_button("by_button")
+		assert(not stage.app.plex_panel.visible and shared_store.active, "B must leave title details and return to the store")
+		stage._sync_view(true)
+		assert(stage.immersive and is_equal_approx(stage.origin.rotation.y, snap_yaw))
+	stage.app._open_settings()
+	stage._sync_view(true)
+	assert(stage.app.settings_panel.visible and not stage.immersive)
+	stage._right_button("by_button")
+	assert(not stage.app.settings_panel.visible and shared_store.interaction_enabled, "B must close settings")
+	stage._sync_view(true)
+	assert(stage.immersive)
+	stage._right_button("by_button")
+	assert(stage.manual_panel and stage.panel.visible and not stage.immersive, "B must still open the panel when walking")
+	stage.right.global_position = stage.panel.global_position + stage.panel.global_basis.z * 2.0
+	stage.right.look_at(stage.panel.global_position)
+	stage._right_button("ax_button")
+	stage._right_button("trigger_click")
+	assert(stage.panel_clicks.size() == 2 and stage.panel_clicks[0].is_equal_approx(Vector2(640, 360)) and stage.panel_clicks[1].is_equal_approx(stage.panel_clicks[0]), "A and trigger must click the same panel pixel")
+	stage._right_button("by_button")
+	assert(stage.immersive and not stage.panel.visible, "B must return from the manually opened panel")
 	stage.queue_free()
 
 func _check_graphics() -> void:
@@ -159,6 +196,15 @@ func _check_graphics() -> void:
 
 
 class SimulatedStage extends "res://quest/launch.gd":
+	var simulate_right_active := false
+	var panel_clicks: Array[Vector2] = []
+
+	func _right_controller_active() -> bool:
+		return simulate_right_active
+
+	func _click_panel(pixel: Vector2, _mouse_button: MouseButton = MOUSE_BUTTON_LEFT) -> void:
+		panel_clicks.append(pixel)
+
 	func _ready() -> void:
 		_build_stage(false)
 		set_process(false)
