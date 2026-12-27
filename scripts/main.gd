@@ -647,7 +647,8 @@ func _test_compact_wire_racks() -> void:
 			assert(full_store._bay_columns(i) == [2, 1, 2, 1][face])
 			assert(full_store._blocked(data["origin"]) and not full_store._blocked(full_store._bay_spot(i)))
 			face_counts[data["title"]] = int(face_counts.get(data["title"], 0)) + 1
-			checked += data["items"].size()
+			checked += data["items"].size() - data.get("stock_copies", {}).size()
+			assert(data["items"].size() == full_store.COMPACT_TIERS * full_store._bay_columns(i), "Wire rack has empty pockets")
 		else:
 			assert(data["title"] in ["ACTION", "MORE TO EXPLORE", "TV SHOWS"])
 	assert(checked == 23 and face_counts == {"RARE": 4, "SET": 4})
@@ -846,7 +847,7 @@ func _test_fire_tv_all_shelf_covers() -> void:
 	_prepare_store_display()
 	assert(store_overview.visible and load_phase.is_empty() and full_store.cover_resolution == resolution)
 	assert(_poster_worker_limit() == 4)
-	assert(full_store.cover_indices.size() == items.size() and full_queue.size() == items.size())
+	assert(full_store.cover_indices.size() >= items.size() and full_queue.size() == full_store.cover_indices.size())
 	var entrance: Vector3 = full_store.camera.position
 	var far_key := -1
 	var far_distance := 0.0
@@ -859,12 +860,21 @@ func _test_fire_tv_all_shelf_covers() -> void:
 	var far_path := str(full_store.bays[far_key / full_store.SLOTS_PER_BAY]["items"][far_key % full_store.SLOTS_PER_BAY]["thumb"])
 	assert(full_queue.any(func(request): return request["key"] == far_key), "Distant cover was not queued at the entrance")
 	var first_path := str(full_queue[0]["path"])
-	assert(_take_full_poster_request()["path"] == first_path, "Fire Stick must dispatch without proximity sorting")
+	var first_request := _take_full_poster_request()
+	assert(first_request["path"] == first_path, "Fire Stick must dispatch without proximity sorting")
+	var dispatched := {first_path: true}
+	for key in first_request["keys"]:
+		if key == far_key:
+			full_store.set_cover(far_key, Image.create(32, 48, false, Image.FORMAT_RGB8))
 	while not full_queue.is_empty():
 		var request := _take_full_poster_request()
 		assert(not request.is_empty(), "Cover was dropped before dispatch")
+		assert(not dispatched.has(request["path"]), "Stock copies must not dispatch extra artwork downloads")
+		dispatched[request["path"]] = true
 		if request["path"] == far_path:
-			full_store.set_cover(far_key, Image.create(32, 48, false, Image.FORMAT_RGB8))
+			for key in request["keys"]:
+				full_store.set_cover(key, Image.create(32, 48, false, Image.FORMAT_RGB8))
+	assert(dispatched.size() == items.size(), "Artwork requests must match original titles")
 	assert(full_store.camera.position == entrance and full_store.shared_cover_textures.has(far_path))
 	_close_plex()
 	fire_tv_stick = false
