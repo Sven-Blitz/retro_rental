@@ -1,5 +1,6 @@
 extends Node3D
 
+const Graphics := preload("res://quest/graphics.gd")
 const APP := preload("res://scenes/main.tscn")
 const PANEL_LAYER := 1 << 19
 const PANEL_PIXELS := Vector2i(1280, 720)
@@ -23,6 +24,15 @@ var dot: MeshInstance3D
 var beam: MeshInstance3D
 var pointer_ink: StandardMaterial3D
 var session: OpenXRInterface
+var graphics: Node
+var graphics_preset := Graphics.DEFAULT_PRESET
+var next_preset := Graphics.DEFAULT_PRESET
+var xr_native_scale := false
+var diagnostics: Label3D
+var diagnostics_enabled := false
+var diagnostics_timer := 0.0
+var graphics_notice := ""
+var notice_timer := 0.0
 var store_eye_lift := 0.0
 var aligned_store_position := Vector3.INF
 var manual_panel := false
@@ -34,13 +44,28 @@ var last_pointer := Vector2.ZERO
 var stick_scroll_cooldown := 0.0
 
 func _ready() -> void:
+	graphics_preset = Graphics.load_preset()
+	next_preset = graphics_preset
 	var xr := XRServer.find_interface("OpenXR") as OpenXRInterface
+	# The native render target multiplier only works BEFORE XR initialization.
+	# Android may initialize XR before this scene; in that case use the viewport's
+	# bilinear scale instead, without restarting the running XR session.
+	if xr != null and not xr.is_initialized():
+		xr.render_target_size_multiplier = float(Graphics.PRESETS[graphics_preset]["scale"])
+		xr_native_scale = true
 	if xr == null or not (xr.is_initialized() or xr.initialize()):
 		# Non-XR fallback also lets the shared start flow be checked headlessly.
 		push_warning("No OpenXR session available; opening the standard interface.")
 		add_child(APP.instantiate())
 		return
 	session = xr
+	var profile: Dictionary = Graphics.PRESETS[graphics_preset]
+	var viewport := get_viewport()
+	viewport.msaa_3d = profile["msaa"]
+	viewport.anisotropic_filtering_level = profile["aniso"]
+	viewport.scaling_3d_mode = Viewport.SCALING_3D_MODE_BILINEAR
+	viewport.scaling_3d_scale = 1.0 if xr_native_scale else float(profile["scale"])
+	xr.foveation_level = int(profile["foveation"])
 	_build_stage()
 	get_viewport().use_xr = true
 	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
@@ -58,6 +83,16 @@ func _build_stage(connect_plex: bool = true) -> void:
 	left = _controller(&"left_hand")
 	right = _controller(&"right_hand")
 	right.button_pressed.connect(_right_button)
+	left.button_pressed.connect(_left_button)
+	diagnostics = Label3D.new()
+	diagnostics.layers = PANEL_LAYER
+	diagnostics.position = Vector3(0, -0.62, -2.2)
+	diagnostics.pixel_size = 0.003
+	diagnostics.font_size = 28
+	diagnostics.outline_size = 8
+	diagnostics.no_depth_test = true
+	head.add_child(diagnostics)
+	diagnostics.hide()
 
 	app_view = SubViewport.new()
 	app_view.size = PANEL_PIXELS
@@ -116,6 +151,9 @@ func _build_stage(connect_plex: bool = true) -> void:
 	app = APP.instantiate()
 	app.quest_direct_store = true
 	app_view.add_child(app)
+	graphics = Graphics.new()
+	add_child(graphics)
+	graphics.setup(app)
 	_set_panel_hint()
 	if connect_plex:
 		# Reuse the saved account and selection. First launch still needs Plex setup.
@@ -143,9 +181,13 @@ func _process(delta: float) -> void:
 	var tracking := (state in [OpenXRInterface.SESSION_STATE_VISIBLE, OpenXRInterface.SESSION_STATE_FOCUSED]
 		and pose != null and pose.has_tracking_data)
 	_sync_view(tracking)
+	_update_graphics_hud(delta)
 	if immersive:
 		_move_in_store(delta)
+		graphics.update(delta, head.global_position, graphics_preset)
 	else:
+		if graphics.layout_id != 0:
+			graphics.reset()
 		_forward_pointer()
 		_forward_scroll(delta)
 		_set_panel_hint()
@@ -171,8 +213,40 @@ func _set_panel_hint() -> void:
 	var hint := "Point and pull right trigger  •  B: recenter"
 	if _store_available() and manual_panel:
 		hint = "B: return to the VR store  •  Right trigger: select"
+	hint += "  •  X: graphics preset  •  Y: diagnostics"
 	if panel_hint.text != hint:
 		panel_hint.text = hint
+
+func _left_button(button: String) -> void:
+	if not left.get_is_active():
+		return
+	if button == "ax_button":
+		next_preset = (next_preset + 1) % Graphics.PRESETS.size()
+		if Graphics.save_preset(next_preset):
+			graphics_notice = "%s selected — restart app to apply" % Graphics.PRESETS[next_preset]["name"]
+		else:
+			graphics_notice = "Could not save Quest graphics preset"
+		notice_timer = 4.0
+	elif button == "by_button":
+		diagnostics_enabled = not diagnostics_enabled
+
+func _update_graphics_hud(delta: float) -> void:
+	notice_timer = maxf(0.0, notice_timer - delta)
+	diagnostics_timer += delta
+	if diagnostics_timer < 0.5 and notice_timer <= 0.0:
+		return
+	diagnostics_timer = 0.0
+	diagnostics.visible = diagnostics_enabled or notice_timer > 0.0
+	if not diagnostics.visible:
+		return
+	var fps := Engine.get_frames_per_second()
+	var profile: Dictionary = Graphics.PRESETS[graphics_preset]
+	var text := "%s | %d FPS | %.1f ms (FPS-derived)\nMSAA %dx | %.2fx requested | %s\n%d upgraded covers | ~%.0f MiB RGBA + mips" % [
+		profile["name"], fps, 1000.0 / maxf(1.0, fps), 1 << int(profile["msaa"]),
+		profile["scale"], str(session.get_render_target_size()), graphics.resident.size(), graphics.estimated_bytes() / 1048576.0]
+	if notice_timer > 0.0:
+		text += "\n" + graphics_notice
+	diagnostics.text = text
 
 func _place_panel() -> void:
 	var facing := -head.global_basis.z

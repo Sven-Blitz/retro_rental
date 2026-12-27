@@ -1463,7 +1463,9 @@ func _apply_device_preferences() -> void:
 	full_store.set_banner_text(str(device_preferences["store_banner"]))
 	full_store.set_contact_shadows_enabled(device_preferences["shadows"] == "on" or (device_preferences["shadows"] == "preset" and graphics != "performance"))
 	full_store.camera.far = float(device_preferences["distance"])
-	full_store.cover_resolution = DeviceSettings.shelf_resolution(int(device_preferences["cover_resolution"]))
+	full_store.cover_resolution = 192 if quest_direct_store else DeviceSettings.shelf_resolution(int(device_preferences["cover_resolution"]))
+	if quest_direct_store:
+		Engine.max_fps = 0
 	full_store.rack_fill = int(device_preferences["rack_fill"])
 	var lighting: float = {"dim": 0.75, "standard": 1.0, "bright": 1.25}[device_preferences["lighting"]]
 	full_store.lighting_multiplier = lighting
@@ -1745,6 +1747,8 @@ func _update_diagnostics() -> void:
 
 func _build_plex_interface() -> void:
 	plex = preload("res://scripts/plex_service.gd").new()
+	plex.quest_artwork = quest_direct_store
+	plex.cache.quest_artwork = quest_direct_store
 	add_child(plex)
 	plex.message.connect(_plex_message)
 	plex.pin_ready.connect(_plex_pin)
@@ -2746,7 +2750,7 @@ func _show_details(item: Dictionary, from_store: bool = false) -> void:
 	if not ("--smoke-test" in OS.get_cmdline_user_args()):
 		if not poster_path.is_empty():
 			poster_status.text = "Loading cover…"
-			plex.load_poster(poster_path, poster_request_id)
+			plex.load_poster(poster_path, poster_request_id, 1024 if quest_direct_store else 0)
 		else:
 			_next_detail_background.call_deferred(poster_request_id)
 
@@ -2957,6 +2961,7 @@ func _ensure_full_workers() -> void:
 		worker.set_offline(plex.offline)
 		worker.http_timeout = plex.http_timeout
 		worker.artwork_quality = plex.artwork_quality
+		worker.quest_artwork = plex.quest_artwork
 		worker.server_url = plex.server_url
 		worker.server_token = plex.server_token
 		worker.active_sources = plex.active_sources.duplicate(true)
@@ -3387,6 +3392,7 @@ func _full_exit() -> void:
 
 func _build_store() -> void:
 	full_store = preload("res://scripts/full_store.gd").new()
+	full_store.quest_graphics = quest_direct_store
 	add_child(full_store)
 	full_store.cover_requested.connect(_full_cover_requested)
 	full_store.inspect_requested.connect(_full_inspect)
@@ -4070,6 +4076,11 @@ func _play_selected_media(key: String, mode: String = "auto") -> void:
 
 
 func _poster_worker_limit() -> int:
+	if quest_direct_store:
+		match load_phase:
+			"artwork": return mini(12, artwork_concurrency)
+			"display": return mini(8, int(device_preferences["display_workers"]))
+			_: return mini(4, int(device_preferences["background_workers"]))
 	if fire_tv_stick and load_phase != "artwork":
 		var workers := "display_workers" if load_phase == "display" else "background_workers"
 		return mini(FIRE_TV_COVER_WORKERS, int(device_preferences[workers]))

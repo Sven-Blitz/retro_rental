@@ -1,6 +1,8 @@
 extends SceneTree
 
 const Stage := preload("res://quest/launch.gd")
+const Graphics := preload("res://quest/graphics.gd")
+const Plex := preload("res://scripts/plex_service.gd")
 const FullStore := preload("res://scripts/full_store.gd")
 
 func _initialize() -> void:
@@ -41,6 +43,7 @@ func _check() -> void:
 	assert(store.ray_target(book_slot + book_ray * 2.0, -book_ray).get("item", {}) == book, "Controller must target the square audiobook cases")
 	store.queue_free()
 	_check_direct_entry(movie)
+	await _check_graphics()
 	print("RETRO_RENTAL_QUEST_SMOKE_OK")
 	quit()
 
@@ -91,6 +94,67 @@ func _check_direct_entry(movie: Dictionary) -> void:
 	shared_store.resume_room()
 	stage._sync_view(true)
 	assert(stage.immersive and is_equal_approx(stage.origin.rotation.y, snap_yaw), "Closing details must return to walking without resetting the view")
+	stage.queue_free()
+
+func _check_graphics() -> void:
+	assert(Graphics.PRESETS[Graphics.DEFAULT_PRESET]["msaa"] == Viewport.MSAA_4X)
+	assert(is_equal_approx(Graphics.PRESETS[Graphics.DEFAULT_PRESET]["scale"], 1.2))
+	assert(Graphics.PRESETS[Graphics.DEFAULT_PRESET]["aniso"] == Viewport.ANISOTROPY_16X)
+	var chamfer := FullStore._chamfer_box(Vector3(10.8, 0.12, 0.68), 0.025)
+	assert(chamfer.get_aabb().size.is_equal_approx(Vector3(10.8, 0.12, 0.68)))
+	var vertices: PackedVector3Array = chamfer.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
+	var normals: PackedVector3Array = chamfer.surface_get_arrays(0)[Mesh.ARRAY_NORMAL]
+	assert(vertices.size() == 132 and normals.size() == 132)
+	for n in range(0, vertices.size(), 3):
+		assert((vertices[n+1]-vertices[n]).cross(vertices[n+2]-vertices[n]).dot(normals[n]) < 0.0)
+	var stage := SimulatedStage.new()
+	root.add_child(stage)
+	var store: Node = stage.app.full_store
+	var plex: Node = stage.app.plex
+	assert(store.quest_graphics and plex.quest_artwork and plex.cache.quest_artwork)
+	# Isolate cache files and ensure old artwork can coexist with new tiers.
+	plex.cache.directory = "user://quest_graphics_test_metadata"
+	plex.cache.poster_directory = "user://quest_graphics_test_posters"
+	plex.cache.configure("quest_graphics_test")
+	plex.cache.clear_scope()
+	plex.set_offline(true)
+	var path := "/library/metadata/72/thumb/1"
+	var movie := {"ratingKey":"72","title":"Graphics test","type":"movie","thumb":path}
+	var old := Image.create(128, 192, false, Image.FORMAT_RGB8)
+	var base := Image.create(512, 768, false, Image.FORMAT_RGB8)
+	var close := Image.create(768, 1152, false, Image.FORMAT_RGB8)
+	var detail := Image.create(1024, 1536, false, Image.FORMAT_RGB8)
+	for size in [[0, old], [512, base], [768, close], [1024, detail]]:
+		var key: String = path if size[0] == 0 else Plex.quest_poster_key(path, size[0])
+		assert(plex.cache.put_entry(key, "poster", size[1].save_png_to_buffer()))
+	assert(plex.cache.retain_artwork({path: "cover"}) == 0)
+	store.show_catalog([{"title":"Test", "items":[movie]}])
+	store.set_cover(0, base)
+	var mat: StandardMaterial3D = store.covers[store.cover_indices[0]].material_override
+	var far_texture := mat.albedo_texture
+	assert(far_texture.get_height() == 192)
+	var eye: Vector3 = store.covers[store.cover_indices[0]].global_position + Vector3(0, 0, 2)
+	stage.graphics.update(1.0, eye, Graphics.DEFAULT_PRESET)
+	for step in range(200):
+		await process_frame
+		if stage.graphics.pending_path.is_empty():
+			stage.graphics.update(1.0, eye, Graphics.DEFAULT_PRESET)
+		if mat.albedo_texture.get_height() >= 1152:
+			break
+		OS.delay_msec(5)
+	assert(mat.albedo_texture.get_width() == 768 and mat.albedo_texture.get_height() == 1152, "Close artwork must bypass old 600px decode cap")
+	assert(stage.graphics.resident.size() <= 32)
+	stage.graphics.update(1.0, eye + Vector3(50, 0, 0), Graphics.DEFAULT_PRESET)
+	assert(mat.albedo_texture == far_texture and stage.graphics.resident.is_empty(), "Distant cover must release upgraded GPU texture")
+	var decoded: Array = []
+	plex.poster_ready.connect(func(_id, image): decoded.append(image))
+	plex.load_poster(path, 100, 1024)
+	for step in range(200):
+		await process_frame
+		if not decoded.is_empty(): break
+		OS.delay_msec(5)
+	assert(not decoded.is_empty() and decoded[0].get_width() == 1024 and decoded[0].get_height() == 1536)
+	plex.cache.clear_scope()
 	stage.queue_free()
 
 

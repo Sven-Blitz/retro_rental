@@ -19,3 +19,20 @@ The Quest workflow uses the 64-bit Quest export preset and temporarily changes t
 - Uploads are limited to a debug-signed, installable preview after these checks pass. This is not Horizon Store certification. On the headset, verify launch into an immersive session, recentering, Touch controls, Plex sign-in and listing, and playback separately. Native video can still require Quest-specific work.
 
 Reference: [Meta's immersive Android manifest requirements](https://developers.meta.com/vr/documentation/native/android/mobile-native-manifest/) and [Godot's Android XR deployment guide](https://docs.godotengine.org/en/4.6/tutorials/xr/deploying_to_android.html).
+
+## Quest graphics quality
+
+The High preset is the default. In the headset, press the left controller's **X** to cycle Performance, Balanced, High and Ultra, then fully restart the app to apply the saved preset. Press **Y** to toggle the FPS/estimated frame time, requested graphics settings, XR render target dimensions and approximate upgraded-cover texture memory overlay. Right-controller B remains the menu/store toggle.
+
+| Preset | MSAA | Requested XR scale | Anisotropic filtering | Nearby / close paths |
+| --- | --- | --- | --- | --- |
+| Performance | 2x | 1.0x | 4x | 16 / 0 |
+| Balanced | 4x | 1.0x | 8x | 24 / 4 |
+| High | 4x | 1.2x | 16x | 32 / 8 |
+| Ultra | 4x | 1.3x | 16x | 32 / 12 |
+
+The Quest export keeps Godot's Compatibility renderer and enables 4x MSAA at startup. OpenXR's native render target multiplier is set before initialization when available; if Android already initialized OpenXR, the root XR viewport requests bilinear render scaling instead. Actual headset resolution, multisampling and stable frame rate must be verified on hardware. If the High preset is too demanding, select Balanced or Performance and restart.
+
+Plex cover requests on Quest now target 512 px width (768 px height for portrait artwork), with 768 px width for the closest covers and 1024 px width for a selected detail poster. Smaller originals are not artificially enlarged by Plex. Distant cases keep 192 px longest-edge fallback textures; an independent one-request streamer uses mipmapped, anisotropic textures and drops high-resolution GPU references as the player moves away. The versioned per-resolution disk cache preserves existing images for offline fallback, keeps server scope isolation, and refreshes tiers automatically online. Initial artwork preloading can take longer and will use more disk space. Quest download/decode concurrency is capped at 12 during preload, 8 during display, and 4 for normal background work to reduce memory pressure. Normal Android export and its settings are unchanged.
+
+The headless Quest smoke test exercises the chamfer geometry and winding, cache variants, real decoded 768/1024 widths, and texture restoration after leaving a near shelf. It cannot measure headset GPU performance, rendering artifacts or VRC compliance.

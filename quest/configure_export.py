@@ -11,6 +11,9 @@ def configure_project(run_number: int) -> None:
         raise SystemExit("Quest configuration expects an unmodified standard project")
     project = project.replace('run/main_scene="res://scenes/main.tscn"', 'run/main_scene="res://quest/launch.tscn"')
     project = project.replace('config/name="Retro Rental"', 'config/name="Retro Rental Quest Preview"')
+    # Configure default anti-aliasing before any XR render buffers are created.
+    project = project.replace("anti_aliasing/quality/msaa_3d=0",
+                              "anti_aliasing/quality/msaa_3d=2\ntextures/default_filters/anisotropic_filtering_level=4")
     project += "\n[xr]\nopenxr/enabled=true\nopenxr/default_action_map=\"res://quest/actions.tres\"\n"
     path.write_text(project, encoding="utf-8")
     path = Path("export_presets.cfg")

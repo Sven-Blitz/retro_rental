@@ -6,6 +6,7 @@ const MAX_ENTRY := 5242880
 var directory := "user://plex_cache_v1"
 var poster_directory := "user://plex_posters_v3"
 var scope := ""
+var quest_artwork := false
 
 func configure(identity: String) -> void:
 	scope = identity.sha256_text()
@@ -87,6 +88,9 @@ func retain_artwork(paths: Dictionary) -> int:
 	var keep: Dictionary = {}
 	for path in paths:
 		keep[_path(str(path), "poster").get_file()] = true
+		if quest_artwork:
+			for width in [512, 768, 1024]:
+				keep[_path("quest-cover-v1:%d:%s" % [width, path], "poster").get_file()] = true
 	var removed := 0
 	for name in DirAccess.get_files_at(poster_directory):
 		if name.begins_with(scope + "_") and name.ends_with(".cache") and not keep.has(name):

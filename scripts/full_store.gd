@@ -27,6 +27,9 @@ var walk_multiplier := 1.0
 var look_multiplier := 1.0
 var invert_y := false
 var contact_shadows_enabled := true
+var quest_graphics := false
+var catalog_revision := 0
+var quest_display_bevel := false
 const SLOTS_PER_BAY := 40
 const SHARED_ROW_LIMIT := 8
 const SHARED_SHELF_ROWS := 4
@@ -233,6 +236,70 @@ func _button(parent: HBoxContainer, title: String, callback: Callable) -> Button
 	parent.add_child(button)
 	return button
 
+# Single-segment chamfer: six flat faces, twelve edge strips and eight corners.
+# Exact outer dimensions are preserved; no extra materials or draw calls.
+static func _chamfer_box(size: Vector3, radius: float) -> ArrayMesh:
+	var h := size * 0.5
+	var r := minf(radius, minf(h.x, minf(h.y, h.z)) * 0.45)
+	var core := h - Vector3.ONE * r
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for axis in range(3):
+		var u := (axis + 1) % 3
+		var v := (axis + 2) % 3
+		for sign_value in [-1.0, 1.0]:
+			var normal := Vector3.ZERO
+			normal[axis] = sign_value
+			var points: Array[Vector3] = []
+			for corner in [Vector2(-1,-1), Vector2(1,-1), Vector2(1,1), Vector2(-1,1)]:
+				var p := Vector3.ZERO
+				p[axis] = h[axis] * sign_value
+				p[u] = core[u] * corner.x
+				p[v] = core[v] * corner.y
+				points.append(p)
+			_chamfer_face(st, points, normal, h)
+		for a in [-1.0, 1.0]:
+			for b in [-1.0, 1.0]:
+				var n := Vector3.ZERO
+				n[u] = a
+				n[v] = b
+				var pts: Array[Vector3] = []
+				for end in [-1.0, 1.0]:
+					var p := Vector3.ZERO
+					p[axis] = core[axis] * end
+					p[u] = h[u] * a
+					p[v] = core[v] * b
+					var q := p
+					q[u] = core[u] * a
+					q[v] = h[v] * b
+					if end < 0:
+						pts.append(p)
+						pts.append(q)
+					else:
+						pts.append(q)
+						pts.append(p)
+				_chamfer_face(st, pts, n.normalized(), h)
+	for x in [-1.0, 1.0]:
+		for y in [-1.0, 1.0]:
+			for z in [-1.0, 1.0]:
+				var n := Vector3(x,y,z)
+				var base := core * n
+				_chamfer_face(st, [base + Vector3(x*r,0,0), base + Vector3(0,y*r,0), base + Vector3(0,0,z*r)], n.normalized(), h)
+	return st.commit()
+
+static func _chamfer_face(st: SurfaceTool, pts: Array[Vector3], normal: Vector3, h: Vector3) -> void:
+	# Godot uses clockwise front-facing winding.
+	var reverse := (pts[1] - pts[0]).cross(pts[2] - pts[0]).dot(normal) > 0.0
+	var axis := normal.abs().max_axis_index()
+	var u := (axis + 1) % 3
+	var v := (axis + 2) % 3
+	for i in range(1, pts.size() - 1):
+		for index in ([0, i+1, i] if reverse else [0, i, i+1]):
+			var p := pts[index]
+			st.set_normal(normal)
+			st.set_uv(Vector2(p[u] / (2.0*h[u]) + 0.5, 0.5 - p[v] / (2.0*h[v])))
+			st.add_vertex(p)
+
 func _box(size: Vector3, position_value: Vector3, color: Color, unlit: bool = false) -> MeshInstance3D:
 	var instance := MeshInstance3D.new()
 	var mesh := BoxMesh.new()
@@ -242,7 +309,11 @@ func _box(size: Vector3, position_value: Vector3, color: Color, unlit: bool = fa
 	if unlit:
 		material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	mesh.material = material
-	instance.mesh = mesh
+	if quest_graphics and quest_display_bevel and not unlit:
+		instance.mesh = _chamfer_box(size, 0.035)
+		instance.material_override = material
+	else:
+		instance.mesh = mesh
 	instance.position = position_value
 	geometry.add_child(instance)
 	return instance
@@ -260,7 +331,13 @@ func _rack_meshes() -> void:
 		var mesh := BoxMesh.new()
 		mesh.size = Vector3(10.7, 5.1, 0.12) if part == 0 else Vector3(10.8, 0.12, 0.68)
 		mesh.material = StoreSurfaces.material("maple", Vector2(3.8, 2.0) if part == 0 else Vector2(3.8, 0.65), Color.WHITE if part == 0 else Color("fff0d4"))
-		multi.mesh = mesh
+		if quest_graphics:
+			mesh.material.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+			var chamfer := _chamfer_box(mesh.size, 0.025)
+			chamfer.surface_set_material(0, mesh.material)
+			multi.mesh = chamfer
+		else:
+			multi.mesh = mesh
 		multi.instance_count = rack_count * (2 if part == 0 else 8)
 		for rack in range(rack_count):
 			var center := _rack_center(rack)
@@ -336,6 +413,7 @@ func _compact_layout(count: int, rows: int) -> Array[Vector3]:
 	return result
 
 func show_catalog(sections: Array, reuse_cover_textures: bool = false, progress := Callable()) -> void:
+	catalog_revision += 1
 	clear_route()
 	route_grid = null
 	bays.clear()
@@ -697,6 +775,8 @@ func set_cover(key: int, image: Image) -> void:
 		material.albedo_texture = shared_cover_textures[path]
 		material.albedo_color = Color.WHITE
 		return
+	if quest_graphics:
+		image = image.duplicate() as Image
 	var longest := maxi(image.get_width(), image.get_height())
 	if longest > cover_resolution:
 		var factor := float(cover_resolution) / longest
@@ -1090,7 +1170,7 @@ func _ensure_cover_slots(count: int, progress := Callable()) -> void:
 		front.mesh = case_cover_mesh
 		var front_mat := StandardMaterial3D.new()
 		front_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		front_mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+		front_mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC if quest_graphics else BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 		front_mat.albedo_color = Color("b9c5dc")
 		front.material_override = front_mat
 		add_child(front)
@@ -1209,6 +1289,8 @@ func _surface_plane(kind: String, size: Vector2, location: Vector3, ceiling: boo
 	var mesh := QuadMesh.new()
 	mesh.size = size
 	mesh.material = StoreSurfaces.material(kind, repeats)
+	if quest_graphics:
+		mesh.material.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
 	var instance := MeshInstance3D.new()
 	instance.name = "Finish_" + kind
 	instance.mesh = mesh
@@ -1402,6 +1484,8 @@ func _neighborhood_quad(texture: Texture2D, size: Vector2, location: Vector3, ya
 func _neighborhood_batch(id: String, mesh: Mesh, material: Material, placements: Array[Transform3D]) -> void:
 	if placements.is_empty():
 		return
+	if quest_graphics and material is StandardMaterial3D and material.albedo_texture != null:
+		material.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
 	mesh.surface_set_material(0, material)
 	var batch := MultiMesh.new()
 	batch.transform_format = MultiMesh.TRANSFORM_3D
@@ -1495,7 +1579,12 @@ func _wall_fixture(size: Vector3, location: Vector3, yaw: float, color: Color) -
 		material = StoreSurfaces.material("maple", Vector2(3.8, 2.0) if size.y > 1.0 else Vector2(3.8, 0.65))
 	mesh.material = material
 	var instance := MeshInstance3D.new()
-	instance.mesh = mesh
+	if quest_graphics and (color == Color("c8c1b1") or color == Color("eee5d4")):
+		material.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+		instance.mesh = _chamfer_box(size, 0.025)
+		instance.material_override = material
+	else:
+		instance.mesh = mesh
 	instance.position = location
 	instance.rotation.y = yaw
 	geometry.add_child(instance)
@@ -1543,7 +1632,9 @@ func _add_movie_poster(location_name: String, center: Vector3, yaw: float, size:
 	poster.rotation.y = yaw
 	poster.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	geometry.add_child(poster)
-	featured_posters.append({"item": {}, "material": material})
+	if quest_graphics:
+		material.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+	featured_posters.append({"item": {}, "material": material, "position": center})
 
 func _add_wall_poster(location_name: String, center: Vector3, yaw: float, size: Vector2) -> void:
 	var outward := Basis(Vector3.UP, yaw).z
@@ -1729,6 +1820,13 @@ func _queue_feature_slots(slots: Array, titles: Array, queued: Array[String]) ->
 # without resizing the original image that the shelf cover still needs.
 func _feature_texture(image: Image) -> ImageTexture:
 	var longest := maxi(image.get_width(), image.get_height())
+	if quest_graphics:
+		var preview := image.duplicate() as Image
+		if longest > 384:
+			var factor := 384.0 / longest
+			preview.resize(maxi(1, roundi(image.get_width() * factor)), maxi(1, roundi(image.get_height() * factor)), Image.INTERPOLATE_BILINEAR)
+		preview.generate_mipmaps()
+		return ImageTexture.create_from_image(preview)
 	if longest <= FEATURE_TEXTURE_LIMIT:
 		return ImageTexture.create_from_image(image)
 	var scaled := image.duplicate() as Image
@@ -1861,6 +1959,7 @@ func _build_display_cases(x: float, entries: Array, department: String) -> void:
 	# A slim two-sided display: five titles face each aisle in a full stand.
 	# All centers remain at eye level for a TV remote with no pitch controls.
 	var stem := Vector3(x, 0, DISPLAY_Z)
+	quest_display_bevel = quest_graphics
 	var base := _box(Vector3(DISPLAY_WIDTH, 0.72, DISPLAY_DEPTH), stem + Vector3(0, 0.36, 0), _era_sign_color(department))
 	base.name = "DisplayBase_" + department.to_lower().replace(" ", "_")
 	_box(Vector3(DISPLAY_WIDTH, 0.10, DISPLAY_DEPTH), stem + Vector3(0, 0.77, 0), RetroTheme.GOLD)
@@ -1896,7 +1995,10 @@ func _build_display_cases(x: float, entries: Array, department: String) -> void:
 			poster.rotation.y = yaw
 			geometry.add_child(poster)
 			_register_featured_material(int(entry["key"]), material)
+			if quest_graphics:
+				material.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
 			lobby_displays.append({"item": entry["item"], "key": entry["key"], "department": department, "position": poster.position, "side": facing, "material": material})
+	quest_display_bevel = false
 
 func _aimed_lobby_display() -> Dictionary:
 	if lobby_displays.is_empty():

@@ -1,6 +1,7 @@
 extends Node
 var http_timeout := 10.0
 var artwork_quality := "standard"
+var quest_artwork := false
 ## Session secrets are kept in memory and optionally in Android Keystore.
 signal message(text: String)
 signal pin_ready(code: String)
@@ -1235,7 +1236,21 @@ func _fail_poster(request_id: int, kind: String, retryable: bool, pressure: bool
 	last_poster_failure = {"kind": kind, "retryable": retryable, "pressure": pressure}
 	poster_failed.emit(request_id)
 
-func load_poster(path: String, request_id: int) -> void:
+# Quest cover widths are actual source request widths, not longest-edge limits.
+static func quest_poster_key(path: String, width: int) -> String:
+	return "quest-cover-v1:%d:%s" % [width, path]
+
+func _quest_cached_fallback(path: String, width: int) -> Dictionary:
+	for fallback in [1024, 768, 512, 0]:
+		if fallback == width:
+			continue
+		var key := quest_poster_key(path, fallback) if fallback > 0 else path
+		var bytes := cache.get_entry(key, "poster", 2147483647)
+		if not bytes.is_empty():
+			return {"key": key, "bytes": bytes}
+	return {}
+
+func load_poster(path: String, request_id: int, requested_width: int = 0) -> void:
 	cancel_poster()
 	last_poster_failure.clear()
 	last_poster_from_cache = false
@@ -1250,10 +1265,20 @@ func load_poster(path: String, request_id: int) -> void:
 		return
 	var run := generation
 	var poster_run := poster_generation
-	var cached := cache.get_entry(path, "poster", 2147483647)
+	var profile := str(artwork_profiles.get(path, "cover"))
+	var is_cover := profile not in ["background", "episode"] and (artwork_profiles.has(path) or "/art" not in path)
+	var width := clampi(requested_width if requested_width > 0 else 512, 512, 1024) if quest_artwork and is_cover else 0
+	var cache_key := quest_poster_key(path, width) if width > 0 else path
+	var cached := cache.get_entry(cache_key, "poster", 2147483647)
+	# Offline sessions keep working with existing cache files or a lower tier.
+	if cached.is_empty() and width > 0 and (offline or route.is_empty() or str(route.get("uri", "")).is_empty()):
+		var fallback := _quest_cached_fallback(path, width)
+		if not fallback.is_empty():
+			cache_key = fallback["key"]
+			cached = fallback["bytes"]
 	if not cached.is_empty():
 		last_poster_from_cache = true
-		_decode_poster_async(cached, path, request_id, run, poster_run, false)
+		_decode_poster_async(cached, cache_key, request_id, run, poster_run, false, width * 3 / 2 if width > 0 else 600)
 		return
 	if offline or route.is_empty() or str(route.get("uri", "")).is_empty():
 		_fail_poster(request_id, "Artwork not cached", false)
@@ -1265,14 +1290,13 @@ func load_poster(path: String, request_id: int) -> void:
 	req.max_redirects = 0
 	req.body_size_limit = 8388608
 	add_child(req)
-	var profile := str(artwork_profiles.get(path, "cover"))
 	var dimensions := Vector2i(400, 600)
 	if profile == "background" or (not artwork_profiles.has(path) and "/art" in path):
 		dimensions = Vector2i(1280, 720)
 	elif profile == "episode":
 		dimensions = Vector2i(320, 180)
 	var quality_scale := 0.65 if artwork_quality == "compact" else (1.25 if artwork_quality == "high" else 1.0)
-	dimensions = Vector2i(Vector2(dimensions) * quality_scale)
+	dimensions = Vector2i(width, width * 3 / 2) if width > 0 else Vector2i(Vector2(dimensions) * quality_scale)
 	var resized_path := "/photo/:/transcode?width=%d&height=%d&minSize=0&upscale=0&url=%s" % [dimensions.x, dimensions.y, raw_path.uri_encode()]
 	var error := req.request(str(route["uri"]) + resized_path, _headers(str(route["token"])), HTTPClient.METHOD_GET)
 	if error != OK:
@@ -1286,32 +1310,38 @@ func load_poster(path: String, request_id: int) -> void:
 	poster_request = null
 	req.queue_free()
 	if result[0] != HTTPRequest.RESULT_SUCCESS or result[1] < 200 or result[1] >= 300:
+		if width > 0:
+			var fallback := _quest_cached_fallback(path, width)
+			if not fallback.is_empty():
+				last_poster_from_cache = true
+				_decode_poster_async(fallback["bytes"], fallback["key"], request_id, run, poster_run, false, width * 3 / 2)
+				return
 		var failure := _poster_http_failure(int(result[0]), int(result[1]))
 		_fail_poster(request_id, failure["kind"], failure["retryable"], failure["pressure"])
 		return
 	var bytes: PackedByteArray = result[3]
-	_decode_poster_async(bytes, path, request_id, run, poster_run)
+	_decode_poster_async(bytes, cache_key, request_id, run, poster_run, true, width * 3 / 2 if width > 0 else 600)
 
-func _decode_poster_async(bytes: PackedByteArray, path: String, request_id: int, run: int, poster_run: int, persist: bool = true) -> void:
+func _decode_poster_async(bytes: PackedByteArray, path: String, request_id: int, run: int, poster_run: int, persist: bool = true, max_edge: int = 600) -> void:
 	if decode_active:
-		pending_poster = {"bytes": bytes, "path": path, "request_id": request_id, "run": run, "poster_run": poster_run, "persist": persist}
+		pending_poster = {"bytes": bytes, "path": path, "request_id": request_id, "run": run, "poster_run": poster_run, "persist": persist, "max_edge": max_edge}
 		return
 	decode_active = true
 	var thread := Thread.new()
 	decode_thread = thread
-	var result := thread.start(_decode_poster.bind(bytes, path, request_id, run, poster_run, thread, persist))
+	var result := thread.start(_decode_poster.bind(bytes, path, request_id, run, poster_run, thread, persist, max_edge))
 	if result != OK:
 		decode_active = false
 		decode_thread = null
 		_fail_poster(request_id, "Image decoder start error %d" % result, true)
 
-func _decode_poster(bytes: PackedByteArray, path: String, request_id: int, run: int, poster_run: int, thread: Thread, persist: bool) -> void:
+func _decode_poster(bytes: PackedByteArray, path: String, request_id: int, run: int, poster_run: int, thread: Thread, persist: bool, max_edge: int) -> void:
 	var image := Image.new()
 	var decoded := image.load_png_from_buffer(bytes) if bytes.size() >= 8 and bytes[0] == 137 and bytes[1] == 80 else image.load_jpg_from_buffer(bytes)
 	if decoded == OK and image.get_width() <= 4096 and image.get_height() <= 4096:
 		var largest := maxi(image.get_width(), image.get_height())
-		if largest > 600:
-			var scale_factor := 600.0 / largest
+		if largest > max_edge:
+			var scale_factor := float(max_edge) / largest
 			image.resize(maxi(1, int(image.get_width() * scale_factor)), maxi(1, int(image.get_height() * scale_factor)), Image.INTERPOLATE_BILINEAR)
 		_finish_poster.call_deferred(request_id, run, poster_run, image, bytes, path, thread, persist)
 	else:
@@ -1335,7 +1365,7 @@ func _finish_poster(request_id: int, run: int, poster_run: int, image: Image, by
 		var next := pending_poster.duplicate()
 		pending_poster.clear()
 		if next["run"] == generation and next["poster_run"] == poster_generation:
-			_decode_poster_async(next["bytes"], next["path"], next["request_id"], next["run"], next["poster_run"], next["persist"])
+			_decode_poster_async(next["bytes"], next["path"], next["request_id"], next["run"], next["poster_run"], next["persist"], next["max_edge"])
 
 func _exit_tree() -> void:
 	cancel_poster()
