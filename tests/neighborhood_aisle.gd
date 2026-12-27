@@ -105,7 +105,11 @@ func _check() -> void:
 		var width := (font.get_string_size(banner.text, HORIZONTAL_ALIGNMENT_LEFT, -1, banner.font_size).x + 2.0 * banner.outline_size) * banner.pixel_size * banner.scale.x
 		assert(width * 0.5 < right_logo.position.x - right_logo.mesh.size.x * 0.5, "A long banner name must not overlap the ticket logos")
 	assert(store.compact_centers.size() == 1, "The small collection should stay in a wire rack")
-	assert(store.pool_keys.size() == fixtures.size(), "The remodel must preserve every cover")
+	var original_count := 0
+	for bay in store.bays:
+		original_count += bay["items"].size() - bay.get("stock_copies", {}).size()
+	assert(original_count == fixtures.size(), "The remodel must preserve every original title")
+	assert(store.pool_keys.size() > fixtures.size(), "Empty shelf slots should be stocked")
 	assert(store.rack_count > 3)
 	assert(store.geometry.find_child("NeighborhoodEndcaps", true, false).multimesh.instance_count == store.rack_count * 2)
 	assert(store.geometry.find_children("NeighborhoodWarmWallWash*", "MeshInstance3D", true, false).size() == 3)
@@ -219,9 +223,95 @@ func _check() -> void:
 		overflow.append({"title": "Tiny %d" % group, "kind": "collection", "items": [fixtures[group]]})
 	store.show_catalog(overflow)
 	assert(store.compact_centers.is_empty())
-	assert(store.bays.size() == 2 and store.bays[0]["short_rows"].size() == 4 and store.bays[1]["short_rows"].size() == 1)
+	assert(store.bays.size() == 2 and store.bays[0]["short_rows"].size() == 4 and store.bays[1]["short_rows"].size() == 4)
+	assert(store.bays[1]["items"].size() == 32 and store.bays[1]["stock_copies"].size() == 31)
 	assert(store.geometry.find_child("NeighborhoodEndcaps", true, false) == null)
+	_check_stocked_shelves(store)
 	store.queue_free()
 	await process_frame
 	print("RETRO_RENTAL_NEIGHBORHOOD_AISLE_OK")
 	quit()
+
+func _check_stocked_shelves(store: Node) -> void:
+	var sections: Array = []
+	var expected := {}
+	for entry in [["Drama", 421], ["Rare", 9], ["Noir", 3], ["Cult", 2]]:
+		var items: Array = []
+		for n in range(entry[1]):
+			var key := "%s-%d" % [entry[0], n]
+			var item := {"title": key, "ratingKey": key, "thumb": "/stock/" + key}
+			items.append(item)
+			expected[key] = entry[0]
+		sections.append({"title": entry[0], "kind": "genre", "items": items})
+	# Without movie type these use exactly the same planner but do not fill.
+	store.show_catalog(sections)
+	var baseline_racks: Array = store.rack_centers.duplicate()
+	var baseline_compact: Array = store.compact_centers.duplicate()
+	var baseline_rows: int = store.rack_rows
+	var baseline_walls: int = store.bays.filter(func(bay): return bay["wall"]).size()
+	for section in sections:
+		for item in section["items"]:
+			item["type"] = "movie"
+	store.show_catalog(sections)
+	assert(store.rack_centers == baseline_racks and store.compact_centers == baseline_compact and store.rack_rows == baseline_rows)
+	assert(store.bays.filter(func(bay): return bay["wall"]).size() == baseline_walls, "Stocking added physical shelves")
+	var real_keys := {}
+	var stock_keys := {}
+	var faces := {}
+	var shared_copies := 0
+	for bay_index in range(store.bays.size()):
+		var bay: Dictionary = store.bays[bay_index]
+		var capacity: int = store.COMPACT_TIERS * store._bay_columns(bay_index) if bay["compact"] else (32 if bay.has("short_rows") else 40)
+		assert(bay["items"].size() == capacity, "Unstocked movie shelf")
+		if not bay["wall"] and not bay["compact"]:
+			faces[bay["origin"]] = int(faces.get(bay["origin"], 0)) + 1
+		for slot in range(capacity):
+			var item: Dictionary = bay["items"][slot]
+			var key: String = item["ratingKey"]
+			assert(expected[key] == store._department_for_slot(bay_index, slot), "Movie crossed department boundary")
+			var display_key: int = bay_index * store.SLOTS_PER_BAY + slot
+			assert(store.cover_indices.has(display_key))
+			if store._is_stock_copy(bay_index, slot):
+				stock_keys[key] = display_key
+				if bay.has("short_rows"):
+					shared_copies += 1
+			else:
+				assert(not real_keys.has(key))
+				real_keys[key] = display_key
+	assert(real_keys.size() == expected.size() and shared_copies > 0 and not stock_keys.is_empty())
+	for origin in baseline_racks:
+		assert(faces[origin] == 2, "Existing rack has an unstocked reverse face")
+	for key in stock_keys:
+		var target: Dictionary = store.find_shelf(key)
+		assert(target["bay"] * store.SLOTS_PER_BAY + target["slot"] == real_keys[key], "Guide to selected a stock copy instead of original")
+	# Every copy opens the same underlying movie and shares the decoded texture.
+	var key: String = stock_keys.keys()[0]
+	var original_key: int = real_keys[key]
+	var copy_key: int = stock_keys[key]
+	var image := Image.create(16, 24, false, Image.FORMAT_RGB8)
+	image.fill(Color.SALMON)
+	store.set_cover(original_key, image)
+	store.set_cover(copy_key, image)
+	assert(store.covers[store.cover_indices[original_key]].material_override.albedo_texture == store.covers[store.cover_indices[copy_key]].material_override.albedo_texture)
+	var inspected: Array = []
+	var on_inspect := func(item): inspected.append(item)
+	store.inspect_requested.connect(on_inspect)
+	var bay_index: int = copy_key / store.SLOTS_PER_BAY
+	var slot: int = copy_key % store.SLOTS_PER_BAY
+	var pos: Vector3 = store._case_position(bay_index, slot)
+	var basis := Basis(Vector3.UP, float(store.bays[bay_index]["yaw"]))
+	store.camera.position = pos + basis.z * 2.5
+	store.camera.look_at(pos)
+	store.camera.force_update_transform()
+	store._tap_case(store.camera.unproject_position(pos + basis.z * 0.085))
+	assert(inspected.size() == 1 and inspected[0]["ratingKey"] == key, "Touch did not open duplicate movie")
+	store.browsing = true
+	store.selected_bay = bay_index
+	store.selected_slot = slot
+	store._inspect()
+	assert(inspected.size() == 2 and inspected[1]["ratingKey"] == key, "Remote did not open duplicate movie")
+	store.inspect_requested.disconnect(on_inspect)
+	store.go_back()
+	for section in sections:
+		assert(section["items"].size() in [421, 9, 3, 2], "Source catalog was changed")
+	print("RETRO_RENTAL_FULL_MOVIE_SHELVES_OK")
