@@ -27,7 +27,11 @@ func run() -> void:
 		previous = value
 		observed[value] = true
 	assert(observed.size() >= 5 and previous >= 85.0, "Store progress did not visibly advance during preparation")
-	assert(app.full_store.active and app.plex_screen == "store_active" and app.full_store.cover_indices.size() == 360)
+	assert(app.full_store.active and app.plex_screen == "store_active" and app.full_store.cover_indices.size() >= 360)
+	var originals := 0
+	for bay in app.full_store.bays:
+		originals += bay["items"].size() - bay.get("stock_copies", {}).size()
+	assert(originals == 360)
 	app.plex_panel.show()
 	app.load_phase = "building"
 	app._prepare_store_display()

@@ -36,6 +36,12 @@ func _check() -> void:
 	store.inspect_requested.connect(func(item: Dictionary): emitted.append(item))
 	store.select_ray(slot + outward * 2.0, -outward)
 	assert(emitted == [movie], "Controller selection did not use the shared detail signal")
+	assert(store._is_stock_copy(0, 1), "The case next to the original must be a stock copy")
+	var copy_slot: Vector3 = store._case_position(0, 1)
+	var copy_hit: Dictionary = store.ray_target(copy_slot + outward * 2.0, -outward)
+	assert(copy_hit.get("slot") == 1 and copy_hit.get("item", {}) == movie, "Controller ray must target the neighboring duplicate")
+	store.select_ray(copy_slot + outward * 2.0, -outward)
+	assert(emitted == [movie, movie], "A duplicate must use the original movie detail signal")
 	var book := {"ratingKey": "quest-book", "title": "Quest Book", "type": "album", "_library_type":"audiobook"}
 	store.show_catalog([{"title": "BOOKS ON TAPE", "items": [book], "kind":"audiobook"}])
 	var book_slot: Vector3 = store._case_position(0, 0)
@@ -167,8 +173,11 @@ func _check_graphics() -> void:
 	assert(plex.cache.retain_artwork({path: "cover"}) == 0)
 	store.show_catalog([{"title":"Test", "items":[movie]}])
 	store.set_cover(0, base)
+	store.set_cover(1, base)
 	var mat: StandardMaterial3D = store.covers[store.cover_indices[0]].material_override
+	var duplicate_mat: StandardMaterial3D = store.covers[store.cover_indices[1]].material_override
 	var far_texture := mat.albedo_texture
+	assert(duplicate_mat.albedo_texture == far_texture, "Stock copies must share the fallback texture")
 	assert(far_texture.get_height() == 192)
 	var eye: Vector3 = store.covers[store.cover_indices[0]].global_position + Vector3(0, 0, 2)
 	stage.graphics.update(1.0, eye, Graphics.DEFAULT_PRESET)
@@ -181,8 +190,9 @@ func _check_graphics() -> void:
 		OS.delay_msec(5)
 	assert(mat.albedo_texture.get_width() == 768 and mat.albedo_texture.get_height() == 1152, "Close artwork must bypass old 600px decode cap")
 	assert(stage.graphics.resident.size() <= 32)
+	assert(duplicate_mat.albedo_texture == mat.albedo_texture, "Adjacent copies must share the streamed high-resolution texture")
 	stage.graphics.update(1.0, eye + Vector3(50, 0, 0), Graphics.DEFAULT_PRESET)
-	assert(mat.albedo_texture == far_texture and stage.graphics.resident.is_empty(), "Distant cover must release upgraded GPU texture")
+	assert(mat.albedo_texture == far_texture and duplicate_mat.albedo_texture == far_texture and stage.graphics.resident.is_empty(), "Distant stock copies must release upgraded GPU texture")
 	var decoded: Array = []
 	plex.poster_ready.connect(func(_id, image): decoded.append(image))
 	plex.load_poster(path, 100, 1024)
