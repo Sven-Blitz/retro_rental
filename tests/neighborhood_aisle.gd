@@ -233,6 +233,41 @@ func _check() -> void:
 	quit()
 
 func _check_stocked_shelves(store: Node) -> void:
+	# One open slot goes to the most highly rated movie (not the first).
+	var lineup: Array = [
+		{"ratingKey": "a", "title": "A", "audienceRating": 3.0},
+		{"ratingKey": "b", "title": "B", "audienceRating": 9.0},
+		{"ratingKey": "c", "title": "C", "audienceRating": 5.0}]
+	var stock: Dictionary = store._grouped_stock(lineup, lineup, 4, 4)
+	assert(stock["items"] == [lineup[0], lineup[1], lineup[1], lineup[2]])
+	assert(stock["stock_copies"] == {2: true})
+	# Five slots for two movies produce a pair and a triple.
+	stock = store._grouped_stock(lineup.slice(0, 2), lineup, 5, 5)
+	assert(stock["items"] == [lineup[0], lineup[0], lineup[1], lineup[1], lineup[1]])
+	# Exercise every possible occupancy in all three physical shelf layouts,
+	# including unused reverse faces (zero original cases).
+	var pool: Array = []
+	for i in range(40):
+		pool.append({"title": "Movie %02d" % i, "ratingKey": str(i), "audienceRating": float(i)})
+	for dimensions in [[40, 10], [8, 4], [6, 2], [3, 3]]:
+		var capacity: int = dimensions[0]
+		var span: int = dimensions[1]
+		for count in range(capacity + 1):
+			var originals := pool.slice(0, count)
+			stock = store._grouped_stock(originals, pool, capacity, span)
+			var displayed: Array = stock["items"]
+			assert(displayed.size() == capacity)
+			var actual_originals: Array = []
+			for slot in range(capacity):
+				if not stock["stock_copies"].has(slot):
+					actual_originals.append(displayed[slot])
+					continue
+				var start: int = (slot / span) * span
+				assert((slot > start and displayed[slot - 1] == displayed[slot]) or
+					(slot + 1 < mini(start + span, capacity) and displayed[slot + 1] == displayed[slot]),
+					"A duplicate must have a matching adjacent case")
+			assert(actual_originals == originals, "Original order or stock tracking changed")
+
 	var sections: Array = []
 	var expected := {}
 	for entry in [["Drama", 421], ["Rare", 9], ["Noir", 3], ["Cult", 2]]:
@@ -272,6 +307,17 @@ func _check_stocked_shelves(store: Node) -> void:
 			var display_key: int = bay_index * store.SLOTS_PER_BAY + slot
 			assert(store.cover_indices.has(display_key))
 			if store._is_stock_copy(bay_index, slot):
+				var columns: int = store._bay_columns(bay_index)
+				var span: int = store.COMPACT_TIERS if bay["compact"] and columns == 1 else columns
+				if bay.has("short_rows"):
+					span = store.SHARED_ROW_LIMIT / 2
+				var segment_start: int = (slot / span) * span
+				var neighbor := false
+				for adjacent in [slot - 1, slot + 1]:
+					if adjacent >= segment_start and adjacent < segment_start + span and adjacent < capacity:
+						if bay["items"][adjacent]["ratingKey"] == key:
+							neighbor = true
+				assert(neighbor, "Stock copy has no adjacent matching case")
 				stock_keys[key] = display_key
 				if bay.has("short_rows"):
 					shared_copies += 1

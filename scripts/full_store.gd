@@ -286,18 +286,74 @@ func _add_bay(title: String, items: Array, first: bool, compact: bool) -> void:
 func _movie_stock(items: Array) -> bool:
 	return not items.is_empty() and items.all(func(item): return item is Dictionary and item.get("type") == "movie")
 
-func _fill_stock(items: Array, source: Array, capacity: int) -> void:
-	if source.is_empty():
-		return
-	var offset := 0
-	while items.size() < capacity:
-		var item: Dictionary = source[offset % source.size()]
-		offset += 1
-		# Avoid an immediate repeat where there is another title to choose.
-		if source.size() > 1 and not items.is_empty() and item == items[-1]:
-			item = source[offset % source.size()]
-			offset += 1
-		items.append(item)
+# Keep repeat cases together within a physical row (or within a single
+# column on narrow wire racks). Titles keep their relative catalog order.
+# Plex audience rating is a useful preference when spare slots are scarce;
+# unrated/equally rated titles use alphabetical order for stock priority.
+func _stock_priority(a: Dictionary, b: Dictionary) -> bool:
+	var a_score := _recommendation_score(a)
+	var b_score := _recommendation_score(b)
+	if not is_equal_approx(a_score, b_score):
+		return a_score > b_score
+	return str(a.get("title", "")).naturalnocasecmp_to(str(b.get("title", ""))) < 0
+
+func _grouped_stock(originals: Array, source: Array, capacity: int, span: int) -> Dictionary:
+	if originals.size() >= capacity:
+		return {"items": originals.duplicate(), "stock_copies": {}}
+	var items: Array = []
+	var copies := {}
+	var ranked: Array = []
+	var cursor := 0
+	var original_index := 0
+	var segments := ceili(float(capacity) / span)
+	for segment in range(segments):
+		var width := mini(span, capacity - items.size())
+		var count := mini(width, ceili(float(originals.size() - original_index) / (segments - segment)))
+		var groups: Array = []
+		for i in range(count):
+			groups.append({"item": originals[original_index + i], "count": 1, "original": true})
+		original_index += count
+		var priority := groups.duplicate()
+		priority.sort_custom(func(a, b): return _stock_priority(a["item"], b["item"]))
+		var free := width - count
+		# Give the higher-rated originals a second copy, then a third.
+		# Do not leave a single spare slot for an isolated filler title.
+		for group in priority:
+			if free == 0:
+				break
+			group["count"] += 1
+			free -= 1
+		var triples := mini(free, priority.size())
+		if free - triples == 1 and triples > 0:
+			triples -= 1
+		for i in range(triples):
+			priority[i]["count"] += 1
+			free -= 1
+		# When there are still open slots, borrow pairs/triples of other
+		# movies from the same department, not lone cases from distant racks.
+		while free > 0:
+			if free == 1 and not groups.is_empty():
+				groups[-1]["count"] += 1
+				free -= 1
+				continue
+			if ranked.is_empty():
+				ranked = source.duplicate()
+				ranked.sort_custom(_stock_priority)
+			var item: Dictionary = ranked[cursor % ranked.size()]
+			for attempt in range(ranked.size()):
+				item = ranked[cursor % ranked.size()]
+				cursor += 1
+				if not groups.any(func(group): return group["item"] == item):
+					break
+			var quantity := 3 if free % 2 == 1 else 2
+			groups.append({"item": item, "count": quantity, "original": false})
+			free -= quantity
+		for group in groups:
+			for index in range(group["count"]):
+				if not group["original"] or index > 0:
+					copies[items.size()] = true
+				items.append(group["item"])
+	return {"items": items, "stock_copies": copies}
 
 func _stock_shared_rows(bay: Dictionary) -> void:
 	var original: Array = bay["items"]
@@ -308,11 +364,12 @@ func _stock_shared_rows(bay: Dictionary) -> void:
 	for row_index in range(SHARED_SHELF_ROWS):
 		var group: Dictionary = original_rows[row_index % original_rows.size()]
 		var source: Array = original.slice(int(group["first"]), int(group["first"]) + int(group["count"]))
-		var row_items := source.duplicate() if row_index < original_rows.size() else []
-		var original_count := row_items.size()
-		_fill_stock(row_items, source, SHARED_ROW_LIMIT)
+		var originals := source if row_index < original_rows.size() else []
+		# The center sign splits this row into two four-case spans.
+		var stock := _grouped_stock(originals, source, SHARED_ROW_LIMIT, SHARED_ROW_LIMIT / 2)
+		var row_items: Array = stock["items"]
 		rows.append({"title": group["title"], "first": items.size(), "count": row_items.size()})
-		for slot in range(original_count, row_items.size()):
+		for slot in stock["stock_copies"]:
 			copies[items.size() + slot] = true
 		items.append_array(row_items)
 	bay["items"] = items
@@ -337,15 +394,13 @@ func _stock_movie_shelves() -> void:
 		if bay.has("short_rows"):
 			_stock_shared_rows(bay)
 		else:
-			var items: Array = bay["items"].duplicate()
-			var original_count := items.size()
-			var capacity := COMPACT_TIERS * _bay_columns(index) if bay["compact"] else SLOTS_PER_BAY
-			_fill_stock(items, source if not source.is_empty() else bay["items"], capacity)
-			var copies := {}
-			for slot in range(original_count, items.size()):
-				copies[slot] = true
-			bay["items"] = items
-			bay["stock_copies"] = copies
+			var originals: Array = bay["items"]
+			var columns := _bay_columns(index)
+			var capacity := COMPACT_TIERS * columns if bay["compact"] else SLOTS_PER_BAY
+			var span := COMPACT_TIERS if bay["compact"] and columns == 1 else columns
+			var stock := _grouped_stock(originals, source if not source.is_empty() else originals, capacity, span)
+			bay["items"] = stock["items"]
+			bay["stock_copies"] = stock["stock_copies"]
 		# A freestanding A-frame already has shelves on both sides. Stock an
 		# unused reverse face only when it has not been assigned another group.
 		if not bay["compact"] and not bay["wall"] and int(occupied[bay["origin"]]) != 3:
@@ -353,6 +408,25 @@ func _stock_movie_shelves() -> void:
 			reverse["yaw"] = PI if is_zero_approx(float(bay["yaw"])) else 0.0
 			reverse["side"] = -float(bay["side"])
 			reverse["first"] = false
+			if bay.has("short_rows"):
+				# Reuse each row's existing department, grouping its copies.
+				var rows: Array = bay["short_rows"]
+				var reverse_items: Array = []
+				for group in rows:
+					var row_source: Array = []
+					for item in bay["items"].slice(int(group["first"]), int(group["first"]) + int(group["count"])):
+						if not row_source.has(item):
+							row_source.append(item)
+					var stock := _grouped_stock([], row_source, SHARED_ROW_LIMIT, SHARED_ROW_LIMIT / 2)
+					reverse_items.append_array(stock["items"])
+				reverse["items"] = reverse_items
+			else:
+				var reverse_source: Array = []
+				for item in bay["items"]:
+					if not reverse_source.has(item):
+						reverse_source.append(item)
+				var stock := _grouped_stock([], reverse_source, SLOTS_PER_BAY, 10)
+				reverse["items"] = stock["items"]
 			var copies := {}
 			for slot in range(reverse["items"].size()):
 				copies[slot] = true
