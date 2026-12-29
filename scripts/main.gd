@@ -1130,6 +1130,11 @@ func _test_server_footer() -> void:
 	plex_source_checks[0].button_pressed = true
 	assert(not plex_source_submit.disabled and plex_source_checks[-1].get_node(plex_source_checks[-1].focus_neighbor_bottom) == plex_source_submit)
 	assert(plex_source_submit.get_node(plex_source_submit.focus_neighbor_left) == plex_close)
+	for focused in [plex_close, plex_source_submit, refresh, plex_source_checks[0]]:
+		focused.grab_focus()
+		for button in [plex_close, plex_source_submit, refresh]:
+			var style := button.get_theme_stylebox("normal") as StyleBoxFlat
+			assert(style.bg_color == RetroTheme.color(RetroTheme.GOLD if button == focused else RetroTheme.PANEL), "Only the focused server footer button may use the accent fill")
 	print("RETRO_RENTAL_SERVER_FOOTER_OK")
 
 func _test_detail_footer_layout(image: Image) -> void:
@@ -1914,6 +1919,10 @@ func _clear_plex_list() -> void:
 	plex_close.focus_neighbor_bottom = NodePath()
 	plex_close.focus_neighbor_left = NodePath()
 	plex_close.focus_neighbor_right = NodePath()
+	var server_focus_style := _style_server_footer_focus.bind(plex_close)
+	if plex_close.focus_entered.is_connected(server_focus_style):
+		plex_close.focus_entered.disconnect(server_focus_style)
+		plex_close.focus_exited.disconnect(server_focus_style)
 	_brand_button(plex_close)
 	for child in plex_footer.get_children():
 		if child != plex_close:
@@ -2136,13 +2145,21 @@ func _render_plex_source_choices(items: Array, _from_manage: bool) -> void:
 	# Keep the selected-server actions visible below the scrolling server list.
 	_compact_footer_button(plex_close)
 	plex_source_submit = _footer_button("Use selected servers", _submit_plex_source_choices)
-	RetroTheme.button(plex_source_submit, true)
 	_footer_button("Refresh server list", _refresh_plex_servers)
+	for child in plex_footer.get_children():
+		var footer_button := child as Button
+		var update_style := _style_server_footer_focus.bind(footer_button)
+		footer_button.focus_entered.connect(update_style)
+		footer_button.focus_exited.connect(update_style)
+		_style_server_footer_focus(footer_button)
 	_refresh_plex_source_submit()
 	if not plex_source_checks.is_empty():
 		plex_source_checks[0].grab_focus()
 	else:
 		plex_close.grab_focus()
+
+func _style_server_footer_focus(button: Button) -> void:
+	RetroTheme.button(button, button.has_focus() and not button.disabled)
 
 var plex_source_submit: Button
 
