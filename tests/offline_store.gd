@@ -60,7 +60,7 @@ func _run() -> void:
 	app._full_inspect(movie)
 	assert(app.plex_text.text.contains("Saved movie") and app.watch_button.disabled and app.resume_button.disabled)
 	assert(app.playback_status.text.contains("Reconnect"))
-	assert(not app._trailer_detail_current(app.detail_trailer_button, "", ""), "An in-flight trailer result cannot reappear offline")
+	assert(not app.plex_panel.find_children("*", "Button", true, false).any(func(button): return button.text == "Watch Trailer"), "Trailer action must not appear offline")
 	var image_ready := [false]
 	plex.poster_ready.connect(func(id, image): if id == 999: image_ready[0] = image.get_width() == 2)
 	plex.load_poster(movie["thumb"], 999)

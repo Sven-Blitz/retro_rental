@@ -131,11 +131,6 @@ func _build_offline_badge() -> void:
 func _offline_changed(active: bool) -> void:
 	offline_badge.visible = active
 	_cancel_full_workers()
-	if is_instance_valid(detail_trailer_button):
-		if active:
-			detail_trailer_button.hide()
-		elif not detail_trailer_key.is_empty():
-			_refresh_detail_trailer.call_deferred(detail_trailer_key, str(resume_preview.get("title", "Untitled")), detail_trailer_button)
 	if is_instance_valid(resume_button):
 		_update_resume_button()
 	if is_instance_valid(playback_status):
@@ -319,6 +314,11 @@ var plex_text: Label
 var plex_list: VBoxContainer
 var plex_actions: VBoxContainer
 var plex_close: Button
+var plex_scroll: ScrollContainer
+var plex_footer: HBoxContainer
+var detail_synopsis_scroll: ScrollContainer
+var detail_back_action: Callable
+var detail_vhs: SubViewportContainer
 var plex_screen := "connect"
 var current_library := ""
 var current_library_type := ""
@@ -493,6 +493,7 @@ func _ready() -> void:
 		assert(connect_button.text == "Connect Plex" and not main_canvas.visible, "Initial connection must go straight to Plex")
 		assert(plex_panel.visible, "Connect Plex did not open the interface")
 		assert(plex_text.text == "Requesting a Plex PIN…", "Plex status was not displayed")
+		await _test_server_footer()
 		_show_libraries([{"key": "1", "title": "Movies", "type": "movie"}])
 		assert(plex_list.get_child_count() == 3, "Library choice, refresh, or logout missing")
 		current_title = "Movies"
@@ -594,17 +595,14 @@ func _ready() -> void:
 		_show_details({"type": "movie", "ratingKey": 42.0, "title": "Example", "viewOffset": 120000, "duration": 600000})
 		assert(resume_button.text == "Resume from 2:00" and not resume_button.disabled and watch_button.text == "Start from beginning", "Separate Resume and restart actions missing")
 		assert(plex_list.find_children("*", "Button", true, false).filter(func(button): return "subtitle" in button.text.to_lower()).is_empty(), "Subtitle search must only be in playback")
-		assert(is_instance_valid(detail_trailer_button) and not detail_trailer_button.visible, "Movie trailer must wait for Plex")
-		var old_trailer_button := detail_trailer_button
+		assert(resume_button.get_parent() == plex_footer and watch_button.get_parent() == plex_footer, "Playback actions must be in the fixed footer")
+		assert(is_instance_valid(detail_vhs) and not poster_view.visible, "Movie details must use the 3D VHS cover")
 		_show_details({"type": "show", "ratingKey": "9", "title": "Example show"})
-		assert(plex_list.get_child_count() == 2 and is_instance_valid(poster_view), "Show title card did not build")
-		assert(plex_list.find_children("*", "Button", true, false).size() >= 2, "Season navigation missing")
-		assert(is_instance_valid(detail_trailer_button) and not detail_trailer_button.visible, "Series details must support optional trailers")
-		assert(not _trailer_detail_current(old_trailer_button, plex.server_url, plex.server_token), "Old trailer query can update another title")
-		_set_detail_trailer({"path": "/services/iva/assets/42/video.mp4?fmt=4&bitrate=1500"}, plex.server_url, plex.server_token)
-		assert(detail_trailer_button.visible and detail_trailer_button.text == "Watch Trailer", "Available series trailer is not actionable")
+		assert(plex_list.get_child_count() == 1 and is_instance_valid(detail_vhs), "Series VHS title card did not build")
+		assert(plex_footer.get_children().any(func(button): return button.text == "Browse seasons"), "Season navigation missing from footer")
+		assert(not plex_panel.find_children("*", "Button", true, false).any(func(button): return button.text == "Watch Trailer"), "Trailer action must be removed")
 		_test_detail_artwork(fixture)
-		assert(detail_trailer_button == null and detail_trailer_source.is_empty(), "Episode detail inherited a series trailer")
+		await _test_detail_footer_layout(fixture)
 
 		browse_stack.append({"key": "1", "title": "Movies", "offset": 0, "items": page_items, "total": page_total, "children": false})
 		_back_from_page()
@@ -1119,6 +1117,63 @@ func _test_lobby_displays() -> void:
 	assert(full_store.lobby_displays.is_empty() and full_store.featured_materials.is_empty(), "Catalog rebuild retained stale promotional artwork")
 	assert(not full_store._blocked(Vector3(full_store.STAFF_DISPLAY_X, 3.4, full_store.DISPLAY_Z)), "Absent stand left invisible collision")
 	print("RETRO_RENTAL_LOBBY_DISPLAYS_OK")
+
+func _test_server_footer() -> void:
+	_render_plex_source_choices([{"id": "one", "name": "Sven-A-Plex"}, {"id": "two", "name": "Wolfplex"}], false)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	assert(plex_list.get_child_count() == 2 and plex_footer.get_child_count() == 3)
+	assert(plex_source_submit.get_parent() == plex_footer)
+	var refresh := plex_footer.get_child(2) as Button
+	assert(refresh.text == "Refresh server list" and plex_close.position.y == refresh.position.y)
+	assert(plex_footer.get_global_rect().position.y >= plex_scroll.get_global_rect().end.y)
+	plex_source_checks[0].button_pressed = true
+	assert(not plex_source_submit.disabled and plex_source_checks[-1].get_node(plex_source_checks[-1].focus_neighbor_bottom) == plex_source_submit)
+	assert(plex_source_submit.get_node(plex_source_submit.focus_neighbor_left) == plex_close)
+	print("RETRO_RENTAL_SERVER_FOOTER_OK")
+
+func _test_detail_footer_layout(image: Image) -> void:
+	var key := "912"
+	var movie := {"type": "movie", "ratingKey": key, "title": "VHS Details", "summary": "Long synopsis. ".repeat(220), "viewOffset": 120000, "duration": 600000}
+	var previous_items := beta_items.duplicate()
+	beta_items[key] = movie
+	_show_details(movie, true)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	assert(plex_close.text == "Back to shelf" and plex_footer.get_child_count() == 4)
+	assert(resume_button.get_parent() == plex_footer and watch_button.get_parent() == plex_footer)
+	assert(plex_footer.get_child(3).text.contains("rental queue"))
+	assert(plex_footer.get_global_rect().end.y <= get_viewport().get_visible_rect().end.y, "Detail footer clipped off screen")
+	assert(plex_footer.get_global_rect().position.y >= detail_synopsis_scroll.get_global_rect().end.y, "Footer overlaps synopsis")
+	assert(detail_synopsis_scroll.get_v_scroll_bar().max_value > detail_synopsis_scroll.get_v_scroll_bar().page, "Long synopsis must scroll")
+	resume_button.grab_focus()
+	assert(resume_button.get_node(resume_button.focus_neighbor_top) == detail_synopsis_scroll)
+	_test_detail_remote_action(&"ui_up")
+	assert(get_viewport().gui_get_focus_owner() == detail_synopsis_scroll, "Remote Up must focus the synopsis")
+	_test_detail_remote_action(&"ui_down")
+	assert(detail_synopsis_scroll.scroll_vertical > 0, "Remote must be able to scroll synopsis")
+	_test_detail_remote_action(&"ui_right")
+	assert(get_viewport().gui_get_focus_owner() == plex_footer.get_child(3), "Remote must return from synopsis to the action row")
+	_test_detail_remote_action(&"ui_left")
+	assert(get_viewport().gui_get_focus_owner() == watch_button, "Remote Left must reach Watch")
+	_poster_ready(poster_request_id, image)
+	assert(detail_vhs.cover_material.albedo_texture == poster_view.texture, "VHS must use Plex cover image")
+	_show_details({"type":"album", "_library_type":"audiobook", "ratingKey":"913", "title":"Test book", "summary":"An audiobook synopsis."}, true)
+	await get_tree().process_frame
+	assert(is_instance_valid(detail_vhs) and detail_vhs.disc_case and not poster_view.visible, "Audiobooks need a 3D CD case")
+	assert(plex_footer.get_children().any(func(button): return button.text == "Browse chapters"))
+	_poster_ready(poster_request_id, image)
+	assert(detail_vhs.cover_material.albedo_texture == poster_view.texture)
+	beta_items = previous_items
+	print("RETRO_RENTAL_DETAIL_FOOTER_OK")
+
+func _test_detail_remote_action(action: StringName) -> void:
+	var event := InputEventAction.new()
+	event.action = action
+	event.pressed = true
+	get_viewport().push_input(event)
+	event.pressed = false
+	get_viewport().push_input(event)
 
 func _test_detail_artwork(image: Image) -> void:
 	_show_details({"title": "Cinematic Movie", "type": "movie", "ratingKey": "91", "thumb": "/library/metadata/91/thumb", "art": "/library/metadata/91/art", "duration": 6300000})
@@ -1817,6 +1872,7 @@ func _build_plex_interface() -> void:
 	body.add_theme_constant_override("separation", 24)
 	layout.add_child(body)
 	var scroll := ScrollContainer.new()
+	plex_scroll = scroll
 	scroll.follow_focus = true
 	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -1831,12 +1887,16 @@ func _build_plex_interface() -> void:
 	plex_actions.add_theme_constant_override("separation", 12)
 	body.add_child(plex_actions)
 	plex_actions.hide()
+	plex_footer = HBoxContainer.new()
+	plex_footer.add_theme_constant_override("separation", 8)
+	layout.add_child(plex_footer)
 	var close := Button.new()
 	close.text = "Back"
 	close.custom_minimum_size = Vector2(320, 56)
 	_brand_button(close)
-	close.pressed.connect(_plex_back)
-	layout.add_child(close)
+	close.pressed.connect(_plex_footer_back)
+	close.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	plex_footer.add_child(close)
 	plex_close = close
 	_build_download_overlay(layer)
 	plex_panel.visible = false
@@ -1844,17 +1904,34 @@ func _build_plex_interface() -> void:
 func _clear_plex_list() -> void:
 	# Restore the ordinary full-width layout whenever a Plex screen is rebuilt.
 	plex_actions.hide()
+	plex_footer.show()
 	plex_close.show()
+	plex_close.text = "Back"
+	plex_close.custom_minimum_size = Vector2(320, 56)
+	plex_close.remove_theme_font_size_override("font_size")
+	plex_close.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
+	plex_close.focus_neighbor_top = NodePath()
+	plex_close.focus_neighbor_bottom = NodePath()
+	plex_close.focus_neighbor_left = NodePath()
+	plex_close.focus_neighbor_right = NodePath()
+	_brand_button(plex_close)
+	for child in plex_footer.get_children():
+		if child != plex_close:
+			plex_footer.remove_child(child)
+			child.queue_free()
+	plex_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	plex_scroll.scroll_vertical = 0
+	plex_list.size_flags_vertical = Control.SIZE_FILL
+	detail_back_action = Callable()
+	detail_synopsis_scroll = null
+	detail_vhs = null
+	plex_source_submit = null
 	library_rows.clear()
 	library_cancel = null
 	library_submit = null
 	for child in plex_actions.get_children():
 		plex_actions.remove_child(child)
 		child.queue_free()
-	detail_trailer_button = null
-	detail_trailer_key = ""
-	detail_trailer_notice = null
-	detail_trailer_source = {}
 	playback_status = null
 	playback_requesting = false
 	resume_button = null
@@ -2039,7 +2116,7 @@ func _plex_servers(items: Array) -> void:
 	download_overlay.hide()
 	_render_plex_source_choices(items, false)
 
-func _render_plex_source_choices(items: Array, from_manage: bool) -> void:
+func _render_plex_source_choices(items: Array, _from_manage: bool) -> void:
 	_clear_plex_list()
 	plex_source_checks.clear()
 	plex_text.text = "Choose one or more Plex servers to populate the store."
@@ -2056,20 +2133,24 @@ func _render_plex_source_choices(items: Array, from_manage: bool) -> void:
 		button.toggled.connect(_refresh_plex_source_submit)
 		plex_list.add_child(button)
 		plex_source_checks.append(button)
-	var submit := _browse_button("Use selected servers", _submit_plex_source_choices)
-	plex_source_submit = submit
+	# Keep the selected-server actions visible below the scrolling server list.
+	_compact_footer_button(plex_close)
+	plex_source_submit = _footer_button("Use selected servers", _submit_plex_source_choices)
+	RetroTheme.button(plex_source_submit, true)
+	_footer_button("Refresh server list", _refresh_plex_servers)
 	_refresh_plex_source_submit()
-	if from_manage:
-		_browse_button("Back", _show_beta_manage)
-	_browse_button("Refresh server list", _refresh_plex_servers)
 	if not plex_source_checks.is_empty():
 		plex_source_checks[0].grab_focus()
+	else:
+		plex_close.grab_focus()
 
 var plex_source_submit: Button
 
 func _refresh_plex_source_submit(_pressed: bool = false) -> void:
 	if is_instance_valid(plex_source_submit):
 		plex_source_submit.disabled = not plex_source_checks.any(func(button): return is_instance_valid(button) and button.button_pressed)
+		if not plex_source_checks.is_empty():
+			_wire_footer_navigation(plex_source_checks[-1], plex_source_submit)
 
 func _submit_plex_source_choices() -> void:
 	var indices: Array = []
@@ -2130,6 +2211,60 @@ func _browse_button(text: String, action: Callable, parent: Container = null) ->
 		parent = plex_list
 	parent.add_child(button)
 	return button
+
+func _plex_footer_back() -> void:
+	if detail_back_action.is_valid():
+		detail_back_action.call()
+	else:
+		_plex_back()
+
+func _compact_footer_button(button: Button) -> void:
+	button.custom_minimum_size = Vector2(0, 48)
+	button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	button.add_theme_font_size_override("font_size", 18)
+	button.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+
+func _footer_button(caption: String, action: Callable) -> Button:
+	var button := _browse_button(caption, action, plex_footer)
+	_compact_footer_button(button)
+	return button
+
+func _wire_footer_navigation(top: Control, preferred: Button = null) -> void:
+	var enabled: Array[Button] = []
+	for child in plex_footer.get_children():
+		if child is Button and child.visible and not child.disabled:
+			enabled.append(child)
+	if enabled.is_empty():
+		return
+	var target := preferred if is_instance_valid(preferred) and enabled.has(preferred) else enabled[0]
+	if is_instance_valid(top):
+		top.focus_neighbor_bottom = top.get_path_to(target)
+		if top == detail_synopsis_scroll:
+			top.focus_neighbor_left = top.get_path_to(enabled[0])
+			top.focus_neighbor_right = top.get_path_to(enabled[-1])
+	for index in range(enabled.size()):
+		var button := enabled[index]
+		button.focus_neighbor_left = button.get_path_to(enabled[maxi(0, index - 1)])
+		button.focus_neighbor_right = button.get_path_to(enabled[mini(enabled.size() - 1, index + 1)])
+		if is_instance_valid(top):
+			button.focus_neighbor_top = button.get_path_to(top)
+
+func _synopsis_input(event: InputEvent) -> void:
+	var scroll := detail_synopsis_scroll
+	if not is_instance_valid(scroll) or not scroll.has_focus():
+		return
+	if event.is_action_pressed("ui_down", true):
+		var bar := scroll.get_v_scroll_bar()
+		if scroll.scroll_vertical >= int(ceilf(bar.max_value - bar.page)) - 1:
+			var next := scroll.get_node_or_null(scroll.focus_neighbor_bottom) as Control
+			if is_instance_valid(next):
+				next.grab_focus()
+		else:
+			scroll.scroll_vertical += 76
+		scroll.accept_event()
+	elif event.is_action_pressed("ui_up", true):
+		scroll.scroll_vertical -= 76
+		scroll.accept_event()
 
 func _load_libraries() -> void:
 	_reset_catalog_sync()
@@ -2602,16 +2737,22 @@ func _show_details(item: Dictionary, from_store: bool = false) -> void:
 	var kind := str(item.get("type", ""))
 	var key := _catalog_rating_key(item.get("ratingKey", ""))
 	plex_text.text = str(item.get("title", "Untitled")) + ("  •  " + year if year != "Unknown" else "")
-	var back_button: Button
+	# One contextual Back button, in the same fixed footer as the actions.
 	if beta_continue_origin:
-		back_button = _browse_button("Back to Continue Watching", _show_continue_watching)
+		plex_close.text = "Back to Continue Watching"
+		detail_back_action = _show_continue_watching
 	elif not phase3_entry.is_empty() and tv_list_key.is_empty():
-		back_button = _browse_button("Back to " + ("checkout" if phase3_section == "checkout" else "directory"), _phase3_render)
+		plex_close.text = "Back to " + ("checkout" if phase3_section == "checkout" else "directory")
+		detail_back_action = _phase3_render
 	elif from_store:
-		back_button = _browse_button("Back to tracks" if kind == "track" and not tv_list_key.is_empty() else ("Back to episodes" if not tv_list_key.is_empty() else "Back to shelf"), _render_tv_list if not tv_list_key.is_empty() else _return_store)
+		plex_close.text = "Back to tracks" if kind == "track" and not tv_list_key.is_empty() else ("Back to episodes" if not tv_list_key.is_empty() else "Back to shelf")
+		detail_back_action = _render_tv_list if not tv_list_key.is_empty() else _return_store
 	else:
-		back_button = _browse_button("Back to titles", _render_page)
-	back_button.grab_focus()
+		plex_close.text = "Back to titles"
+		detail_back_action = _render_page
+	_compact_footer_button(plex_close)
+	plex_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	plex_list.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	# A compact, responsive two-column title card puts the artwork alongside the
 	# primary action and synopsis rather than making users scroll past the cover.
 	var card := PanelContainer.new()
@@ -2620,12 +2761,13 @@ func _show_details(item: Dictionary, from_store: bool = false) -> void:
 	RetroTheme.paint(card_style, "border_color", Color("41618c"))
 	card_style.set_border_width_all(1)
 	card_style.set_corner_radius_all(14)
-	card_style.content_margin_left = 20
-	card_style.content_margin_right = 20
-	card_style.content_margin_top = 20
-	card_style.content_margin_bottom = 20
+	card_style.content_margin_left = 16
+	card_style.content_margin_right = 16
+	card_style.content_margin_top = 12
+	card_style.content_margin_bottom = 12
 	card.add_theme_stylebox_override("panel", card_style)
 	plex_list.add_child(card)
+	card.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	var columns := HBoxContainer.new()
 	columns.add_theme_constant_override("separation", 24)
 	card.add_child(columns)
@@ -2640,6 +2782,14 @@ func _show_details(item: Dictionary, from_store: bool = false) -> void:
 	var placeholder := Image.create(2, 2, false, Image.FORMAT_RGB8)
 	placeholder.fill(RetroTheme.color(Color("244a80")))
 	poster_view.texture = ImageTexture.create_from_image(placeholder)
+	var is_audiobook: bool = kind in ["album", "track"] and item.get("_library_type") == "audiobook"
+	if kind in ["movie", "show", "season"] or is_audiobook:
+		# The same decoded cover is mapped to a real 3D VHS or jewel case.
+		poster_view.hide()
+		detail_vhs = preload("res://scripts/detail_vhs.gd").new()
+		detail_vhs.disc_case = is_audiobook
+		artwork.add_child(detail_vhs)
+		detail_vhs.set_cover(poster_view.texture)
 	poster_status = Label.new()
 	poster_status.text = "Cover unavailable"
 	poster_status.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -2647,8 +2797,34 @@ func _show_details(item: Dictionary, from_store: bool = false) -> void:
 	artwork.add_child(poster_status)
 	var content := VBoxContainer.new()
 	content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	content.add_theme_constant_override("separation", 12)
+	content.add_theme_constant_override("separation", 8)
 	columns.add_child(content)
+	var synopsis_title := Label.new()
+	synopsis_title.text = "Synopsis"
+	synopsis_title.add_theme_font_size_override("font_size", 20)
+	RetroTheme.ink(synopsis_title, "font_color", RetroTheme.GOLD)
+	content.add_child(synopsis_title)
+	detail_synopsis_scroll = ScrollContainer.new()
+	detail_synopsis_scroll.name = "SynopsisScroll"
+	detail_synopsis_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	detail_synopsis_scroll.custom_minimum_size.y = 70
+	detail_synopsis_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	detail_synopsis_scroll.focus_mode = Control.FOCUS_ALL
+	detail_synopsis_scroll.gui_input.connect(_synopsis_input)
+	var focus_style := RetroTheme.surface(Color.TRANSPARENT, RetroTheme.GOLD, 8, 4)
+	focus_style.draw_center = false
+	focus_style.set_border_width_all(2)
+	detail_synopsis_scroll.add_theme_stylebox_override("focus", focus_style)
+	content.add_child(detail_synopsis_scroll)
+	var details := Label.new()
+	details.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	details.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	details.add_theme_font_size_override("font_size", 22)
+	details.add_theme_color_override("font_color", Color("f2e6cf"))
+	details.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var summary := str(item.get("summary", "")).strip_edges()
+	details.text = summary if not summary.is_empty() else "No summary available."
+	detail_synopsis_scroll.add_child(details)
 	var properties := PackedStringArray()
 	if not kind.is_empty():
 		properties.append("Audiobook" if item.get("_library_type") == "audiobook" else ("Music album" if kind == "album" else kind.capitalize()))
@@ -2672,7 +2848,8 @@ func _show_details(item: Dictionary, from_store: bool = false) -> void:
 	var metadata := Label.new()
 	metadata.text = "  •  ".join(properties)
 	metadata.visible = not properties.is_empty()
-	metadata.add_theme_font_size_override("font_size", 22)
+	metadata.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	metadata.add_theme_font_size_override("font_size", 18)
 	RetroTheme.ink(metadata, "font_color", RetroTheme.GOLD)
 	content.add_child(metadata)
 	if not genres.is_empty():
@@ -2684,8 +2861,8 @@ func _show_details(item: Dictionary, from_store: bool = false) -> void:
 		content.add_child(genre_line)
 	var primary: Button
 	if kind in ["movie", "episode", "track"] and plex.valid_media_key(key):
-		resume_button = _browse_button("Resume playback", _play_selected_media.bind(key, "resume"), content)
-		watch_button = _browse_button("Watch movie" if kind == "movie" else ("Listen" if kind == "track" else "Watch episode"), _play_selected_media.bind(key, "restart"), content)
+		resume_button = _footer_button("Resume playback", _play_selected_media.bind(key, "resume"))
+		watch_button = _footer_button("Watch movie" if kind == "movie" else ("Listen" if kind == "track" else "Watch episode"), _play_selected_media.bind(key, "restart"))
 		primary = watch_button if not plex.offline else null
 		playback_status = Label.new()
 		playback_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -2698,10 +2875,8 @@ func _show_details(item: Dictionary, from_store: bool = false) -> void:
 			primary = resume_button
 		if beta_items.has(key) and not _playback_scope().is_empty():
 			_sync_rental_scope()
-			var rental_button := _browse_button("Remove from rental queue" if rental_keys.has(key) else "Add to rental queue", func(): pass, content)
+			var rental_button := _footer_button("Remove from rental queue" if rental_keys.has(key) else "Add to rental queue", func(): pass)
 			rental_button.pressed.connect(_toggle_rental.bind(key, rental_button, playback_status))
-		resume_button.focus_neighbor_top = resume_button.get_path_to(back_button)
-		resume_button.focus_neighbor_bottom = resume_button.get_path_to(watch_button)
 		if not ("--smoke-test" in OS.get_cmdline_user_args()):
 			_refresh_resume_preview.call_deferred(key, playback_status)
 	elif kind == "album" and plex.valid_media_key(key):
@@ -2710,36 +2885,18 @@ func _show_details(item: Dictionary, from_store: bool = false) -> void:
 		var entry := _album_resume_track(audio, category == "audiobook")
 		if not entry.is_empty():
 			var label := "Resume listening" if category == "audiobook" and _watch_status(entry) == "In progress" else ("Listen to book" if category == "audiobook" else "Play album")
-			primary = _browse_button(label, _play_album_entry.bind(key, str(item.get("title", "Album")), audio, entry), content)
+			primary = _footer_button(label, _play_album_entry.bind(key, str(item.get("title", "Album")), audio, entry))
 			primary.disabled = plex.offline
-		_browse_button("Browse chapters" if category == "audiobook" else "Browse tracks", _open_children.bind(key, str(item.get("title", "Album"))), content)
+		_footer_button("Browse chapters" if category == "audiobook" else "Browse tracks", _open_children.bind(key, str(item.get("title", "Album"))))
 	elif kind in ["show", "season"] and plex.valid_media_key(key):
-		primary = _browse_button("Browse seasons" if kind == "show" else "Browse episodes", _open_children.bind(key, str(item.get("title", "TV"))), content)
-	if kind in ["movie", "show"] and plex.valid_media_key(key):
-		var trailer_button := _browse_button("Watch Trailer", _play_detail_trailer, content)
-		trailer_button.hide()
-		var trailer_notice := Label.new()
-		trailer_notice.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		trailer_notice.hide()
-		content.add_child(trailer_notice)
-		detail_trailer_button = trailer_button
-		detail_trailer_key = key
-		detail_trailer_notice = trailer_notice
-		if not ("--smoke-test" in OS.get_cmdline_user_args()):
-			_refresh_detail_trailer.call_deferred(key, str(item.get("title", "Untitled")), trailer_button)
+		primary = _footer_button("Browse seasons" if kind == "show" else "Browse episodes", _open_children.bind(key, str(item.get("title", "TV"))))
 	if is_instance_valid(primary):
 		RetroTheme.button(primary, true)
-		primary.focus_neighbor_top = primary.get_path_to(back_button)
-		back_button.focus_neighbor_bottom = back_button.get_path_to(primary)
+	_wire_footer_navigation(detail_synopsis_scroll, primary)
+	if is_instance_valid(primary) and not primary.disabled:
 		primary.grab_focus()
-	var details := Label.new()
-	details.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	details.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	details.add_theme_font_size_override("font_size", 22)
-	details.add_theme_color_override("font_color", Color("f2e6cf"))
-	var summary := str(item.get("summary", "")).strip_edges()
-	details.text = summary if not summary.is_empty() else "No summary available."
-	content.add_child(details)
+	else:
+		plex_close.grab_focus()
 	# Episode artwork remains thumbnail-only. Movie, series and season screens
 	# can use the existing cached background without changing the preload profile.
 	if kind in ["movie", "show", "season"]:
@@ -2820,6 +2977,8 @@ func _poster_ready(request_id: int, image: Image) -> void:
 		return
 	if request_id == poster_request_id and plex_screen in ["detail", "store_detail", "tv_episode"] and is_instance_valid(poster_view) and image != null:
 		poster_view.texture = ImageTexture.create_from_image(image)
+		if is_instance_valid(detail_vhs):
+			detail_vhs.set_cover(poster_view.texture)
 		if is_instance_valid(poster_status):
 			poster_status.visible = false
 		_next_detail_background.call_deferred(request_id)
@@ -3692,6 +3851,7 @@ func _update_resume_button() -> void:
 		resume_button.disabled = true
 		if is_instance_valid(playback_status):
 			playback_status.text = "Reconnect to Plex to play this title."
+		_wire_footer_navigation(detail_synopsis_scroll)
 		return
 	var descriptor := _resume_descriptor(resume_preview)
 	var media = resume_preview.get("Media", [])
@@ -3742,15 +3902,13 @@ func _set_resume_display(position: int) -> void:
 		if had_progress != has_progress:
 			RetroTheme.button(resume_button, has_progress)
 			RetroTheme.button(watch_button, not has_progress)
+	_wire_footer_navigation(detail_synopsis_scroll, resume_button if has_progress else watch_button)
 
 func _detail_request_current(status: Label, server: String, token: String) -> bool:
 	return is_instance_valid(status) and status == playback_status and plex_panel.visible and plex_screen in ["detail", "store_detail", "tv_episode"] and _same_plex_route(resume_key, server, token)
 
-# Trailer discovery is scoped to the visible detail card and signed-in server.
-var detail_trailer_button: Button
-var detail_trailer_notice: Label
-var detail_trailer_key := ""
-var detail_trailer_source: Dictionary = {}
+# Trailer metadata parsing is retained for compatibility; no trailer UI or
+# discovery request is started from title details.
 var plex_trailer_path := RegEx.create_from_string("^/services/iva/assets/[0-9]{1,18}/video[.]mp4([?](fmt|bitrate)=[0-9]{1,8}(&(fmt|bitrate)=[0-9]{1,8})?)?$")
 
 func _plex_online_trailer_path(path: String) -> bool:
@@ -3759,9 +3917,6 @@ func _plex_online_trailer_path(path: String) -> bool:
 
 func _is_trailer_extra(extra) -> bool:
 	return extra is Dictionary and (str(extra.get("subtype", "")).to_lower() == "trailer" or str(extra.get("extraType", "")) in ["1", "1.0"])
-
-func _trailer_detail_current(button: Button, server: String, token: String) -> bool:
-	return not plex.offline and is_instance_valid(button) and button == detail_trailer_button and plex_panel.visible and plex_screen in ["detail", "store_detail"] and _same_plex_route(detail_trailer_key, server, token)
 
 func _trailer_rating_key(path: String) -> String:
 	var key := _plex_rating_key(path.trim_prefix("/library/metadata/"))
@@ -3791,63 +3946,6 @@ func _trailer_candidates(container: Dictionary, key: String, title: String) -> D
 			result["keys"].append(extra_key)
 	result["sources"] = _playback_sources({"Metadata": [{"title": title, "Extras": {"Metadata": candidates}}]}, true)
 	return result
-
-func _trailer_container(response: Array) -> Dictionary:
-	if response[0] and response[1] is Dictionary:
-		var container = response[1].get("MediaContainer")
-		if container is Dictionary:
-			return container
-	return {}
-
-func _set_detail_trailer(source: Dictionary, server: String, token: String) -> void:
-	detail_trailer_source = {"media": source, "server": server, "token": token}
-	detail_trailer_button.show()
-
-func _refresh_detail_trailer(key: String, title: String, button: Button) -> void:
-	if plex.offline:
-		return
-	var route_context: Dictionary = plex.source_for_key(key)
-	var server: String = str(route_context.get("uri", ""))
-	var token: String = str(route_context.get("token", ""))
-	var native: String = plex.native_key(key)
-	if server.is_empty() or token.is_empty() or not _trailer_detail_current(button, server, token):
-		return
-	var extra_keys: Array = []
-	for route in ["?includeExtras=1", "/extras"]:
-		var response: Array = await plex._request(server + "/library/metadata/" + native + route, HTTPClient.METHOD_GET, token)
-		if not _trailer_detail_current(button, server, token):
-			return
-		var found := _trailer_candidates(_trailer_container(response), native, title)
-		if not found["sources"].is_empty():
-			_set_detail_trailer(found["sources"][0], server, token)
-			return
-		for extra_key in found["keys"]:
-			if not extra_keys.has(extra_key):
-				extra_keys.append(extra_key)
-	for index in range(mini(2, extra_keys.size())):
-		var extra_key: String = extra_keys[index]
-		var response: Array = await plex._request(server + "/library/metadata/" + extra_key, HTTPClient.METHOD_GET, token)
-		if not _trailer_detail_current(button, server, token):
-			return
-		var extra := _metadata_item(response, extra_key)
-		var found := _trailer_candidates({"Metadata": [extra]}, native, title)
-		if not found["sources"].is_empty():
-			_set_detail_trailer(found["sources"][0], server, token)
-			return
-
-func _play_detail_trailer() -> void:
-	if plex.offline or detail_trailer_source.is_empty():
-		return
-	var server: String = detail_trailer_source["server"]
-	var token: String = detail_trailer_source["token"]
-	if not _trailer_detail_current(detail_trailer_button, server, token):
-		return
-	var player = Engine.get_singleton("RetroRentalVault") if Engine.has_singleton("RetroRentalVault") else null
-	var source: Dictionary = detail_trailer_source["media"].duplicate()
-	source.merge({"rating_key": "", "resume_mode": "restart", "quality": "direct", "autoplay": false, "is_trailer": true}, true)
-	var opened: bool = _native_has_method(player, &"playAdvancedMedia") and player.playAdvancedMedia(server, token, plex.client_id, JSON.stringify(source))
-	detail_trailer_notice.text = "Couldn’t open the trailer in the Android player." if not opened else ""
-	detail_trailer_notice.visible = not opened
 
 func _metadata_item(result: Array, key: String) -> Dictionary:
 	if not result[0] or not result[1] is Dictionary:
@@ -4326,6 +4424,7 @@ func _render_library_selection() -> void:
 	plex_text.text = "Select media libraries for your rental experience. Music libraries can be classified as Music or Audiobooks."
 	plex_actions.show()
 	plex_close.hide()
+	plex_footer.hide()
 	library_cancel = _browse_button("Back out without saving", _cancel_library_picker, plex_actions)
 	library_submit = _browse_button("Save and Open Store", _save_beta_libraries, plex_actions)
 	for kind in ["movie", "show", "artist"]:
