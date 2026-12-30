@@ -369,12 +369,13 @@ func _ready() -> void:
 		settings_path = "user://retro_rental_settings_smoke.cfg"
 	else:
 		device_preferences = DeviceSettings.load_preferences(settings_path)
+	_show_startup_menu()
 	_apply_device_preferences()
 	_update_diagnostics()
 	# Launch the actual exported pack in CI, without a source checkout available.
 	if "--packaged-startup-test" in OS.get_cmdline_user_args():
 		await get_tree().process_frame
-		if not main_canvas.visible or not is_instance_valid(connect_button) or not LibrarySelection.modes_for([{"key": "1", "type": "movie"}], {}).has("1"):
+		if not _startup_menu_ready() or not LibrarySelection.modes_for([{"key": "1", "type": "movie"}], {}).has("1"):
 			push_error("Packaged startup did not initialize the title screen and library selector")
 			get_tree().quit(1)
 			return
@@ -382,6 +383,12 @@ func _ready() -> void:
 		get_tree().quit(0)
 		return
 	if "--smoke-test" in OS.get_cmdline_user_args():
+		assert(_startup_menu_ready(), "Cold launch must show the menu without restoring Plex or loading the store")
+		_open_settings()
+		assert(settings_panel.visible and not plex_panel.visible and not full_store.active, "Graphics settings must be accessible before entering the store")
+		_close_settings()
+		assert(_startup_menu_ready())
+		print("RETRO_RENTAL_MENU_FIRST_OK")
 		var shared_plex_test = preload("res://tests/shared_plex_connection.gd").new()
 		add_child(shared_plex_test)
 		await shared_plex_test.run()
@@ -617,6 +624,22 @@ func _ready() -> void:
 		_test_fire_tv_all_shelf_covers()
 		print("RETRO_RENTAL_SMOKE_OK")
 		get_tree().quit(0)
+
+# The saved Plex session is deliberately not restored here. Cold launch is
+# always a menu; only the Connect Plex / Return to store action opens a store.
+func _show_startup_menu() -> void:
+	full_store.hide_room()
+	store_room.hide_room()
+	plex_panel.hide()
+	settings_panel.hide()
+	store_overview.hide()
+	main_canvas.show()
+	_set_original_scene_visible(true)
+	(get_node("Camera3D") as Camera3D).current = true
+	connect_button.grab_focus()
+
+func _startup_menu_ready() -> bool:
+	return main_canvas.visible and not plex_panel.visible and not settings_panel.visible and not full_store.active and not store_room.active and load_phase.is_empty() and plex.token.is_empty() and plex.server_url.is_empty() and is_instance_valid(connect_button) and is_instance_valid(settings_button) and get_viewport().msaa_3d == Viewport.MSAA_DISABLED
 
 func _test_compact_wire_racks() -> void:
 	var fixture: Array = []
