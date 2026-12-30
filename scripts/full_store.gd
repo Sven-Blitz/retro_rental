@@ -2,6 +2,7 @@ extends Node3D
 const BannerSettings = preload("res://scripts/device_settings.gd")
 const RetroTheme = preload("res://scripts/retro_theme.gd")
 const WireRackMesh = preload("res://scripts/wire_rack_mesh.gd")
+const GuideVisual = preload("res://scripts/guide_visual.gd")
 const StorefrontDesign = preload("res://scripts/storefront_design.gd")
 const StoreSurfaces = preload("res://scripts/store_surfaces.gd")
 const StoreCatalog = preload("res://scripts/store_catalog.gd")
@@ -135,6 +136,7 @@ var route_target: Dictionary = {}
 var route_points: PackedVector3Array = []
 var route_mesh: MeshInstance3D
 var route_marker: Node3D
+var route_goal_marker: MeshInstance3D
 var route_clear_button: Button
 var route_last_recalculate := 0
 const ROUTE_COLOR := Color("62f4ce")
@@ -143,6 +145,8 @@ const TREATS_HALF_FOOTPRINT := Vector2(2.62, 1.37)
 const LOBBY_TILE_DEPTH := 12.0
 const LOBBY_TILE_EDGE_Z := FRONT_Z - LOBBY_TILE_DEPTH
 const KIOSK_BASE_DEPTH := 0.95
+const KIOSK_COUNTER_WIDTH := 2.20
+const KIOSK_SIGN_TRIM := 0.08
 const KIOSK_Z := LOBBY_TILE_EDGE_Z + KIOSK_BASE_DEPTH * 0.5
 const WALL_POSTER_HEIGHT := 2.8
 const WALL_POSTER_SIZE := Vector2(2.2, 3.3)
@@ -1201,7 +1205,7 @@ func _update_info() -> void:
 			var goal: Vector3 = route_target["position"]
 			var remaining := Vector2(camera.position.x - goal.x, camera.position.z - goal.z).length()
 			info.text = ("Arrived: " if remaining < 1.6 else "Finding: ") + str(route_target["title"])
-			info_hint.text = ("Face the rack and select the highlighted cover" if route_target.has("slot") else "You are in the department") if remaining < 1.6 else "Follow teal floor arrows  •  Back: clear route"
+			info_hint.text = ("Face the rack and select the highlighted cover" if route_target.has("slot") else "You are in the department") if remaining < 1.6 else "Follow floating arrows  •  Back: clear route"
 			return
 		var station := _station_hit(camera.global_position, -camera.global_transform.basis.z)
 		if not station.is_empty():
@@ -1410,12 +1414,13 @@ func _era_sign_color(caption: String) -> Color:
 		return ERA_TEAL
 	return ERA_PLUM
 
-func _double_sided_sign(caption: String, location: Vector3, width: float, height: float, font: int, subtitle: String = "") -> void:
-	var sign_id := caption.to_lower().replace(" ", "_")
+func _double_sided_sign(caption: String, location: Vector3, width: float, height: float, font: int, subtitle: String = "", fit_to_width: bool = false) -> void:
+	var sign_id := caption.to_lower().replace(" / ", "_").replace(" ", "_").replace("/", "_")
 	var backing := _box(Vector3(width, height, 0.22), location, _era_sign_color(caption))
 	backing.name = "SignBacking_" + sign_id
 	for y in [-1.0, 1.0]:
-		_box(Vector3(width + 0.08, 0.06, 0.27), location + Vector3(0, float(y) * (height * 0.5), 0), ERA_ROSE if y < 0 else ERA_MINT)
+		var trim := _box(Vector3(width + KIOSK_SIGN_TRIM, 0.06, 0.27), location + Vector3(0, float(y) * (height * 0.5), 0), ERA_ROSE if y < 0 else ERA_MINT)
+		trim.name = ("SignTrimTop_" if y > 0 else "SignTrimBottom_") + sign_id
 	for side in [1.0, -1.0]:
 		var yaw := 0.0 if side > 0.0 else PI
 		var face := location + Vector3(0, 0.13 if not subtitle.is_empty() else 0.0, float(side) * 0.15)
@@ -1427,6 +1432,9 @@ func _double_sided_sign(caption: String, location: Vector3, width: float, height
 				staff_lettering.variation_transform = Transform2D(Vector2(1.0, 0.0), Vector2(-0.22, 1.0), Vector2.ZERO)
 			label.font = staff_lettering
 			label.modulate = ERA_GOLD
+		if fit_to_width:
+			var measured := (ThemeDB.fallback_font.get_string_size(caption, HORIZONTAL_ALIGNMENT_LEFT, -1, font).x + 2.0 * label.outline_size) * label.pixel_size
+			label.scale = Vector3.ONE * minf(1.0, (width - 0.16) / maxf(measured, 0.001))
 		label.name = ("SignFront_" if side > 0.0 else "SignBack_") + sign_id
 		if not subtitle.is_empty():
 			var sublabel := _store_sign(subtitle, location + Vector3(0, -0.25, float(side) * 0.15), yaw, 21, 3)
@@ -2299,7 +2307,7 @@ func _watch_badge(item: Dictionary) -> String:
 	return "  •  Watched" if int(item.get("viewCount", 0)) > 0 else "  •  Unwatched"
 
 # Decorative, native geometry only: no plex art, lights, physics bodies or
-# interactive purchase flow. The floor guide uses the same footprint as walking.
+# interactive purchase flow. The floating guide uses the same floor footprint as walking.
 func _build_treats_stand() -> void:
 	var p := TREATS_POSITION
 	var berry := Color("8c2940")
@@ -2409,7 +2417,8 @@ func _build_kiosk(x: float, title: String, subtitle: String, station: String) ->
 	var cabinet := _box(Vector3(2.1, 2.0, 0.85), pos + Vector3(0, 1.0, 0), Color("193b89"))
 	cabinet.name = "InteractiveKiosk_" + station
 	_box(Vector3(2.22, 0.12, KIOSK_BASE_DEPTH), pos + Vector3(0, 0.17, 0), Color("142541"))
-	_box(Vector3(2.20, 0.12, 0.94), pos + Vector3(0, 2.06, 0), RetroTheme.GOLD)
+	var counter := _box(Vector3(KIOSK_COUNTER_WIDTH, 0.12, 0.94), pos + Vector3(0, 2.06, 0), RetroTheme.GOLD)
+	counter.name = "InteractiveKioskCounter_" + station
 	_box(Vector3(1.98, 1.55, 0.70), pos + Vector3(0, 2.85, 0), Color("bcb6a7"))
 	for side in [-1.0, 1.0]:
 		var yaw := 0.0 if side > 0.0 else PI
@@ -2420,7 +2429,7 @@ func _build_kiosk(x: float, title: String, subtitle: String, station: String) ->
 		_store_sign("SELECT", pos + Vector3(0, 2.83, side * 0.45), yaw, 22, 3)
 		_store_sign(subtitle.to_upper(), pos + Vector3(0, 2.51, side * 0.45), yaw, 10, 2)
 		interactive_stations.append({"station": station, "title": title, "position": pos + Vector3(0, 2.58, side * 0.45), "side": side, "half": Vector2(1.1, 1.62)})
-	_double_sided_sign(title, pos + Vector3(0, 3.93, 0), 3.35, 0.56, 24)
+	_double_sided_sign(title, pos + Vector3(0, 3.93, 0), KIOSK_COUNTER_WIDTH - KIOSK_SIGN_TRIM, 0.56, 24, "", true)
 
 func set_rental_count(count: int) -> void:
 	rental_count = maxi(0, count)
@@ -2588,6 +2597,10 @@ func clear_route() -> void:
 		route_marker.hide()
 		route_marker.queue_free()
 	route_marker = null
+	if is_instance_valid(route_goal_marker):
+		route_goal_marker.hide()
+		route_goal_marker.queue_free()
+	route_goal_marker = null
 	if is_instance_valid(route_clear_button):
 		route_clear_button.hide()
 
@@ -2599,41 +2612,25 @@ func _route_material() -> StandardMaterial3D:
 	return material
 
 func _draw_route() -> void:
+	if route_points.is_empty():
+		return
 	if not is_instance_valid(route_mesh):
 		route_mesh = MeshInstance3D.new()
 		route_mesh.name = "AisleRoute"
 		route_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		geometry.add_child(route_mesh)
-	var mesh := ImmediateMesh.new()
-	mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLES, _route_material())
-	for i in range(route_points.size() - 1):
-		var a := route_points[i]
-		var b := route_points[i + 1]
-		var forward := (b - a).normalized()
-		var side := Vector3(-forward.z, 0, forward.x)
-		var half := side * 0.10
-		for vertex in [a - half, b - half, b + half, a - half, b + half, a + half]:
-			mesh.surface_add_vertex(vertex)
-		if i % 2 == 0:
-			var middle := a.lerp(b, 0.55) + Vector3(0, 0.004, 0)
-			for vertex in [middle + forward * 0.32, middle - forward * 0.22 + side * 0.29, middle - forward * 0.22 - side * 0.29]:
-				mesh.surface_add_vertex(vertex)
-	# A destination disc also works when the player is already at the goal.
-	var goal: Vector3 = route_points[-1]
-	for i in range(24):
-		var a := float(i) * TAU / 24.0
-		var b := float(i + 1) * TAU / 24.0
-		for vertex in [goal, goal + Vector3(cos(a), 0, sin(a)) * 0.44, goal + Vector3(cos(b), 0, sin(b)) * 0.44]:
-			mesh.surface_add_vertex(vertex)
-	# At arrival, the final arrow explicitly points at the rack face.
 	var bay := int(route_target["bay"])
 	var toward := Basis(Vector3.UP, float(bays[bay]["yaw"])) * Vector3.FORWARD
-	var across := Vector3(-toward.z, 0, toward.x)
-	var arrow_center := goal + Vector3(0, 0.004, 0)
-	for vertex in [arrow_center + toward * 0.78, arrow_center - toward * 0.26 + across * 0.38, arrow_center - toward * 0.26 - across * 0.38]:
-		mesh.surface_add_vertex(vertex)
-	mesh.surface_end()
-	route_mesh.mesh = mesh
+	route_mesh.mesh = GuideVisual.trail(route_points, toward)
+	if not is_instance_valid(route_goal_marker):
+		route_goal_marker = MeshInstance3D.new()
+		route_goal_marker.name = "FloatingGuideDestination"
+		route_goal_marker.mesh = GuideVisual.diamond()
+		route_goal_marker.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		geometry.add_child(route_goal_marker)
+	var goal := route_points[-1]
+	goal.y = GuideVisual.GOAL_HEIGHT
+	route_goal_marker.position = goal
 
 func _draw_route_marker() -> void:
 	if not route_target.has("slot"):
@@ -2644,8 +2641,9 @@ func _draw_route_marker() -> void:
 	route_marker = Node3D.new()
 	route_marker.name = "DestinationCover"
 	geometry.add_child(route_marker)
-	route_marker.position = _case_position(bay, slot) + Basis(Vector3.UP, yaw) * Vector3(0, 0, 0.12)
-	route_marker.rotation.y = yaw
+	var basis := Basis(Vector3.UP, yaw) * Basis(Vector3.RIGHT, 0.0 if bays[bay]["compact"] else WireRackMesh.CASE_LEAN)
+	route_marker.position = _case_position(bay, slot) + basis * Vector3(0, 0, 0.12)
+	route_marker.basis = basis
 	var material := _route_material()
 	for edge in range(4):
 		var mesh := BoxMesh.new()

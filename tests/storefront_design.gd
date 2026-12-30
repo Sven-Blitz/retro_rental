@@ -3,6 +3,7 @@ extends SceneTree
 const DeviceSettings = preload("res://scripts/device_settings.gd")
 const WireRackMesh = preload("res://scripts/wire_rack_mesh.gd")
 const Designs = preload("res://scripts/storefront_design.gd")
+const GuideVisual = preload("res://scripts/guide_visual.gd")
 
 func _initialize() -> void:
 	call_deferred("_check")
@@ -93,6 +94,7 @@ func _check() -> void:
 		assert(store.geometry.find_children("V2Glazing*", "MeshInstance3D", true, false).is_empty(), "Fake front windows must be removed")
 		_assert_wire_faces(store)
 		_assert_compact_layout(store, expected, false)
+		_assert_mixed_podiums_and_guide(store)
 		assert(store.geometry.find_children("PromotionalWireRack*", "MeshInstance3D", true, false).size() == 4)
 		assert(absf(store.cases[0].basis.y.dot(Vector3.UP) - cos(WireRackMesh.CASE_LEAN)) < 0.001)
 		assert(store.covers[0].basis.is_equal_approx(store.cases[0].basis))
@@ -250,3 +252,29 @@ func _assert_compact_layout(store: Node, expected: Array, routes: bool) -> void:
 			var second: Dictionary = wall_bays[b]
 			if is_equal_approx(first["yaw"], second["yaw"]) and not is_zero_approx(first["yaw"]):
 				assert(absf(first["origin"].z - second["origin"].z) >= store.SIDE_WALL_PITCH - 0.001)
+
+
+func _assert_mixed_podiums_and_guide(store: Node) -> void:
+	for pair in [["search", "find_a_title"], ["continue", "watch_listen"]]:
+		var counter: MeshInstance3D = store.geometry.get_node("InteractiveKioskCounter_" + pair[0])
+		var backing: MeshInstance3D = store.geometry.get_node("SignBacking_" + pair[1])
+		var trim: MeshInstance3D = store.geometry.get_node("SignTrimTop_" + pair[1])
+		assert(is_equal_approx(counter.mesh.get_aabb().size.x, trim.mesh.get_aabb().size.x))
+		for side in ["Front", "Back"]:
+			var label: Label3D = store.geometry.get_node("Sign" + side + "_" + pair[1])
+			var width := (ThemeDB.fallback_font.get_string_size(label.text, HORIZONTAL_ALIGNMENT_LEFT, -1, label.font_size).x + 2.0 * label.outline_size) * label.pixel_size * label.scale.x
+			assert(width <= backing.mesh.get_aabb().size.x - 0.15)
+	assert(store.guide_to(store.find_shelf("0")))
+	var trail: ArrayMesh = store.route_mesh.mesh
+	assert(trail.get_surface_count() == 2)
+	var bounds := trail.get_aabb()
+	assert(bounds.position.y > 0.8 and bounds.end.y < 1.5, "Guide must float, not touch the floor")
+	assert(is_equal_approx(store.route_goal_marker.position.y, GuideVisual.GOAL_HEIGHT))
+	assert(is_instance_valid(store.route_marker))
+	store.clear_route()
+	assert(store.route_mesh == null and store.route_goal_marker == null and store.route_marker == null)
+	# A corner and a very short route must both produce valid, separated arrows.
+	var corner := PackedVector3Array([Vector3.ZERO, Vector3(0, 0, -3), Vector3(3, 0, -3)])
+	var samples := GuideVisual.samples(corner)
+	assert(samples.size() == 4 and samples[0]["forward"].is_equal_approx(Vector3.FORWARD) and samples[-1]["forward"].is_equal_approx(Vector3.RIGHT))
+	assert(GuideVisual.trail(PackedVector3Array([Vector3.ZERO]), Vector3.FORWARD).get_surface_count() == 2)

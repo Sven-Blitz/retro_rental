@@ -5224,6 +5224,8 @@ func _test_phase3_features(fixtures: Array) -> void:
 		assert(not target.is_empty(), "Missing destination from catalog")
 		assert(full_store.guide_to(target), "Could not route from entrance to movie " + key)
 		assert(full_store.route_points.size() > 1 and is_instance_valid(full_store.route_marker), "Route missing path or highlighted destination")
+		assert(full_store.route_mesh.mesh.get_surface_count() == 2 and full_store.route_mesh.mesh.get_aabb().position.y > 0.8, "The guide must use raised chevrons")
+		assert(is_instance_valid(full_store.route_goal_marker) and full_store.route_goal_marker.position.y > 1.5, "Floating destination marker missing")
 		for i in range(full_store.route_points.size() - 1):
 			assert(full_store._walkable_segment(full_store.route_points[i], full_store.route_points[i+1]), "Route intersects store fixture")
 		var endpoint: Vector3 = full_store.route_points[-1]
@@ -5274,6 +5276,9 @@ func _test_phase3_features(fixtures: Array) -> void:
 	full_store.route_last_recalculate = -1000
 	full_store._update_guide()
 	assert(Vector2(full_store.route_points[0].x - farthest.x, full_store.route_points[0].z - farthest.z).length() < 0.1, "Route did not recalculate after leaving the trail")
+	var marker: Vector3 = full_store.route_goal_marker.position
+	var endpoint: Vector3 = full_store.route_points[-1]
+	assert(Vector2(marker.x, marker.z).is_equal_approx(Vector2(endpoint.x, endpoint.z)), "Reroute did not move the floating destination")
 	full_store.clear_route()
 	_open_store_station("checkout")
 	assert(plex_screen == "phase3_checkout" and plex_text.text.contains("2 titles"), "Checkout did not display saved queue")

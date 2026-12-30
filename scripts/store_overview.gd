@@ -28,7 +28,7 @@ func _ready() -> void:
 	rows.add_child(title)
 	for line in [
 		"Browse the shelves: use your remote to move and turn. Face a shelf and press Select to browse, or tap a cover on your phone.",
-		"Find a Movie or Checkout: search for a title and follow the floor arrows. Checkout also opens your rental queue.",
+		"Find a Movie or Checkout: search for a title and follow the floating arrows. Checkout also opens your rental queue.",
 		"Continue Watching: pick up a title where you left off.",
 		"Settings: use the computer in the front-right corner, near Checkout.",
 	]:
