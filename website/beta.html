@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Volunteer privately for the Retro Rentals Google Play closed beta.">
+<meta name="theme-color" content="#101a31"><title>Join the beta | Retro Rentals</title>
+<link rel="icon" href="assets/retro-rentals-ticket.png" type="image/png"><link rel="stylesheet" href="style.css"></head>
+<body><a class="skip" href="#main">Skip to content</a>
+<header class="header"><nav class="nav wrap" aria-label="Beta navigation"><a class="brand" href="index.html"><img src="assets/retro-rentals-ticket.png" alt="Retro Rentals"></a><a class="button secondary button-small" href="index.html">Back to home</a></nav></header>
+<main id="main" class="section wrap beta-join"><div>
+<p class="eyebrow">Google Play closed beta</p><h1>Help bring back movie night.</h1>
+<p class="hero-copy">Your Plex library deserves a neighborhood video store. Help us test Retro Rentals on real devices and shape its first Google Play release.</p>
+<div class="beta-info"><h2>What we're looking for</h2><ul><li>Access to your own or an authorized Plex library.</li><li>An Android phone, tablet, Android TV or NVIDIA Shield. Compatible Fire TV devices can help with the separate APK beta.</li><li>For Google Play testing: a Google account, willingness to opt in when invited, remain opted in for at least 14 days, try the app and share honest feedback.</li></ul>
+<p>We'll send enrollment instructions once the closed test is ready. Signing up here is an expression of interest, not enrollment in Google Play. No media or Plex access is provided.</p></div>
+</div><section class="signup-panel" aria-labelledby="join-heading"><span class="status preview">Recruiting now</span><h2 id="join-heading">Volunteer for testing</h2>
+<p>Your request goes privately to Blitz Media Productions by email.</p>
+<form id="beta-form" autocomplete="on">
+<label for="tester-email">Google Play email address</label><input id="tester-email" type="email" name="email" autocomplete="email" required maxlength="254" placeholder="you@example.com"><small>Use the Google account you expect to use for the closed test.</small>
+<label for="platform">Device platform</label><select id="platform" name="platform" required><option value="">Select your platform</option><option>Android phone</option><option>Android tablet</option><option>Android TV / Google TV</option><option>NVIDIA Shield</option><option>Amazon Fire TV (APK testing)</option><option>Multiple Android devices</option></select>
+<label for="model">Device model (optional)</label><input id="model" name="model" maxlength="120" placeholder="e.g. Galaxy S24 Ultra">
+<label for="plex">Plex access</label><select id="plex" required><option value="">Select an option</option><option>My own Plex server</option><option>Authorized shared Plex server</option><option>Both</option><option>Not currently available</option></select>
+<label class="consent"><input id="consent" type="checkbox" required><span>I agree to be contacted about Retro Rentals beta testing and understand that invitations are not guaranteed. See the <a href="privacy.html">privacy notice</a>.</span></label>
+<button class="button full" type="submit">Compose signup email</button>
+<p class="fine">This opens your email app. You must press Send to complete your request. The website does not transmit or save form entries.</p>
+<div id="email-fallback" hidden><p class="fine">If your email app did not open, copy the prepared message and send it to <a href="mailto:retrorentals.app.support@gmail.com">retrorentals.app.support@gmail.com</a>.</p><label for="prepared-email">Prepared email message</label><textarea id="prepared-email" readonly rows="7"></textarea><button id="copy-email" class="button secondary full" type="button">Copy message</button><p id="copy-status" class="fine" role="status"></p></div>
+</form>
+<noscript><p class="fine">JavaScript is disabled. Email <a href="mailto:retrorentals.app.support@gmail.com?subject=Retro%20Rentals%20beta%20signup">our support inbox</a> directly with your Google Play email, device and interest in testing.</p></noscript>
+<p class="fine">Already testing the APK? <a href="https://github.com/Sven-Blitz/retro_rental/issues/new">Report an issue</a> without including private information. Never share Plex passwords, access tokens or server details.</p>
+</section></main><footer><div class="wrap footer-grid"><div class="footer-brand"><img src="assets/retro-rentals-ticket.png" alt="Retro Rentals"><p>Blitz Media Productions · Developed by Sven Blitz</p></div><div class="footer-links"><a href="privacy.html">Privacy notice</a><a href="index.html">Home</a><a href="mailto:retrorentals.app.support@gmail.com">Contact support</a></div><p class="fine footer-disclaimer">Independent, unofficial Plex frontend. Not affiliated with or endorsed by Plex.</p></div></footer>
+<script src="beta.js" defer></script></body></html>
