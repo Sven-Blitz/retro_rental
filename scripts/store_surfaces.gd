@@ -35,6 +35,10 @@ static func texture(kind: String) -> ImageTexture:
 						noise += 0.058
 					if x % 64 < 1 or y % 64 < 1:
 						color = Color("593c4a")
+				"plaster":
+					# Soft painted stipple, kept neutral so each storefront retains its wall tint.
+					var d := 0.96 + sin(TAU * (u * 9.0 + v * 5.0)) * 0.008
+					color = Color(d, d, d)
 				"ceiling":
 					color = Color("e7decf")
 					if rng.randf() < 0.09:

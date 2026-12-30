@@ -4,6 +4,7 @@ const DeviceSettings = preload("res://scripts/device_settings.gd")
 const WireRackMesh = preload("res://scripts/wire_rack_mesh.gd")
 const Designs = preload("res://scripts/storefront_design.gd")
 const GuideVisual = preload("res://scripts/guide_visual.gd")
+const StorePolish = preload("res://scripts/store_polish.gd")
 
 func _initialize() -> void:
 	call_deferred("_check")
@@ -95,6 +96,7 @@ func _check() -> void:
 		_assert_wire_faces(store)
 		_assert_compact_layout(store, expected, false)
 		_assert_mixed_podiums_and_guide(store)
+		_assert_store_polish(store)
 		assert(store.geometry.find_children("PromotionalWireRack*", "MeshInstance3D", true, false).size() == 4)
 		assert(absf(store.cases[0].basis.y.dot(Vector3.UP) - cos(WireRackMesh.CASE_LEAN)) < 0.001)
 		assert(store.covers[0].basis.is_equal_approx(store.cases[0].basis))
@@ -114,6 +116,8 @@ func _check() -> void:
 	app.settings_panel.choices["graphics"].pressed.emit()
 	app.settings_panel.apply_button.pressed.emit()
 	assert(store.fixture_detail == "performance")
+	assert(not store.geometry.get_node("BakedFluorescentPools").visible)
+	assert(not store.geometry.get_node("BakedRackContactShadows").visible)
 	assert(store.rack_face_batches[0] == first_batch and _triangles(first_batch.multimesh.mesh) < balanced_count)
 	assert(_triangles(first_batch.multimesh.mesh) > 500, "Performance must still have physical grid and basket geometry")
 	_assert_wire_faces(store)
@@ -278,3 +282,51 @@ func _assert_mixed_podiums_and_guide(store: Node) -> void:
 	var samples := GuideVisual.samples(corner)
 	assert(samples.size() == 4 and samples[0]["forward"].is_equal_approx(Vector3.FORWARD) and samples[-1]["forward"].is_equal_approx(Vector3.RIGHT))
 	assert(GuideVisual.trail(PackedVector3Array([Vector3.ZERO]), Vector3.FORWARD).get_surface_count() == 2)
+
+func _assert_store_polish(store: Node) -> void:
+	var shadows: MultiMeshInstance3D = store.geometry.get_node("BakedRackContactShadows")
+	var expected: int = store.rack_count + store.compact_centers.size() + 5
+	for bay in store.bays:
+		if bay["wall"] and not bay["compact"]:
+			expected += 1
+	if not store.lobby_displays.is_empty():
+		expected += 2
+	assert(shadows.multimesh.instance_count == expected, "Every fixture needs grounding, including podiums and wall racks")
+	var shadow_texture: Texture2D = shadows.multimesh.mesh.material.albedo_texture
+	var shadow_image := shadow_texture.get_image()
+	assert(shadow_image.get_pixel(64, 32).a > 0.5 and shadow_image.get_pixel(0, 0).a < 0.02)
+	# The dummy headless renderer does not retain uploaded instance transforms.
+	# Check the transform math itself; counts above verify all stamps are batched.
+	var stamp := StorePolish.floor_stamp(Vector3(8.3, 0, 7.475), Vector2(3.02, 1.78), PI / 2.0, 0.020)
+	assert(stamp.origin.is_equal_approx(Vector3(8.3, 0.020, 7.475)))
+	assert(stamp.basis.z.normalized().is_equal_approx(Vector3.UP))
+	assert(is_equal_approx(stamp.basis.x.length(), 3.02) and is_equal_approx(stamp.basis.y.length(), 1.78))
+	var old: bool = store.contact_shadows_enabled
+	store.set_contact_shadows_enabled(false)
+	assert(not shadows.visible)
+	store.set_contact_shadows_enabled(true)
+	assert(shadows.visible)
+	store.set_contact_shadows_enabled(old)
+	var lamps: MultiMeshInstance3D = store.geometry.get_node("RecessedFluorescentDiffusers")
+	var pools: MultiMeshInstance3D = store.geometry.get_node("BakedFluorescentPools")
+	assert(lamps.multimesh.instance_count == pools.multimesh.instance_count and lamps.multimesh.instance_count >= 10)
+	assert(lamps.multimesh.mesh.material.albedo_texture != null)
+	assert(lamps.multimesh.mesh.material.shading_mode == BaseMaterial3D.SHADING_MODE_UNSHADED)
+	# Preserve a bounded number of real lights even for huge stores.
+	assert(store.geometry.find_children("*", "Light3D", true, false).size() == 1)
+	assert(store.geometry.find_children("PaintedWallFinish*", "MeshInstance3D", true, false).size() == 5)
+	var art: Array = store.geometry.find_children("PeriodDecor_*", "MeshInstance3D", true, false)
+	assert(art.size() == 4)
+	assert(store.geometry.find_children("ReturnedTapeProp_*", "MeshInstance3D", true, false).size() == 3)
+	var distinct := {}
+	for sign in art:
+		distinct[sign.mesh.material.albedo_texture] = true
+	assert(distinct.size() == 4)
+	var body: StandardMaterial3D = store.cases[0].material_override
+	var cover: StandardMaterial3D = store.covers[0].material_override
+	assert(body.roughness < 0.4 and body.metallic == 0.0)
+	assert(cover.detail_enabled and cover.detail_mask != null)
+	assert(cover.shading_mode == BaseMaterial3D.SHADING_MODE_UNSHADED)
+	assert(cover.detail_mask == store.covers[1].material_override.detail_mask, "Cover finish must use a shared texture")
+	var mask := cover.detail_mask.get_image()
+	assert(mask.get_pixel(64, 32).r < 0.01 and mask.get_pixel(0, 0).r < 0.15)

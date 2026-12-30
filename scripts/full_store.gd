@@ -5,6 +5,7 @@ const WireRackMesh = preload("res://scripts/wire_rack_mesh.gd")
 const GuideVisual = preload("res://scripts/guide_visual.gd")
 const StorefrontDesign = preload("res://scripts/storefront_design.gd")
 const StoreSurfaces = preload("res://scripts/store_surfaces.gd")
+const StorePolish = preload("res://scripts/store_polish.gd")
 const StoreCatalog = preload("res://scripts/store_catalog.gd")
 const ERA_TEAL := Color("23696a")
 const ERA_BURGUNDY := Color("663249")
@@ -62,6 +63,10 @@ var fixture_detail := "balanced":
 		for batch in rack_face_batches:
 			if is_instance_valid(batch):
 				batch.multimesh.mesh = WireRackMesh.face(value, int(batch.get_meta("tiers", WALL_TIERS)))
+		if is_instance_valid(geometry):
+			var pools := geometry.get_node_or_null("BakedFluorescentPools") as MultiMeshInstance3D
+			if is_instance_valid(pools):
+				pools.visible = value != "performance"
 
 func _finish(key: String, fallback: Variant) -> Variant:
 	return StorefrontDesign.finish(storefront, key, fallback)
@@ -119,7 +124,6 @@ var case_body_mesh: BoxMesh
 var case_cover_mesh: QuadMesh
 var audio_body_mesh: BoxMesh
 var audio_cover_mesh: QuadMesh
-var contact_shadow_texture: ImageTexture
 var camera: Camera3D
 var overlay: CanvasLayer
 var info: Label
@@ -823,11 +827,6 @@ func show_catalog(sections: Array, reuse_cover_textures: bool = false, progress 
 	_box(Vector3(0.2, 8.2, depth), Vector3(ROOM_HALF_WIDTH, 4.1, center_z), _finish("wall", Color("e1e6ee")))
 	_surface_plane("ceiling", Vector2(ROOM_HALF_WIDTH * 2.0, depth), Vector3(0, 8.12, center_z), true, Vector2(ROOM_HALF_WIDTH / 2.0, depth / 4.0))
 	_add_neighborhood_wall_finish(back_z, depth, center_z)
-	var light_panels: Array[Vector3] = []
-	for row in range(rack_rows + 1):
-		for x in [-32.0, -16.0, 0.0, 16.0, 32.0]:
-			light_panels.append(Vector3(x, 8.065, RACK_START_Z + RACK_Z * 0.5 - float(row) * RACK_Z))
-	_repeat_fixture(Vector3(4.8, 0.06, 2.2), light_panels, _finish("fixture", Color("fff5dc")), true)
 	# A simple checkout counter near the entrance.
 	_box(Vector3(6.5, 2.0, 2.2), Vector3(19.0, 1.0, 12.0), _finish("panel", Color("edf1f7")))
 	_box(Vector3(6.7, 0.18, 2.4), Vector3(19.0, 2.05, 12.0), _finish("band", ERA_TEAL))
@@ -841,8 +840,6 @@ func show_catalog(sections: Array, reuse_cover_textures: bool = false, progress 
 	_ticket_sign("Entrance", Vector3(0, 6.4, FRONT_Z - 0.16), PI, 5.9)
 	_store_sign("MOVIE COLLECTION", Vector3(0, 7.65, back_z + 0.35), 0.0, 56)
 	# Plum runner and vintage checkout fixtures.
-	for side in [-1.0, 1.0]:
-		_box(Vector3(0.22, 0.3, depth), Vector3(side * (ROOM_HALF_WIDTH - 0.12), 0.15, center_z), Color("142541"))
 	_box(Vector3(7.0, 0.015, 12.0), Vector3(0, 0.012, 10), _finish("band", ERA_PLUM))
 	_box(Vector3(0.10, 0.018, 12.0), Vector3(-3.5, 0.016, 10), ERA_MINT)
 	_box(Vector3(0.10, 0.018, 12.0), Vector3(3.5, 0.016, 10), ERA_ROSE)
@@ -854,7 +851,6 @@ func show_catalog(sections: Array, reuse_cover_textures: bool = false, progress 
 	_build_store_finish(back_z, depth, center_z)
 	if progress.is_valid() and not await progress.call(0.40, "Building the lobby"):
 		return
-	_add_contact_shadows()
 	_add_lobby_details()
 	_build_interactive_stations()
 	_build_treats_stand()
@@ -865,6 +861,8 @@ func show_catalog(sections: Array, reuse_cover_textures: bool = false, progress 
 	_add_entrance_finish()
 	_build_featured_posters(back_z)
 	_build_lobby_displays()
+	_add_contact_shadows()
+	_add_period_decor(back_z)
 	_add_wayfinding()
 	_rack_meshes()
 	if progress.is_valid() and not await progress.call(0.50, "Adding signs and fixtures"):
@@ -1455,7 +1453,7 @@ func _ensure_cover_slots(count: int, progress := Callable()) -> void:
 		body.mesh = case_body_mesh
 		var mat := StandardMaterial3D.new()
 		RetroTheme.paint(mat, "albedo_color", Color("263d78"))
-		mat.roughness = 0.44
+		StorePolish.gloss_plastic(mat)
 		body.material_override = mat
 		add_child(body)
 		cases.append(body)
@@ -1465,6 +1463,7 @@ func _ensure_cover_slots(count: int, progress := Callable()) -> void:
 		front_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 		front_mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC if quest_graphics else BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 		front_mat.albedo_color = Color("b9c5dc")
+		StorePolish.laminate_cover(front_mat)
 		front.material_override = front_mat
 		add_child(front)
 		covers.append(front)
@@ -1541,24 +1540,40 @@ func _repeat_fixture(size: Vector3, positions: Array[Vector3], color: Color, unl
 	geometry.add_child(instance)
 
 func _build_store_finish(back_z: float, depth: float, center_z: float) -> void:
-	# Suspended ceiling grid and recessed fluorescent fixture housings.
+	# A single suspended grid, plus recessed metal housings and textured
+	# diffusers. The ceiling grid is not drawn twice.
 	var crossbars: Array[Vector3] = []
 	var longbars: Array[Vector3] = []
 	var housings: Array[Vector3] = []
-	var louvers: Array[Vector3] = []
-	for i in range(int(depth / 4.0) + 1):
-		crossbars.append(Vector3(0, 8.095, back_z + float(i) * 4.0))
-	for i in range(23):
-		longbars.append(Vector3(-ROOM_HALF_WIDTH + float(i) * 4.0, 8.095, center_z))
+	var lenses: Array[Transform3D] = []
+	var pools: Array[Transform3D] = []
+	for i in range(int(depth / 2.0) + 1):
+		crossbars.append(Vector3(0, 8.095, back_z + float(i) * 2.0))
+	for i in range(45):
+		longbars.append(Vector3(-ROOM_HALF_WIDTH + float(i) * 2.0, 8.095, center_z))
+	var light_rows: Array[float] = [14.0]
 	for row in range(rack_rows + 1):
+		light_rows.append(RACK_START_Z + RACK_Z * 0.5 - float(row) * RACK_Z)
+	for z in light_rows:
+		if z - 1.25 < back_z:
+			continue
 		for x in [-32.0, -16.0, 0.0, 16.0, 32.0]:
-			housings.append(Vector3(x, 8.14, RACK_START_Z + RACK_Z * 0.5 - float(row) * RACK_Z))
-			for offset in [-0.68, 0.0, 0.68]:
-				louvers.append(Vector3(x, 8.028, RACK_START_Z + RACK_Z * 0.5 - float(row) * RACK_Z + float(offset)))
+			housings.append(Vector3(x, 8.035, z))
+			lenses.append(Transform3D(Basis(Vector3.RIGHT, PI * 0.5), Vector3(x, 7.966, z)))
+			# Keep the pool inside the rear wall even in very small stores.
+			var pool_depth := minf(6.6, 2.0 * minf(z - back_z, FRONT_Z - z))
+			pools.append(StorePolish.floor_stamp(Vector3(x, 0, z), Vector2(12.0, pool_depth), 0.0, 0.006))
 	_repeat_fixture(Vector3(ROOM_HALF_WIDTH * 2.0 - 0.2, 0.045, 0.055), crossbars, Color("aeb5bf"))
 	_repeat_fixture(Vector3(0.055, 0.045, depth), longbars, Color("aeb5bf"))
-	_repeat_fixture(Vector3(5.0, 0.10, 2.4), housings, Color("a6afbd"))
-	_repeat_fixture(Vector3(4.8, 0.035, 0.045), louvers, Color("c4c8bd"))
+	_repeat_fixture(Vector3(5.02, 0.13, 2.38), housings, Color("81858a"))
+	var diffuser := QuadMesh.new()
+	var lens_mat := StorePolish.diffuser_material(_finish("fixture", Color("fff5dc")))
+	diffuser.size = Vector2(4.82, 2.18)
+	_neighborhood_batch("RecessedFluorescentDiffusers", diffuser, lens_mat, lenses)
+	var pool := QuadMesh.new()
+	pool.size = Vector2.ONE
+	_neighborhood_batch("BakedFluorescentPools", pool, StorePolish.pool_material(_finish("fixture", Color("fff5dc"))), pools)
+	geometry.get_node("BakedFluorescentPools").visible = fixture_detail != "performance"
 	# A single opaque sign board with independent outward-facing text.
 	_double_sided_sign("CHECKOUT", Vector3(19, 4.45, 12), 6.50, 0.92, 48)
 	var queue_backing := _box(Vector3(6.50, 0.49, 0.22), Vector3(19, 3.75, 12), ERA_TEAL)
@@ -1640,9 +1655,9 @@ func _add_store_lighting() -> void:
 	camera.environment = environment
 	# Broad fill without expensive real-time shadows or per-rack lights.
 	var fill := DirectionalLight3D.new()
-	fill.light_color = Color("dce8ff")
+	fill.light_color = Color("f5eddf")
 	fill.light_energy = 0.70
-	fill.rotation_degrees = Vector3(-65, -35, 0)
+	fill.rotation_degrees = Vector3(-75, -20, 0)
 	fill.shadow_enabled = false
 	geometry.add_child(fill)
 
@@ -2135,25 +2150,74 @@ func set_feature_cover(path: String, image: Image) -> void:
 		slot.erase("pending")
 
 func _add_architectural_surfaces(back_z: float, depth: float) -> void:
-	# Repeated ceiling tile seams and wall pilasters use shared meshes.
-	var seams_x: Array[Vector3] = []
-	var seams_z: Array[Vector3] = []
+	var center_z := (FRONT_Z + back_z) * 0.5
+	var wall: Color = _finish("wall", Color("eee4d1"))
+	var trim: Color = _finish("metal", Color("413d3a"))
+	var band: Color = wall.darkened(0.10)
+	# Every face is an opaque painted surface. Keep the entrance opening
+	# clear, and respect the existing upper band, posters and wall racks.
+	_finish_wall(Vector3(0, 0, back_z + 0.115), 0.0, ROOM_HALF_WIDTH * 2.0 - 0.24, 5.42, wall, band, trim)
+	for side in [-1.0, 1.0]:
+		_finish_wall(Vector3(side * (ROOM_HALF_WIDTH - 0.115), 0, center_z), -side * PI * 0.5, depth - 0.24, 5.42, wall, band, trim)
+		_finish_wall(Vector3(side * 24.0, 0, FRONT_Z - 0.115), PI, 39.76, 4.46, wall, band, trim)
 	var pilasters: Array[Vector3] = []
-	var kickplates: Array[Vector3] = []
-	for x in range(-42, 43, 4):
-		seams_x.append(Vector3(float(x), 8.105, (FRONT_Z + back_z) * 0.5))
-	for row in range(int(depth / 4.0)):
-		var z: float = back_z + 2.0 + float(row) * 4.0
-		seams_z.append(Vector3(0, 8.105, z))
 	for row in range(int(depth / 8.0)):
 		var z: float = back_z + 4.0 + float(row) * 8.0
 		for side in [-1.0, 1.0]:
-			pilasters.append(Vector3(float(side) * (ROOM_HALF_WIDTH - 0.16), 4.1, z))
-			kickplates.append(Vector3(float(side) * (ROOM_HALF_WIDTH - 0.18), 0.24, z))
-	_repeat_fixture(Vector3(0.045, 0.025, depth), seams_x, Color("b5bdc8"))
-	_repeat_fixture(Vector3(ROOM_HALF_WIDTH * 2.0, 0.025, 0.045), seams_z, Color("b5bdc8"))
-	_repeat_fixture(Vector3(0.12, 8.0, 0.14), pilasters, Color("c9d1dc"))
-	_repeat_fixture(Vector3(0.16, 0.35, 0.22), kickplates, Color("30343b"))
+			pilasters.append(Vector3(side * (ROOM_HALF_WIDTH - 0.16), 4.1, z))
+	_repeat_fixture(Vector3(0.12, 8.0, 0.14), pilasters, wall.darkened(0.12))
+
+func _finish_wall(origin: Vector3, yaw: float, width: float, height: float, wall: Color, band: Color, trim: Color) -> void:
+	var basis := Basis(Vector3.UP, yaw)
+	var mesh := QuadMesh.new()
+	mesh.size = Vector2(width, height)
+	mesh.material = StoreSurfaces.material("plaster", Vector2(width / 3.0, height / 3.0), wall)
+	var face := MeshInstance3D.new()
+	face.name = "PaintedWallFinish_%d_%d" % [roundi(rad_to_deg(yaw)), roundi(origin.x)]
+	face.mesh = mesh
+	face.position = origin + Vector3.UP * height * 0.5
+	face.rotation.y = yaw
+	face.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	geometry.add_child(face)
+	# A durable recessed lower wall and continuous rubber baseboard.
+	var lower := _box(Vector3(width, 0.84, 0.025), origin + Vector3.UP * 0.42 + basis.z * 0.016, band)
+	lower.rotation.y = yaw
+	var rail := _box(Vector3(width, 0.055, 0.055), origin + Vector3.UP * 0.865 + basis.z * 0.035, wall.darkened(0.19))
+	rail.rotation.y = yaw
+	var base := _box(Vector3(width, 0.26, 0.14), origin + Vector3.UP * 0.13 + basis.z * 0.065, trim)
+	base.rotation.y = yaw
+
+func _add_period_decor(back_z: float) -> void:
+	# Original shop graphics, not movie/brand replicas. Small and out of
+	# the way of interactive screens, existing posters and genre labels.
+	var signs := [
+		["WEEKEND PICKS", StorePolish.WEEKEND_ART, Vector3(-21.0, 3.40, FRONT_Z - 0.25), PI, Vector2(3.3, 1.65)],
+		["RETURN REMINDER", StorePolish.RETURN_ART, Vector3(21.0, 3.40, FRONT_Z - 0.25), PI, Vector2(3.3, 1.65)],
+		["MOVIE NIGHT", StorePolish.MOVIE_NIGHT_ART, Vector3(-8.0, 3.15, back_z + 0.30), 0.0, Vector2(4.1, 1.62)],
+		["DISCOVER MORE", StorePolish.DISCOVER_ART, Vector3(8.0, 3.15, back_z + 0.30), 0.0, Vector2(4.1, 1.62)]
+	]
+	for entry in signs:
+		var center: Vector3 = entry[2]
+		var yaw: float = entry[3]
+		var size: Vector2 = entry[4]
+		var outward := Basis(Vector3.UP, yaw).z
+		var frame := _box(Vector3(size.x + 0.15, size.y + 0.15, 0.10), center, _finish("metal", Color("413d3a")))
+		frame.rotation.y = yaw
+		var graphic := _neighborhood_quad(entry[1], size, center + outward * 0.061, yaw)
+		graphic.name = "PeriodDecor_" + str(entry[0]).to_lower().replace(" ", "_")
+		# Opaque print, not a glowing transparent label.
+		var material: StandardMaterial3D = graphic.mesh.material
+		material.transparency = BaseMaterial3D.TRANSPARENCY_DISABLED
+	# A small stack of returned cassette cases lives on the checkout surface,
+	# rather than occupying navigable floor space or pretending to be Plex titles.
+	for i in range(3):
+		var center := Vector3(21.55 + float(i) * 0.045, 2.22 + float(i) * 0.15, 12.15)
+		var yaw := float(i - 1) * 0.075
+		var cassette := _box(Vector3(1.03, 0.15, 0.73), center, Color("32343b"))
+		cassette.name = "ReturnedTapeProp_%d" % i
+		cassette.rotation.y = yaw
+		var label := _box(Vector3(0.63, 0.009, 0.38), center + Vector3.UP * 0.08, [Color("e5d5ae"), Color("b26368"), Color("80aba6")][i])
+		label.rotation.y = yaw
 
 func _add_entrance_finish() -> void:
 	# Keep the entire eight-unit doorway clear of advertising.
@@ -2269,12 +2333,14 @@ func _build_display_cases(x: float, entries: Array, department: String) -> void:
 		for i in range(count):
 			var entry: Dictionary = entries[offset + i]
 			var location := stem + Vector3(facing * (float(i) - float(count - 1) * 0.5) * 1.23, 3.22, facing * DISPLAY_CASE_Z)
-			_box(Vector3(0.91, 1.22, 0.18), location, _case_stock_color(entry["item"]))
+			var body := _box(Vector3(0.91, 1.22, 0.18), location, _case_stock_color(entry["item"]))
+			StorePolish.gloss_plastic(body.get_active_material(0) as StandardMaterial3D)
 			var quad := QuadMesh.new()
 			quad.size = Vector2(0.85, 1.12)
 			var material := StandardMaterial3D.new()
 			material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 			material.albedo_color = Color("b9c5dc")
+			StorePolish.laminate_cover(material)
 			var poster := MeshInstance3D.new()
 			poster.mesh = quad
 			poster.material_override = material
@@ -2360,47 +2426,39 @@ func _add_wayfinding() -> void:
 	for x in [-6.2, 6.2]:
 		_box(Vector3(0.11, 0.34, 0.11), Vector3(float(x), 7.95, 5.2), Color("30343b"))
 
-# One batched, baked contact-shadow plane per rack. Provides grounding without
-# real-time shadow maps, SSAO, screen-space effects or per-rack lights.
+# Baked grounding for all retail fixtures; no shadow maps or per-fixture lights.
 func set_contact_shadows_enabled(value: bool) -> void:
 	contact_shadows_enabled = value
-	var shadows := geometry.find_child("BakedRackContactShadows", true, false) as MultiMeshInstance3D
+	if not is_instance_valid(geometry):
+		return
+	var shadows := geometry.get_node_or_null("BakedRackContactShadows") as MultiMeshInstance3D
 	if is_instance_valid(shadows):
 		shadows.visible = value
 
 func _add_contact_shadows() -> void:
-	if rack_count == 0:
-		return
-	if contact_shadow_texture == null:
-		var image := Image.create(64, 32, false, Image.FORMAT_RGBA8)
-		for y in range(32):
-			for x in range(64):
-				var dx := absf(float(x) / 63.0 * 2.0 - 1.0)
-				var dy := absf(float(y) / 31.0 * 2.0 - 1.0)
-				var strength := (1.0 - smoothstep(0.68, 1.0, dx)) * (1.0 - smoothstep(0.36, 1.0, dy))
-				image.set_pixel(x, y, Color(0.025, 0.038, 0.065, strength * 0.48))
-		image.generate_mipmaps()
-		contact_shadow_texture = ImageTexture.create_from_image(image)
-	var material := StandardMaterial3D.new()
-	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	material.albedo_texture = contact_shadow_texture
-	material.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	var stamps: Array[Transform3D] = []
+	for center in rack_centers:
+		stamps.append(StorePolish.floor_stamp(center, Vector2(12.3, 4.15), 0.0, 0.020))
+	for center in compact_centers:
+		stamps.append(StorePolish.floor_stamp(center, Vector2(3.50, 3.50), 0.0, 0.020))
+	for bay in bays:
+		if bay["wall"] and not bay["compact"]:
+			var yaw: float = bay["yaw"]
+			var center: Vector3 = bay["origin"] + Basis(Vector3.UP, yaw).z * 0.88
+			stamps.append(StorePolish.floor_stamp(center, Vector2(11.95, 2.60), yaw, 0.020))
+	# Lobby cabinets, including podiums straddling the carpet/vinyl boundary.
+	for x in [SEARCH_KIOSK_X, CONTINUE_KIOSK_X]:
+		stamps.append(StorePolish.floor_stamp(Vector3(x, 0, KIOSK_Z), Vector2(3.02, 1.78), 0.0, 0.020))
+	stamps.append(StorePolish.floor_stamp(Vector3(19, 0, 12), Vector2(7.55, 3.18), 0.0, 0.020))
+	stamps.append(StorePolish.floor_stamp(TREATS_POSITION, Vector2(5.65, 2.75), 0.0, 0.020))
+	stamps.append(StorePolish.floor_stamp(SETTINGS_DESK, Vector2(4.15, 2.40), SETTINGS_DESK_YAW, 0.020))
+	if not lobby_displays.is_empty():
+		for x in [STAFF_DISPLAY_X, NEW_DISPLAY_X]:
+			stamps.append(StorePolish.floor_stamp(Vector3(x, 0, DISPLAY_Z), Vector2(DISPLAY_WIDTH + 1.0, DISPLAY_DEPTH + 0.96), 0.0, 0.020))
 	var quad := QuadMesh.new()
-	quad.size = Vector2(12.7, 3.7)
-	quad.material = material
-	var multi := MultiMesh.new()
-	multi.transform_format = MultiMesh.TRANSFORM_3D
-	multi.mesh = quad
-	multi.instance_count = rack_count
-	for i in range(rack_count):
-		multi.set_instance_transform(i, Transform3D(Basis(Vector3.RIGHT, -PI / 2.0), _rack_center(i) + Vector3(0, 0.008, 0)))
-	var instance := MultiMeshInstance3D.new()
-	instance.name = "BakedRackContactShadows"
-	instance.visible = contact_shadows_enabled
-	instance.multimesh = multi
-	instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	geometry.add_child(instance)
+	quad.size = Vector2.ONE
+	_neighborhood_batch("BakedRackContactShadows", quad, StorePolish.shadow_material(), stamps)
+	set_contact_shadows_enabled(contact_shadows_enabled)
 
 func _watch_badge(item: Dictionary) -> String:
 	if str(item.get("type", "")) not in ["movie", "episode"]:
