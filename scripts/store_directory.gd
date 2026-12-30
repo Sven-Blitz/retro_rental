@@ -1,5 +1,6 @@
 extends RefCounted
 ## Local catalog discovery: no new Plex requests for text matching or ranking.
+const StoreCatalog = preload("res://scripts/store_catalog.gd")
 static func genres(item: Dictionary) -> Array[String]:
 	var tags: Array[String] = []
 	for genre in item.get("Genre", []):
@@ -30,6 +31,8 @@ static func find_titles(catalog: Dictionary, query: String, filter: String = "al
 		if filter == "recommended" and (kind != "movie" or number(item.get("viewCount", 0)) > 0 or number(item.get("viewOffset", 0)) > 0):
 			continue
 		var haystack := (str(item.get("title", "")) + " " + str(item.get("grandparentTitle", "")) + " " + str(item.get("parentTitle", "")) + " " + str(item.get("year", "")) + " " + " ".join(genres(item))).to_lower()
+		if kind == "movie":
+			haystack += " " + StoreCatalog.movie_department(item).to_lower()
 		var matches := true
 		for term in terms:
 			if not haystack.contains(term):

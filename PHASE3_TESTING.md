@@ -45,8 +45,8 @@ device regressions and are not a claim that every combination passed.
   a 2D directory, checkout, and Continue Watching after catalog preparation.
 - Recommendations prioritize unwatched movies using cached watched-genre
   affinity and Plex ratings.
-- Movie and TV series details show **Watch Trailer** when Plex supplies a
-  recognized local or online trailer. The existing Android player opens it.
+- Movie and TV title details use a 3D VHS case; audiobook details use a CD
+  jewel case. The synopsis scrolls above a fixed row of actions.
 
 ## Beta checks
 
@@ -63,20 +63,18 @@ device regressions and are not a claim that every combination passed.
    closes during preparation, record the loading step and capture the Android
    crash log before clearing data. Review logs before sharing.
 
-## Detail trailers and store music
+## Detail layout and store music
 
-- The front-of-store Trailer TV and its animated promo setting are removed.
+- The front-of-store Trailer TV and title detail Watch Trailer action are removed.
   Search, Continue Watching, checkout, and the separate store soundtrack remain.
-- Open a movie and a TV series with a known trailer in the official Plex app,
-  including an online-only trailer and, if available, a local trailer. Verify
-  Watch Trailer appears after Plex responds. Use touch and the Shield remote.
-- Test a title with no trailer and switch between detail cards quickly. The
-  button must not show the previous title's trailer. Finish or exit a trailer
-  and verify the title's watch progress and the rental queue are unchanged.
-- Repeat the online-only test under a free shared account. Retro Rental does
-  not check the viewer's Plex Pass status, but does require Plex to expose the
-  trailer and allow it to play for that account. When Plex doesn't return a
-  supported trailer, no button is shown.
+- Verify Plex server selection has Back, Use selected servers, and Refresh
+  server list in the bottom row; server choices scroll separately.
+- Open movies, TV series, and audiobooks. Verify artwork maps onto the appropriate
+  3D case, the synopsis appears first, and all applicable actions remain visible
+  in the bottom row on phone and TV.
+- Test long synopses with touch and the Shield remote, then select playback,
+  resume, rental queue, seasons or chapters as applicable.
+
 - In **Settings → Store atmosphere → Store music**, test Off, Low, and Medium,
   saving and relaunching. Music should pause in Settings, on detail screens,
   during playback, and in the background.

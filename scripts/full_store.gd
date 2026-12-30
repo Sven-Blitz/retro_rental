@@ -1436,9 +1436,11 @@ func _build_store_finish(back_z: float, depth: float, center_z: float) -> void:
 	_repeat_fixture(Vector3(10.8, 0.30, 2.1), bases, NEIGHBORHOOD_TRIM)
 	_repeat_fixture(Vector3(10.9, 0.20, 1.6), crowns, NEIGHBORHOOD_TRIM)
 	# A single opaque sign board with independent outward-facing text.
-	_double_sided_sign("CHECKOUT", Vector3(19, 4.10, 12), 6.50, 0.92, 48)
+	_double_sided_sign("CHECKOUT", Vector3(19, 4.45, 12), 6.50, 0.92, 48)
+	var queue_backing := _box(Vector3(6.50, 0.49, 0.22), Vector3(19, 3.75, 12), ERA_TEAL)
+	queue_backing.name = "CheckoutQueueBacking"
 	for x in [16.05, 21.95]:
-		_box(Vector3(0.14, 1.50, 0.18), Vector3(float(x), 2.90, 12), Color("244a80"))
+		_box(Vector3(0.14, 1.84, 0.18), Vector3(float(x), 3.08, 12), Color("244a80"))
 
 # Quad UVs map one continuous tiling across the floor or ceiling.
 func _surface_floor(size: Vector3, location: Vector3) -> void:
@@ -1812,8 +1814,8 @@ func _build_featured_posters(back_z: float) -> void:
 	for side in [-1.0, 1.0]:
 		# Clear of the side lobby graphics and the wall shelving beyond the carpet.
 		_add_wall_poster("Side", Vector3(side * (ROOM_HALF_WIDTH - 0.28), WALL_POSTER_HEIGHT, 15.25), -side * PI * 0.5, WALL_POSTER_SIZE)
-		# Rear posters still sit above the storage shelves.
-		_add_wall_poster("Rear", Vector3(side * 17.0, 7.25, back_z + 0.28), 0.0, Vector2(1.02, 1.30))
+		# Rear posters fill the gaps between the outer wall shelves.
+		_add_wall_poster("Rear", Vector3(side * RACK_X * 1.5, WALL_POSTER_HEIGHT, back_z + 0.28), 0.0, WALL_POSTER_SIZE)
 
 func _poster_identity(item: Dictionary) -> String:
 	# Plex keys are server-local. Treat copies of the same release across
@@ -2304,8 +2306,17 @@ func _build_treats_stand() -> void:
 		awning_stripes.append(p + Vector3(-2.0 + i * 0.8, 4.11, -0.055))
 	_repeat_fixture(Vector3(0.39, 0.21, 1.92), awning_stripes, berry)
 	var sign_center := p + Vector3(0, 4.47, 0.48)
+	var first_sign_part := geometry.get_child_count()
 	_double_sided_sign("Ashley's Treats", sign_center, 4.72, 0.69, 40)
-	var subtitle := _store_sign("CANDY  •  POPCORN", p + Vector3(0, 3.75, 0.74), 0.0, 24, 4)
+	# Rotate the board, trim and lettering together around the sign center.
+	var tilt := Basis(Vector3.RIGHT, deg_to_rad(12.0))
+	for index in range(first_sign_part, geometry.get_child_count()):
+		var part := geometry.get_child(index) as Node3D
+		part.position = sign_center + tilt * (part.position - sign_center)
+		part.basis = tilt * part.basis
+	var subtitle_backing := _box(Vector3(4.45, 0.50, 0.16), p + Vector3(0, 3.78, 0.64), berry)
+	subtitle_backing.name = "AshleysTreatsSubtitleBacking"
+	var subtitle := _store_sign("CANDY  •  POPCORN", p + Vector3(0, 3.78, 0.74), 0.0, 24, 4)
 	subtitle.name = "AshleysTreatsSubtitle"
 	var badge := Sprite3D.new()
 	badge.name = "AshleysTreatsBadge"
@@ -2369,7 +2380,7 @@ func _build_interactive_stations() -> void:
 	for side in [-1.0, 1.0]:
 		var facing := float(side)
 		interactive_stations.append({"station": "checkout", "title": "Checkout • Rental queue", "position": Vector3(19, 2.6, 12.0 + facing * 1.24), "side": facing, "half": Vector2(3.35, 2.0)})
-		var label := _store_sign("", Vector3(19.0, 3.43, 12.0 + facing * 1.28), 0.0 if facing > 0.0 else PI, 23, 4)
+		var label := _store_sign("", Vector3(19.0, 3.75, 12.0 + facing * 0.15), 0.0 if facing > 0.0 else PI, 23, 4)
 		checkout_count_labels.append(label)
 	set_rental_count(rental_count)
 	var has_audio := bays.any(func(bay): return bay["items"].any(func(item): return str(item.get("type", "")) == "album"))

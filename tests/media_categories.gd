@@ -3,6 +3,7 @@ extends SceneTree
 const PlexFixture = preload("res://tests/shared_plex_fixture.gd")
 const Selection = preload("res://scripts/library_selection.gd")
 const StoreCatalog = preload("res://scripts/store_catalog.gd")
+const StoreDirectory = preload("res://scripts/store_directory.gd")
 const MAIN = preload("res://scenes/main.tscn")
 const PAGE := "X-Plex-Container-Start=0&X-Plex-Container-Size=40"
 
@@ -10,6 +11,7 @@ func _initialize() -> void:
 	_run.call_deferred()
 
 func _run() -> void:
+	_test_movie_departments()
 	var layout_sections := _test_audio_shelves()
 	var plex = PlexFixture.new()
 	root.add_child(plex)
@@ -196,3 +198,63 @@ func _test_audio_shelves() -> Array:
 	var small := StoreCatalog.audio_bay_plan(dense_sections.slice(0,5),40,8,4)
 	assert(small.size() == 1 and small[0]["items"].size() == 5)
 	return sections
+
+func _test_movie_departments() -> void:
+	var cases := [
+		[["Action"], "ACTION"],
+		[["Comedy"], "COMEDY"],
+		[["Romance"], "ROMANCE"],
+		[["Thriller"], "THRILLER"],
+		[["Drama"], "DRAMA"],
+		[["Science Fiction"], "SCIENCE FICTION"],
+		[["Adventure"], "ADVENTURE"],
+		[["Family"], "FAMILY"],
+		[["Horror"], "HORROR"],
+		[["Animation", "Action"], "ACTION"],
+		[["Kids", "Family"], "FAMILY"],
+		[["Fantasy", "Adventure"], "ADVENTURE"],
+		[["Animation"], "FAMILY"],
+		[["Kids"], "FAMILY"],
+		[["Fantasy"], "ADVENTURE"],
+		[["Mystery"], "THRILLER"],
+		[["Crime", "Horror"], "HORROR"],
+		[["Western"], "ADVENTURE"],
+		[["Documentary"], "DRAMA"],
+		[["Sci-Fi"], "SCIENCE FICTION"],
+		[["Fantasy; sci fi"], "SCIENCE FICTION"],
+		[["Action", "Comedy"], "ACTION"],
+		[["Unknown tag"], "DRAMA"],
+		[[], "DRAMA"]
+	]
+	var catalog := {}
+	var expected := {}
+	for i in range(cases.size()):
+		var key := str(i)
+		var tags: Array = cases[i][0].map(func(tag): return {"tag": tag})
+		var item := {"type": "movie", "title": "Movie " + key, "ratingKey": key, "Genre": tags}
+		catalog[key] = item
+		expected[key] = cases[i][1]
+		assert(StoreCatalog.movie_department(item) == expected[key], "Incorrect movie department for " + str(tags))
+	var items := catalog.values()
+	items.append({"type": "show", "ratingKey": "tv", "Genre": [{"tag": "Animation"}]})
+	var sections := StoreCatalog.new().build(items, [])
+	var seen := {}
+	var movie_sections := 0
+	for section in sections:
+		if section["title"] == "TV SHOWS":
+			assert(section["items"][0]["ratingKey"] == "tv")
+			continue
+		movie_sections += 1
+		assert(section["title"] in StoreCatalog.MOVIE_DEPARTMENTS)
+		for item in section["items"]:
+			var key: String = item["ratingKey"]
+			assert(not seen.has(key) and section["title"] == expected[key])
+			seen[key] = true
+	assert(movie_sections == 9 and seen.size() == catalog.size())
+	assert(StoreDirectory.find_titles(catalog, "Fantasy").has(catalog["14"]))
+	assert(StoreDirectory.find_titles(catalog, "Adventure").has(catalog["14"]))
+	assert(StoreDirectory.find_titles(catalog, "Family").has(catalog["12"]))
+	var collections := StoreCatalog.new().build(items, [{"title": "Custom collection", "items": [catalog["0"]]}])
+	assert(collections[0]["title"] == "CUSTOM COLLECTION" and collections[0]["items"].size() == 1)
+	assert(collections.filter(func(section): return section["items"].has(catalog["0"])).size() == 1)
+	print("RETRO_RENTAL_MOVIE_DEPARTMENTS_OK")
