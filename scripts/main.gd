@@ -1060,7 +1060,7 @@ func _test_visual_polish() -> void:
 	assert(full_store.geometry.find_child("Finish_ceiling", true, false) != null, "Ceiling finish missing")
 	if full_store.rack_count > 0:
 		var shadows: MultiMeshInstance3D = full_store.geometry.find_child("BakedRackContactShadows", true, false)
-		assert(is_instance_valid(shadows) and shadows.multimesh.instance_count == full_store.rack_count, "Rack contact shadows are not batched")
+		assert(is_instance_valid(shadows) and shadows.multimesh.instance_count >= full_store.rack_count + 5, "Rack and lobby fixture contact shadows are not batched")
 	if full_store.rack_count > 0:
 		var endcaps: MultiMeshInstance3D = full_store.geometry.find_child("NeighborhoodEndcaps", true, false)
 		assert(is_instance_valid(endcaps) and endcaps.multimesh.instance_count == full_store.rack_count * 2, "Each full rack end should use the shared neighborhood finish")
