@@ -1130,7 +1130,16 @@ func _test_server_footer() -> void:
 	plex_source_checks[0].button_pressed = true
 	assert(not plex_source_submit.disabled and plex_source_checks[-1].get_node(plex_source_checks[-1].focus_neighbor_bottom) == plex_source_submit)
 	assert(plex_source_submit.get_node(plex_source_submit.focus_neighbor_left) == plex_close)
+	for focused in [plex_close, plex_source_submit, refresh, plex_source_checks[0]]:
+		focused.grab_focus()
+		_assert_footer_focus_highlight()
 	print("RETRO_RENTAL_SERVER_FOOTER_OK")
+
+func _assert_footer_focus_highlight() -> void:
+	for child in plex_footer.get_children():
+		var button := child as Button
+		var style := button.get_theme_stylebox("normal") as StyleBoxFlat
+		assert(style.bg_color == RetroTheme.color(RetroTheme.GOLD if button.has_focus() and not button.disabled else RetroTheme.PANEL), "Only the focused enabled footer button may use the accent fill")
 
 func _test_detail_footer_layout(image: Image) -> void:
 	var key := "912"
@@ -1146,22 +1155,38 @@ func _test_detail_footer_layout(image: Image) -> void:
 	assert(plex_footer.get_global_rect().end.y <= get_viewport().get_visible_rect().end.y, "Detail footer clipped off screen")
 	assert(plex_footer.get_global_rect().position.y >= detail_synopsis_scroll.get_global_rect().end.y, "Footer overlaps synopsis")
 	assert(detail_synopsis_scroll.get_v_scroll_bar().max_value > detail_synopsis_scroll.get_v_scroll_bar().page, "Long synopsis must scroll")
+	for button in plex_footer.get_children():
+		button.grab_focus()
+		_assert_footer_focus_highlight()
 	resume_button.grab_focus()
 	assert(resume_button.get_node(resume_button.focus_neighbor_top) == detail_synopsis_scroll)
 	_test_detail_remote_action(&"ui_up")
 	assert(get_viewport().gui_get_focus_owner() == detail_synopsis_scroll, "Remote Up must focus the synopsis")
+	_assert_footer_focus_highlight()
 	_test_detail_remote_action(&"ui_down")
 	assert(detail_synopsis_scroll.scroll_vertical > 0, "Remote must be able to scroll synopsis")
 	_test_detail_remote_action(&"ui_right")
 	assert(get_viewport().gui_get_focus_owner() == plex_footer.get_child(3), "Remote must return from synopsis to the action row")
 	_test_detail_remote_action(&"ui_left")
 	assert(get_viewport().gui_get_focus_owner() == watch_button, "Remote Left must reach Watch")
+	_assert_footer_focus_highlight()
+	plex_close.grab_focus()
+	_set_resume_display(0)
+	assert(resume_button.disabled)
+	_assert_footer_focus_highlight()
+	_set_resume_display(120000)
+	assert(not resume_button.disabled)
+	_assert_footer_focus_highlight()
 	_poster_ready(poster_request_id, image)
 	assert(detail_vhs.cover_material.albedo_texture == poster_view.texture, "VHS must use Plex cover image")
 	_show_details({"type":"album", "_library_type":"audiobook", "ratingKey":"913", "title":"Test book", "summary":"An audiobook synopsis."}, true)
 	await get_tree().process_frame
 	assert(is_instance_valid(detail_vhs) and detail_vhs.disc_case and not poster_view.visible, "Audiobooks need a 3D CD case")
 	assert(plex_footer.get_children().any(func(button): return button.text == "Browse chapters"))
+	for button in plex_footer.get_children():
+		if not button.disabled:
+			button.grab_focus()
+			_assert_footer_focus_highlight()
 	_poster_ready(poster_request_id, image)
 	assert(detail_vhs.cover_material.albedo_texture == poster_view.texture)
 	beta_items = previous_items
@@ -1914,6 +1939,10 @@ func _clear_plex_list() -> void:
 	plex_close.focus_neighbor_bottom = NodePath()
 	plex_close.focus_neighbor_left = NodePath()
 	plex_close.focus_neighbor_right = NodePath()
+	var footer_focus_style := _style_footer_focus.bind(plex_close)
+	if plex_close.focus_entered.is_connected(footer_focus_style):
+		plex_close.focus_entered.disconnect(footer_focus_style)
+		plex_close.focus_exited.disconnect(footer_focus_style)
 	_brand_button(plex_close)
 	for child in plex_footer.get_children():
 		if child != plex_close:
@@ -2136,19 +2165,31 @@ func _render_plex_source_choices(items: Array, _from_manage: bool) -> void:
 	# Keep the selected-server actions visible below the scrolling server list.
 	_compact_footer_button(plex_close)
 	plex_source_submit = _footer_button("Use selected servers", _submit_plex_source_choices)
-	RetroTheme.button(plex_source_submit, true)
 	_footer_button("Refresh server list", _refresh_plex_servers)
+	_enable_footer_focus_highlight()
 	_refresh_plex_source_submit()
 	if not plex_source_checks.is_empty():
 		plex_source_checks[0].grab_focus()
 	else:
 		plex_close.grab_focus()
 
+func _enable_footer_focus_highlight() -> void:
+	for child in plex_footer.get_children():
+		var footer_button := child as Button
+		var update_style := _style_footer_focus.bind(footer_button)
+		footer_button.focus_entered.connect(update_style)
+		footer_button.focus_exited.connect(update_style)
+		_style_footer_focus(footer_button)
+
+func _style_footer_focus(button: Button) -> void:
+	RetroTheme.button(button, button.has_focus() and not button.disabled)
+
 var plex_source_submit: Button
 
 func _refresh_plex_source_submit(_pressed: bool = false) -> void:
 	if is_instance_valid(plex_source_submit):
 		plex_source_submit.disabled = not plex_source_checks.any(func(button): return is_instance_valid(button) and button.button_pressed)
+		_style_footer_focus(plex_source_submit)
 		if not plex_source_checks.is_empty():
 			_wire_footer_navigation(plex_source_checks[-1], plex_source_submit)
 
@@ -2890,8 +2931,7 @@ func _show_details(item: Dictionary, from_store: bool = false) -> void:
 		_footer_button("Browse chapters" if category == "audiobook" else "Browse tracks", _open_children.bind(key, str(item.get("title", "Album"))))
 	elif kind in ["show", "season"] and plex.valid_media_key(key):
 		primary = _footer_button("Browse seasons" if kind == "show" else "Browse episodes", _open_children.bind(key, str(item.get("title", "TV"))))
-	if is_instance_valid(primary):
-		RetroTheme.button(primary, true)
+	_enable_footer_focus_highlight()
 	_wire_footer_navigation(detail_synopsis_scroll, primary)
 	if is_instance_valid(primary) and not primary.disabled:
 		primary.grab_focus()
@@ -3847,8 +3887,10 @@ func _update_resume_button() -> void:
 		return
 	if is_instance_valid(watch_button):
 		watch_button.disabled = plex.offline
+		_style_footer_focus(watch_button)
 	if plex.offline:
 		resume_button.disabled = true
+		_style_footer_focus(resume_button)
 		if is_instance_valid(playback_status):
 			playback_status.text = "Reconnect to Plex to play this title."
 		_wire_footer_navigation(detail_synopsis_scroll)
@@ -3888,7 +3930,6 @@ func _playback_scope() -> String:
 	return ""
 
 func _set_resume_display(position: int) -> void:
-	var had_progress := resume_position > 0
 	resume_position = position
 	var has_progress := position > 0
 	resume_button.disabled = not has_progress
@@ -3899,9 +3940,8 @@ func _set_resume_display(position: int) -> void:
 		var watch_caption := "Start from beginning" if has_progress else ("Listen" if resume_kind == "track" else ("Watch movie" if resume_kind == "movie" else "Watch episode"))
 		if watch_button.text != watch_caption:
 			watch_button.text = watch_caption
-		if had_progress != has_progress:
-			RetroTheme.button(resume_button, has_progress)
-			RetroTheme.button(watch_button, not has_progress)
+		_style_footer_focus(watch_button)
+	_style_footer_focus(resume_button)
 	_wire_footer_navigation(detail_synopsis_scroll, resume_button if has_progress else watch_button)
 
 func _detail_request_current(status: Label, server: String, token: String) -> bool:
