@@ -174,3 +174,28 @@ at least as high as the installed APK, and use --export-release.
   metadata does not guarantee the NVIDIA launcher will recategorize immediately.
 
 Reference: https://docs.godotengine.org/en/4.6/tutorials/export/exporting_for_android.html
+
+## Google Play Android App Bundle (AAB)
+
+Signed release runs produce both the existing sideload APK and `retro-rental.aab`.
+The public download link for the latest verified bundle is:
+
+https://github.com/Sven-Blitz/retro_rental/releases/latest/download/retro-rental.aab
+
+The AAB shares the package, version number and existing release certificate with
+the APK, but separately targets Android 16 (API 36) for Google Play's phone-app
+requirements. The APK's target SDK and normal sideload path are unchanged.
+CI validates the AAB with pinned bundletool, verifies its JAR signing certificate,
+manifest, native ABIs and 16 KiB load-segment/package alignment, and publishes
+`AAB-SHA256SUMS.txt`. Debug builds remain APK-only. The bundle is not installable
+directly; use the APK for testing today. New versions remain versioned on GitHub.
+
+A Google Play developer account, Play App Signing enrollment, store listing,
+data safety/privacy review, device tests and any required closed testing are
+separate from creating this artifact. Recheck Play policy when ready to submit.
+Google Play may use another signing certificate for distributed APKs; the
+bundle's upload signature is not a guarantee that a Play-installed version can
+upgrade the locally sideloaded APK. Review Play App Signing options before
+enrolling. Do not delete the existing GitHub signing secret or disclose keys.
+
+Play target API policy: https://support.google.com/googleplay/android-developer/answer/11926878
