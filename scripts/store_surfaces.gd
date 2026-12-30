@@ -39,6 +39,16 @@ static func texture(kind: String) -> ImageTexture:
 					color = Color("e7decf")
 					if rng.randf() < 0.09:
 						noise -= 0.055
+				"carpet_blue", "carpet_neon", "carpet_slate":
+					var base: Color = {"carpet_blue": Color("264b78"), "carpet_neon": Color("332742"), "carpet_slate": Color("485963")}[kind]
+					var fiber := sin(TAU * (u * 31.0 + v * 17.0)) * 0.009
+					color = base.lightened(maxf(0.0, fiber)).darkened(maxf(0.0, -fiber))
+					if kind == "carpet_blue" and (x + y * 3) % 29 == 0:
+						color = color.lightened(0.10)
+					elif kind == "carpet_neon" and (x - 32) * (x - 32) + (y - 32) * (y - 32) < 12:
+						color = Color("a66394")
+					elif kind == "carpet_slate" and (x % 64 == 0 or y % 64 == 0):
+						color = color.darkened(0.11)
 				"carpet":
 					# Low-contrast Memphis shapes on plum carpet; legible covers
 					# stay the focus. Tile motifs are sparse to limit TV shimmer.

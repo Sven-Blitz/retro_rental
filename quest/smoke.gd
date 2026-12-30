@@ -128,6 +128,28 @@ func _check_direct_entry(movie: Dictionary) -> void:
 	assert(not stage.app.settings_panel.visible and shared_store.interaction_enabled, "B must close settings")
 	stage._sync_view(true)
 	assert(stage.immersive)
+	# Use the headset's actual shared menu and preserve its separate graphics
+	# configuration while changing all four storefronts.
+	stage.app.settings_path = "user://quest-storefront-smoke.cfg"
+	stage.app.full_sections = [{"title": "Test", "items": [movie]}]
+	assert(shared_store.fixture_detail == "quality")
+	var old_revision: int = shared_store.catalog_revision
+	for design in ["superstore", "retro neon", "millennium", "neighborhood"]:
+		stage.app._open_settings()
+		stage._sync_view(true)
+		assert(stage.app.settings_panel.visible and not stage.immersive)
+		stage.app.settings_panel.draft["storefront"] = design
+		stage.app.settings_panel.apply_button.pressed.emit()
+		stage._sync_view(true)
+		assert(stage.immersive and shared_store.storefront == design and shared_store.fixture_detail == "quality")
+		assert(shared_store.catalog_revision > old_revision)
+		old_revision = shared_store.catalog_revision
+	DirAccess.remove_absolute(stage.app.settings_path)
+	assert(shared_store.guide_to(shared_store.find_shelf(str(movie["ratingKey"]))))
+	assert(shared_store.route_mesh.mesh.get_surface_count() == 2 and shared_store.route_mesh.mesh.get_aabb().position.y > 0.8)
+	assert(shared_store.route_goal_marker.position.y > 1.5)
+	stage._right_button("by_button")
+	assert(stage.immersive and shared_store.route_target.is_empty(), "B must clear a floating route before opening the panel")
 	stage._right_button("by_button")
 	assert(stage.manual_panel and stage.panel.visible and not stage.immersive, "B must still open the panel when walking")
 	stage.right.global_position = stage.panel.global_position + stage.panel.global_basis.z * 2.0
@@ -137,6 +159,27 @@ func _check_direct_entry(movie: Dictionary) -> void:
 	assert(stage.panel_clicks.size() == 2 and stage.panel_clicks[0].is_equal_approx(Vector2(640, 360)) and stage.panel_clicks[1].is_equal_approx(stage.panel_clicks[0]), "A and trigger must click the same panel pixel")
 	stage._right_button("by_button")
 	assert(stage.immersive and not stage.panel.visible, "B must return from the manually opened panel")
+	# Exercise the new actual Quest geometry with enough movies for multiple
+	# interior rows, not just the previous single wall-only headset fixture.
+	var large_catalog: Array = []
+	for i in range(650):
+		large_catalog.append({"title": "Quest Movie %d" % i, "ratingKey": "large-%d" % i, "type": "movie"})
+	shared_store.show_catalog([{"title": "DRAMA", "kind": "genre", "items": large_catalog}])
+	assert(shared_store.quest_graphics and shared_store.rack_rows >= 2 and shared_store.rack_count > 0)
+	var rows: Array[float] = []
+	for center in shared_store.rack_centers:
+		if not rows.has(center.z):
+			rows.append(center.z)
+	rows.sort()
+	assert(rows.size() >= 2 and is_equal_approx(rows[-1], shared_store.RACK_START_Z))
+	for index in range(1, rows.size()):
+		assert(is_equal_approx(rows[index] - rows[index - 1], shared_store.RACK_Z))
+	var tiers := {}
+	for batch in shared_store.rack_face_batches:
+		tiers[int(batch.get_meta("tiers"))] = true
+	assert(tiers.has(3) and tiers.has(4))
+	assert(shared_store.guide_to(shared_store.find_shelf("large-649")))
+	assert(shared_store.route_mesh.mesh.get_surface_count() == 2)
 	stage.queue_free()
 
 func _check_graphics() -> void:

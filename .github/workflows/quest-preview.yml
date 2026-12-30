@@ -66,7 +66,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          for suite in media_categories offline_store store_progress plex_inventory_workers plex_multi_server; do
+          for suite in media_categories offline_store store_progress plex_inventory_workers plex_multi_server neighborhood_aisle storefront_design; do
             timeout 60 godot --headless --path . --script "res://tests/$suite.gd" 2>&1 | tee "build/$suite.log"
             if grep -E 'SCRIPT ERROR:|Parse Error:|ERROR:' "build/$suite.log"; then exit 1; fi
           done
@@ -75,6 +75,8 @@ jobs:
           grep -q 'Store preparation progress and cancellation passed' build/store_progress.log
           grep -q RETRO_RENTAL_PLEX_INVENTORY_WORKERS_OK build/plex_inventory_workers.log
           grep -q RETRO_RENTAL_MULTI_PLEX_OK build/plex_multi_server.log
+          grep -q RETRO_RENTAL_NEIGHBORHOOD_AISLE_OK build/neighborhood_aisle.log
+          grep -q RETRO_RENTAL_STOREFRONT_DESIGN_OK build/storefront_design.log
       - name: Test native playback helpers
         shell: bash
         run: |

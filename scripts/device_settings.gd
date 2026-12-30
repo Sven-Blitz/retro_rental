@@ -1,6 +1,7 @@
 extends RefCounted
 ## Per-device, non-account preferences. No Plex credentials or cache data.
 const RetroTheme = preload("res://scripts/retro_theme.gd")
+const StorefrontDesign = preload("res://scripts/storefront_design.gd")
 const PATH := "user://retro_rental_settings.cfg"
 const DEFAULT_BANNER := "Retro Rentals"
 const BANNER_LIMIT := 40
@@ -13,9 +14,9 @@ const DEFAULTS := {"graphics": "balanced", "fps": 0, "walk": 1.0, "look": 1.0,
 	"retries": 3, "timeout": 10, "artwork": "standard", "rack_fill": 40, "sort": "title",
 	"departments": "genres only", "store_music": "off", "quality": "auto", "autoplay": true,
 	"audio_language": "automatic", "subtitle_language": "off", "subtitle_size": "normal",
-	"subtitle_color": "white", "subtitle_position": "lower", "primary_color": "blue", "alternate_color": "gold", "store_banner": DEFAULT_BANNER}
+	"subtitle_color": "white", "subtitle_position": "lower", "primary_color": "blue", "alternate_color": "gold", "store_banner": DEFAULT_BANNER, "storefront": "neighborhood"}
 const GROUPS := {
-	"Appearance": ["primary_color", "alternate_color", "store_banner"],
+	"Appearance": ["primary_color", "alternate_color", "store_banner", "storefront"],
 	"Graphics & performance": ["graphics", "fps", "cover_resolution", "distance", "shadows", "lighting"],
 	"Navigation": ["walk", "look", "invert_y"],
 	"Network & artwork": ["download_workers", "display_workers", "background_workers", "retries", "timeout", "artwork", "cache_budget_mb"],
@@ -23,7 +24,7 @@ const GROUPS := {
 	"Store atmosphere": ["store_music"],
 	"Playback": ["quality", "autoplay", "audio_language", "subtitle_language", "subtitle_size", "subtitle_color", "subtitle_position"]}
 const OPTIONS := {
-	"primary_color": RetroTheme.PRIMARY_OPTIONS, "alternate_color": RetroTheme.ALTERNATE_OPTIONS,
+	"storefront": StorefrontDesign.OPTIONS, "primary_color": RetroTheme.PRIMARY_OPTIONS, "alternate_color": RetroTheme.ALTERNATE_OPTIONS,
 	"graphics": ["performance", "balanced", "quality"], "fps": [0, 30, 60, 120],
 	"walk": [0.65, 1.0, 1.35], "look": [0.65, 1.0, 1.35], "invert_y": [false, true],
 	"cover_resolution": [AUTO_SHELF_RESOLUTION, 96, 128, 140, 192], "distance": [60, 120, 220],
@@ -39,12 +40,12 @@ const OPTIONS := {
 	"subtitle_language": ["off", "automatic", "en", "es", "fr", "de", "ja"],
 	"subtitle_size": ["small", "normal", "large"], "subtitle_color": ["white", "yellow"],
 	"subtitle_position": ["lower", "raised"]}
-const LABELS := {"store_banner": "Store banner text", "primary_color": "Primary color", "alternate_color": "Alternate color", "graphics": "Graphics preset", "fps": "Frame rate limit", "walk": "Walking speed", "look": "Look sensitivity",
+const LABELS := {"storefront": "Storefront design", "store_banner": "Store banner text", "primary_color": "Primary color", "alternate_color": "Alternate color", "graphics": "Graphics preset", "fps": "Frame rate limit", "walk": "Walking speed", "look": "Look sensitivity",
 	"invert_y": "Invert vertical look", "cover_resolution": "Shelf texture resolution (next load)", "distance": "View distance",
 	"shadows": "Rack contact shadows", "lighting": "Store lighting",
 	"cache_budget_mb": "Artwork cache limit (trim on exit)", "download_workers": "Artwork download maximum",
 	"display_workers": "Store preparation workers", "background_workers": "Background workers", "retries": "Artwork retries",
-	"timeout": "Network timeout", "artwork": "Quality of new artwork downloads", "rack_fill": "Titles per rack face (next load)",
+	"timeout": "Network timeout", "artwork": "Quality of new artwork downloads", "rack_fill": "Titles per face (30 max on freestanding racks)",
 	"sort": "Title ordering (next load)", "departments": "Departments", "store_music": "Store music", "quality": "Video quality (beta)", "autoplay": "Auto-play next episode",
 	"audio_language": "Preferred audio language", "subtitle_language": "Preferred subtitles", "subtitle_size": "Subtitle size",
 	"subtitle_color": "Subtitle color", "subtitle_position": "Subtitle position"}

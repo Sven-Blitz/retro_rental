@@ -1,4 +1,5 @@
 extends Node3D
+const StorefrontDesign = preload("res://scripts/storefront_design.gd")
 const RetroTheme = preload("res://scripts/retro_theme.gd")
 const DeviceSettings = preload("res://scripts/device_settings.gd")
 const RentalQueue = preload("res://scripts/rental_queue.gd")
@@ -303,6 +304,7 @@ var display_build_value := 0.0
 var display_geometry_ready := false
 var full_store_session := false
 var quest_direct_store := false
+var quest_fixture_detail := "quality"
 var shelf_queue: Array[int] = []
 var page_preloading := false
 var shelf_slot := -1
@@ -678,8 +680,8 @@ func _test_compact_wire_racks() -> void:
 			assert(data["title"] in ["ACTION", "MORE TO EXPLORE", "TV SHOWS"])
 	assert(checked == 23 and face_counts == {"THRILLER": 4, "SET": 4})
 	var batch := full_store.geometry.get_node_or_null("CompactWireRacks") as MultiMeshInstance3D
-	# Each rack draws the same 18 three-bar pockets, 24 rails and 9 supports.
-	var bars_per_rack := 18 * 3 + 24 + 9
+	# Each rack draws the same mesh layout of supports and welded pockets.
+	var bars_per_rack: int = full_store._compact_wire_frame().size()
 	assert(is_instance_valid(batch) and batch.multimesh.instance_count == bars_per_rack * 2)
 	for rack in range(2):
 		for face in range(4):
@@ -747,7 +749,7 @@ func _test_compact_rack_cutoff() -> void:
 func _test_compact_rack_spacing() -> void:
 	# Test sparse displays, even/odd pod sizes, and every aisle at capacity.
 	for count in [0, 1, 2, 3, 4, 7, 23, 24, 25, 120]:
-		var rows := maxi(2, ceili(float(count) / 12))
+		var rows := maxi(2, 1 + ceili(float(count) / 12))
 		var positions: Array[Vector3] = full_store._compact_layout(count, rows)
 		assert(positions.size() == count)
 		for i in range(positions.size()):
@@ -806,7 +808,7 @@ func _test_store_entry_and_layout() -> void:
 	assert(is_instance_valid(marquee) and marquee.position.y > full_store.camera.position.y, "The new marquee must sit above the aisle")
 	assert(full_store.geometry.find_children("RetroLobbyGraphic_*", "MeshInstance3D", true, false).size() == 4, "Lobby graphic missing")
 	assert((full_store.geometry.find_child("Finish_carpet", true, false).mesh.material.albedo_texture as ImageTexture).get_width() == 128)
-	assert(full_store.case_body_mesh.size.is_equal_approx(Vector3(0.91, 1.10, 0.14)), "Remodel changed the DVD case dimensions")
+	assert(full_store.case_body_mesh.size.is_equal_approx(Vector3(0.78, 1.10, 0.16)), "DVD case sleeve proportions regressed")
 	var target: Vector3 = full_store.SETTINGS_DESK + Vector3(0, 2.25, 0)
 	var seat := target + Vector3(-4.0, 1.15, 0)
 	full_store.camera.position = seat
@@ -1034,11 +1036,10 @@ func _test_treats_stand() -> void:
 	var badge := full_store.geometry.get_node_or_null("AshleysTreatsBadge") as Sprite3D
 	var sign_label := full_store.geometry.get_node_or_null("SignFront_ashley's_treats") as Label3D
 	assert(counter != null and badge != null and badge.texture != null, "Lobby concession artwork is missing")
-	assert(sign_label != null and sign_label.text == "Ashley's Treats", "Concession stand lettering changed")
+	assert(sign_label == null and full_store.geometry.get_node_or_null("SignBacking_ashley's_treats") == null and full_store.geometry.get_node_or_null("SignBack_ashley's_treats") == null, "Removed concession sign must not reappear")
 	var treats_backing := full_store.geometry.get_node_or_null("AshleysTreatsSubtitleBacking") as MeshInstance3D
 	var treats_subtitle := full_store.geometry.get_node_or_null("AshleysTreatsSubtitle") as Label3D
 	assert(treats_backing != null and treats_subtitle != null and treats_subtitle.position.z > treats_backing.position.z)
-	assert((sign_label.basis * Vector3.BACK).y < -0.1, "Concession sign must face downward toward customers")
 	var queue_backing := full_store.geometry.get_node_or_null("CheckoutQueueBacking") as MeshInstance3D
 	var checkout_backing := full_store.geometry.get_node_or_null("SignBacking_checkout") as MeshInstance3D
 	assert(queue_backing != null and checkout_backing != null and checkout_backing.position.y > queue_backing.position.y)
@@ -1049,8 +1050,8 @@ func _test_treats_stand() -> void:
 	assert(full_store._blocked(center), "Player can walk through the stand")
 	assert(not full_store._blocked(Vector3(0, 3.4, center.z)), "Concession stand obstructs the entrance aisle")
 	full_store._ensure_route_grid()
-	assert(full_store.route_grid.is_point_solid(Vector2i(roundi(center.x), roundi(center.z))), "Shelf directions ignore the stand footprint")
-	assert(not full_store.route_grid.is_point_solid(Vector2i(0, roundi(center.z))), "Concession stand blocks entrance directions")
+	assert(full_store.route_grid.is_point_solid(Vector2i(roundi(center.x / full_store.ROUTE_CELL), roundi(center.z / full_store.ROUTE_CELL))), "Shelf directions ignore the stand footprint")
+	assert(not full_store.route_grid.is_point_solid(Vector2i(0, roundi(center.z / full_store.ROUTE_CELL))), "Concession stand blocks entrance directions")
 	print("RETRO_RENTAL_TREATS_STAND_OK")
 
 func _test_lobby_displays() -> void:
@@ -1451,6 +1452,9 @@ func _test_touch_selection() -> void:
 	full_store.camera.rotation = original_rotation
 	print("RETRO_RENTAL_DIRECT_TOUCH_OK")
 
+var storefront_geometry: Node3D
+var menu_storefront := ""
+
 func _build_scene() -> void:
 	# Original, lightweight dusk storefront rendered by the engine—not an
 	# unrelated mock-up. The same navy/gold language carries into the store.
@@ -1468,12 +1472,27 @@ func _build_scene() -> void:
 	environment.ambient_light_color = Color("e9e4d7")
 	environment.ambient_light_energy = 0.62
 	camera.environment = environment
+	_rebuild_menu_storefront(str(device_preferences["storefront"]))
+
+func _rebuild_menu_storefront(design: String) -> void:
+	if menu_storefront == design:
+		return
+	var was_visible := true
+	if is_instance_valid(storefront_geometry):
+		was_visible = storefront_geometry.visible
+		remove_child(storefront_geometry)
+		storefront_geometry.queue_free()
+	menu_storefront = design
+	storefront_geometry = Node3D.new()
+	storefront_geometry.name = "StorefrontGeometry"
+	add_child(storefront_geometry)
+	storefront_geometry.visible = was_visible
 	var light := DirectionalLight3D.new()
 	light.rotation_degrees = Vector3(-46, -29, 0)
 	light.light_color = Color("cbdcf5")
 	light.light_energy = 0.82
 	light.shadow_enabled = false
-	add_child(light)
+	storefront_geometry.add_child(light)
 	_box(Vector3(70, 0.2, 40), Vector3(0, -0.15, 0), Color("172335"))
 	_box(Vector3(18.5, 0.2, 5.2), Vector3(4.6, 0, 0.4), Color("b7b0a2"))
 	_box(Vector3(18.5, 0.24, 0.16), Vector3(4.6, 0.03, 3.02), Color("ded4bd"))
@@ -1492,7 +1511,7 @@ func _build_scene() -> void:
 	logo.pixel_size = 1.48 / float(logo.texture.get_height())
 	logo.position = Vector3(4.6, 5.12, -0.70)
 	logo.shaded = false
-	add_child(logo)
+	storefront_geometry.add_child(logo)
 	for center in [-1.3, 10.5]:
 		var x := float(center)
 		_box(Vector3(6.75, 3.55, 0.24), Vector3(x, 1.9, -1.25), Color("172a3c"))
@@ -1520,6 +1539,28 @@ func _build_scene() -> void:
 	for x in [-2.8, 0.6, 4.6, 8.6, 12.0]:
 		_box(Vector3(0.78, 0.045, 0.4), Vector3(float(x), 3.86, -0.45), Color("fff1cf"), true)
 
+	# Distinct silhouettes, not only paint swaps. Keep the same camera and logo.
+	match menu_storefront:
+		"superstore":
+			_box(Vector3(18.8, 0.35, 2.65), Vector3(4.6, 4.02, -0.15), Color("e2d4b9"))
+			_box(Vector3(18.8, 0.14, 0.16), Vector3(4.6, 3.94, 1.20), Color("e7ba66"), true)
+			for x in [-4.3, 13.5]:
+				_box(Vector3(0.42, 4.0, 0.42), Vector3(x, 1.95, 1.0), Color("e0d1ae"))
+			for x in [0.7, 8.5]:
+				_menu_sign("VIDEO", Vector3(x, 5.08, -0.68), 30, 0.012, Color("fff0d4"))
+		"retro neon":
+			for y in [4.32, 5.76, 6.14]:
+				_box(Vector3(18.7, 0.075, 0.16), Vector3(4.6, y, -0.47), Color("ff71b6"), true)
+			for x in [-4.25, 13.45]:
+				_box(Vector3(0.10, 3.7, 0.13), Vector3(x, 1.97, -0.40), Color("8bd3bf"), true)
+			_menu_sign("MOVIE NIGHT", Vector3(10.8, 3.80, -0.60), 31, 0.010, Color("ff9ed4"))
+		"millennium":
+			_box(Vector3(18.6, 0.38, 0.72), Vector3(4.6, 6.18, -0.65), Color("afc4cc"))
+			for x in [-3.5, 0.0, 9.2, 12.7]:
+				_box(Vector3(0.06, 3.45, 0.17), Vector3(x, 1.97, -0.48), Color("afc4cc"))
+			_box(Vector3(5.15, 0.10, 2.0), Vector3(4.6, 3.82, 0.0), Color("8cb1bc"))
+			_menu_sign("MOVIES & MORE", Vector3(10.7, 3.76, -0.56), 27, 0.010, Color("eaf5ff"))
+
 func _menu_sign(caption: String, location: Vector3, font: int, pixels: float, tint: Color) -> void:
 	var sign := Label3D.new()
 	sign.text = caption
@@ -1528,13 +1569,21 @@ func _menu_sign(caption: String, location: Vector3, font: int, pixels: float, ti
 	sign.position = location
 	sign.modulate = tint
 	sign.outline_size = 5
-	add_child(sign)
+	storefront_geometry.add_child(sign)
 
 func _box(size: Vector3, location: Vector3, color: Color, unlit: bool = false) -> void:
 	var instance := MeshInstance3D.new()
 	var mesh := BoxMesh.new()
 	mesh.size = size
 	var material := StandardMaterial3D.new()
+	var architectural_colors := {
+		Color("26354a"): "facade", Color("19385a"): "fascia",
+		Color("e0d1ae"): "facade", Color("3c5265"): "window", Color("4c7181"): "window",
+		Color("101d32"): "band", Color("183148"): "metal", Color("182d43"): "metal",
+		Color("b8aa90"): "panel", Color("b5a17e"): "panel"
+	}
+	if architectural_colors.has(color):
+		color = StorefrontDesign.finish(menu_storefront, architectural_colors[color], color)
 	RetroTheme.paint(material, "albedo_color", color)
 	material.roughness = 0.9
 	if unlit:
@@ -1542,7 +1591,7 @@ func _box(size: Vector3, location: Vector3, color: Color, unlit: bool = false) -
 	mesh.material = material
 	instance.mesh = mesh
 	instance.position = location
-	add_child(instance)
+	storefront_geometry.add_child(instance)
 
 func _build_interface() -> void:
 	var canvas := CanvasLayer.new()
@@ -1625,7 +1674,10 @@ func _apply_device_preferences() -> void:
 	RetroTheme.use_palette(device_preferences["primary_color"], device_preferences["alternate_color"])
 	var tint := RetroTheme.color(Color(0.025, 0.045, 0.08))
 	menu_scrim_gradient.colors = PackedColorArray([tint, Color(tint, 0.94), Color(tint, 0.12), Color(tint, 0.04)])
+	_rebuild_menu_storefront(str(device_preferences["storefront"]))
 	var graphics: String = device_preferences["graphics"]
+	full_store.storefront = str(device_preferences["storefront"])
+	full_store.fixture_detail = quest_fixture_detail if quest_direct_store else graphics
 	get_viewport().scaling_3d_mode = Viewport.SCALING_3D_MODE_BILINEAR
 	get_viewport().scaling_3d_scale = float(DeviceSettings.RENDER_SCALE[graphics])
 	Engine.max_fps = int(device_preferences["fps"])
@@ -1690,10 +1742,13 @@ func _save_settings(values: Dictionary) -> void:
 		settings_panel.show_error("Could not save device settings. Please try again.")
 		return
 	var refresh_layout: bool = device_preferences["departments"] != safe["departments"] and full_store_session and not store_catalog_items.is_empty()
+	var refresh_appearance: bool = device_preferences["storefront"] != safe["storefront"]
 	device_preferences = safe
 	_apply_device_preferences()
 	if refresh_layout:
 		_refresh_store_layout()
+	elif refresh_appearance:
+		_rebuild_visible_store()
 	_close_settings()
 
 func _close_settings() -> void:
@@ -2543,7 +2598,10 @@ func _refresh_store_layout() -> void:
 		return
 	full_sections = sections
 	full_stack.clear()
-	if settings_origin != "full" or not full_store.active:
+	_rebuild_visible_store()
+
+func _rebuild_visible_store() -> void:
+	if full_sections.is_empty() or settings_origin != "full" or not full_store.active:
 		return
 	# Numeric cover keys belong to the old layout. Stop workers before any
 	# slots are remapped, then reuse decoded textures by artwork path.
@@ -3713,9 +3771,8 @@ func _build_store() -> void:
 	store_room.settings_requested.connect(_open_settings)
 
 func _set_original_scene_visible(value: bool) -> void:
-	for child in get_children():
-		if child is MeshInstance3D or child is Label3D or child is Sprite3D or child is DirectionalLight3D:
-			child.visible = value
+	if is_instance_valid(storefront_geometry):
+		storefront_geometry.visible = value
 
 func _open_store() -> void:
 	if page_items.is_empty():
@@ -5107,6 +5164,8 @@ func _test_phase3_features(fixtures: Array) -> void:
 		assert(not target.is_empty(), "Missing destination from catalog")
 		assert(full_store.guide_to(target), "Could not route from entrance to movie " + key)
 		assert(full_store.route_points.size() > 1 and is_instance_valid(full_store.route_marker), "Route missing path or highlighted destination")
+		assert(full_store.route_mesh.mesh.get_surface_count() == 2 and full_store.route_mesh.mesh.get_aabb().position.y > 0.8, "The guide must use raised chevrons")
+		assert(is_instance_valid(full_store.route_goal_marker) and full_store.route_goal_marker.position.y > 1.5, "Floating destination marker missing")
 		for i in range(full_store.route_points.size() - 1):
 			assert(full_store._walkable_segment(full_store.route_points[i], full_store.route_points[i+1]), "Route intersects store fixture")
 		var endpoint: Vector3 = full_store.route_points[-1]
@@ -5157,6 +5216,9 @@ func _test_phase3_features(fixtures: Array) -> void:
 	full_store.route_last_recalculate = -1000
 	full_store._update_guide()
 	assert(Vector2(full_store.route_points[0].x - farthest.x, full_store.route_points[0].z - farthest.z).length() < 0.1, "Route did not recalculate after leaving the trail")
+	var marker: Vector3 = full_store.route_goal_marker.position
+	var endpoint: Vector3 = full_store.route_points[-1]
+	assert(Vector2(marker.x, marker.z).is_equal_approx(Vector2(endpoint.x, endpoint.z)), "Reroute did not move the floating destination")
 	full_store.clear_route()
 	_open_store_station("checkout")
 	assert(plex_screen == "phase3_checkout" and plex_text.text.contains("2 titles"), "Checkout did not display saved queue")

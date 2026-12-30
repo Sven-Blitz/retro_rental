@@ -150,6 +150,7 @@ func _build_stage(connect_plex: bool = true) -> void:
 
 	app = APP.instantiate()
 	app.quest_direct_store = true
+	app.quest_fixture_detail = ["performance", "balanced", "quality", "quality"][graphics_preset]
 	app_view.add_child(app)
 	graphics = Graphics.new()
 	add_child(graphics)
@@ -309,6 +310,8 @@ func _right_button(button: String) -> void:
 			app._close_settings()
 		elif app.plex_panel.visible:
 			app._plex_back()
+		elif immersive and not app.full_store.route_target.is_empty():
+			app.full_store.go_back()
 		elif immersive:
 			manual_panel = true
 			_show_panel()
