@@ -42,7 +42,7 @@ const OPTIONS := {
 	"subtitle_position": ["lower", "raised"]}
 const LABELS := {"storefront": "Storefront design", "store_banner": "Store banner text", "primary_color": "Primary color", "alternate_color": "Alternate color", "graphics": "Graphics preset", "fps": "Frame rate limit", "walk": "Walking speed", "look": "Look sensitivity",
 	"invert_y": "Invert vertical look", "cover_resolution": "Shelf texture resolution (next load)", "distance": "View distance",
-	"shadows": "Rack contact shadows", "lighting": "Store lighting",
+	"shadows": "Fixture contact shadows", "lighting": "Store lighting",
 	"cache_budget_mb": "Artwork cache limit (trim on exit)", "download_workers": "Artwork download maximum",
 	"display_workers": "Store preparation workers", "background_workers": "Background workers", "retries": "Artwork retries",
 	"timeout": "Network timeout", "artwork": "Quality of new artwork downloads", "rack_fill": "Titles per face (30 max on freestanding racks)",
