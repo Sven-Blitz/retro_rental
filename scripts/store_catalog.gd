@@ -1,5 +1,43 @@
 extends RefCounted
-## Organize physical shelves by Plex collections and primary genre.
+## Organize physical shelves by Plex collections and nine movie departments.
+const MOVIE_DEPARTMENTS := ["ACTION", "COMEDY", "ROMANCE", "THRILLER", "DRAMA", "SCIENCE FICTION", "ADVENTURE", "FAMILY", "HORROR"]
+const DIRECT_GENRE_ALIASES := {
+	"SCI-FI": "SCIENCE FICTION", "SCI FI": "SCIENCE FICTION", "SCIFI": "SCIENCE FICTION",
+	"SCIENCE-FICTION": "SCIENCE FICTION"
+}
+const SECONDARY_GENRES := {
+	"KIDS": "FAMILY", "CHILDREN": "FAMILY", "CHILDREN'S": "FAMILY", "ANIMATION": "FAMILY",
+	"ANIMATED": "FAMILY", "FAMILY AND KIDS": "FAMILY", "FAMILY & KIDS": "FAMILY",
+	"FANTASY": "ADVENTURE", "WESTERN": "ADVENTURE", "SWASHBUCKLER": "ADVENTURE",
+	"MYSTERY": "THRILLER", "CRIME": "THRILLER", "SUSPENSE": "THRILLER",
+	"FILM NOIR": "THRILLER", "FILM-NOIR": "THRILLER", "NOIR": "THRILLER", "PSYCHOLOGICAL": "THRILLER",
+	"MARTIAL ARTS": "ACTION", "SUPERHERO": "ACTION", "WAR": "ACTION",
+	"ROMANTIC": "ROMANCE", "ROMANTIC COMEDY": "ROMANCE", "SATIRE": "COMEDY", "PARODY": "COMEDY",
+	"BIOGRAPHY": "DRAMA", "BIOGRAPHICAL": "DRAMA", "HISTORY": "DRAMA", "HISTORICAL": "DRAMA",
+	"DOCUMENTARY": "DRAMA", "SPORT": "DRAMA", "SPORTS": "DRAMA", "MUSICAL": "DRAMA", "MUSIC": "DRAMA"
+}
+
+## Prefer the first supported genre anywhere in the original Plex tag list;
+## only infer a department from secondary genres if none of the nine matches.
+## Keep untagged/unrecognized movies in Drama rather than creating an extra aisle.
+static func movie_department(item: Dictionary) -> String:
+	var fallback := ""
+	var entries = item.get("Genre", [])
+	if not entries is Array:
+		return "DRAMA"
+	for entry in entries:
+		if not entry is Dictionary:
+			continue
+		var raw := str(entry.get("tag", "")).to_upper().replace("|", ";").replace("/", ";").replace(",", ";").replace("\\", ";")
+		for part in raw.split(";", false):
+			var tag := part.strip_edges()
+			tag = str(DIRECT_GENRE_ALIASES.get(tag, tag))
+			if tag in MOVIE_DEPARTMENTS:
+				return tag
+			if fallback.is_empty() and SECONDARY_GENRES.has(tag):
+				fallback = SECONDARY_GENRES[tag]
+	return fallback if not fallback.is_empty() else "DRAMA"
+
 func build(inventory: Array, collections: Array) -> Array:
 	var sections: Array = []
 	var movies: Array = []
@@ -40,20 +78,14 @@ func build(inventory: Array, collections: Array) -> Array:
 	for item in movies:
 		if assigned.has(str(item.get("ratingKey", ""))):
 			continue
-		var name := "OTHER MOVIES"
-		for genre in item.get("Genre", []):
-			if genre is Dictionary:
-				var tag := str(genre.get("tag", "")).strip_edges()
-				if not tag.is_empty():
-					name = tag.to_upper()
-					break
+		var name := movie_department(item)
 		if not genres.has(name):
 			genres[name] = []
 		genres[name].append(item)
 	var genre_names := genres.keys()
 	genre_names.sort()
 	for genre in genre_names:
-		sections.append({"title": genre, "items": genres[genre], "kind": "genre" if genre != "OTHER MOVIES" else "other"})
+		sections.append({"title": genre, "items": genres[genre], "kind": "genre"})
 	if not shows.is_empty():
 		sections.append({"title": "TV SHOWS", "items": shows})
 	for category in ["music", "audiobook"]:
