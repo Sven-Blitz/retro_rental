@@ -139,6 +139,12 @@ func _check() -> void:
 	var front_posters: Array = store.geometry.find_children("MoviePoster_Front_*", "MeshInstance3D", true, false)
 	var side_posters: Array = store.geometry.find_children("MoviePoster_Side_*", "MeshInstance3D", true, false)
 	assert(front_posters.size() == 4 and side_posters.size() == 2)
+	var rear_posters: Array = store.geometry.find_children("MoviePoster_Rear_*", "MeshInstance3D", true, false)
+	assert(rear_posters.size() == 2)
+	for rear_poster in rear_posters:
+		assert(rear_poster.mesh.size == front_posters[0].mesh.size)
+		assert(is_equal_approx(rear_poster.position.y, front_posters[0].position.y))
+		assert(is_equal_approx(absf(rear_poster.position.x), store.RACK_X * 1.5))
 	for side_poster in side_posters:
 		assert(side_poster.mesh.size == front_posters[0].mesh.size)
 		assert(is_equal_approx(side_poster.position.y, front_posters[0].position.y))

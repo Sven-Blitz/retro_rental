@@ -7,6 +7,7 @@ signal cancel_requested
 signal media_libraries_requested
 var media_library_button: Button
 
+const AA_TEST_OPTIONS := [0, 2, 4]
 var draft: Dictionary = {}
 var choices: Dictionary = {}
 var description: Label
@@ -77,6 +78,13 @@ func _ready() -> void:
 				description.add_theme_font_size_override("font_size", 16)
 				description.add_theme_color_override("font_color", RetroTheme.MUTED)
 				rows.add_child(description)
+				_add_choice(rows, "aa_test", "Anti-aliasing (session test)", AA_TEST_OPTIONS)
+				var aa_warning := Label.new()
+				aa_warning.text = "MSAA activates only inside the store, at 100% 3D scale. Start with 2x. Restarting returns to the menu with AA Off."
+				aa_warning.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+				aa_warning.add_theme_font_size_override("font_size", 16)
+				aa_warning.add_theme_color_override("font_color", RetroTheme.MUTED)
+				rows.add_child(aa_warning)
 		if group == "Appearance":
 			_add_color_preview(rows)
 	error_label = Label.new()
@@ -181,10 +189,11 @@ func _add_choice(parent: VBoxContainer, key: String, caption: String, options: A
 	row.add_child(button)
 	choices[key] = button
 
-func open(values: Dictionary) -> void:
+func open(values: Dictionary, aa_samples: int = 0) -> void:
 	banner_editor.hide()
 	panel.show()
 	draft = DeviceSettings.validate(values)
+	draft["aa_test"] = aa_samples if aa_samples in AA_TEST_OPTIONS else 0
 	error_label.hide()
 	_refresh()
 	visible = true
@@ -310,6 +319,7 @@ func _cycle(key: String, options: Array) -> void:
 
 func _reset() -> void:
 	draft = DeviceSettings.DEFAULTS.duplicate()
+	draft["aa_test"] = 0
 	error_label.hide()
 	_refresh()
 
@@ -348,6 +358,8 @@ func _refresh() -> void:
 			continue
 		var value = draft[key]
 		var caption := ("On" if value else "Off") if value is bool else str(value).capitalize()
+		if key == "aa_test":
+			caption = "Off" if value == 0 else "%dx MSAA" % value
 		if key == "departments":
 			caption = "Genres" if value == "genres only" else "Genres & Collections"
 		if key == "store_banner":

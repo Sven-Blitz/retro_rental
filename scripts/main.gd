@@ -21,6 +21,8 @@ var store_overview: CanvasLayer
 var settings_button: Button
 var menu_scrim_gradient: Gradient
 var device_preferences: Dictionary = DeviceSettings.DEFAULTS.duplicate()
+# AA preview is intentionally session-only; never recovered from disk.
+var aa_test_samples := 0
 var settings_path := DeviceSettings.PATH
 var settings_origin := ""
 var store_music: AudioStreamPlayer
@@ -389,6 +391,16 @@ func _ready() -> void:
 		assert(settings_panel.visible and not plex_panel.visible and not full_store.active, "Graphics settings must be accessible before entering the store")
 		_close_settings()
 		assert(_startup_menu_ready())
+		_open_settings()
+		settings_panel.choices["aa_test"].pressed.emit()
+		settings_panel.apply_button.pressed.emit()
+		assert(aa_test_samples == 2 and _startup_menu_ready(), "Selecting AA at the menu must not enable it")
+		_open_settings()
+		assert(settings_panel.draft["aa_test"] == 2)
+		settings_panel._reset()
+		settings_panel.apply_button.pressed.emit()
+		assert(aa_test_samples == 0 and _startup_menu_ready())
+		DirAccess.remove_absolute(settings_path)
 		print("RETRO_RENTAL_MENU_FIRST_OK")
 		var shared_plex_test = preload("res://tests/shared_plex_connection.gd").new()
 		add_child(shared_plex_test)
@@ -921,7 +933,7 @@ func _test_device_settings() -> void:
 	settings_panel._cycle("graphics", DeviceSettings.GRAPHICS)
 	assert(settings_panel.draft["graphics"] == "quality", "Graphics selection did not cycle")
 	settings_panel._reset()
-	assert(settings_panel.draft == DeviceSettings.DEFAULTS, "Reset did not restore defaults")
+	assert(DeviceSettings.validate(settings_panel.draft) == DeviceSettings.DEFAULTS and settings_panel.draft["aa_test"] == 0, "Reset did not restore defaults")
 	# Simulate upgrading over a file written by a beta that exposed 2x/4x MSAA.
 	var legacy := ConfigFile.new()
 	legacy.set_value("device", "msaa", 4)
@@ -930,7 +942,7 @@ func _test_device_settings() -> void:
 	assert(legacy.save(settings_path) == OK, "Could not create legacy settings fixture")
 	var upgraded := DeviceSettings.load_preferences(settings_path)
 	assert(not upgraded.has("msaa") and upgraded["cover_resolution"] == 140 and upgraded["primary_color"] == "forest", "Legacy MSAA should be ignored without losing other settings")
-	assert(not settings_panel.choices.has("msaa"), "Settings still expose the unsafe MSAA switch")
+	assert(not settings_panel.choices.has("msaa") and settings_panel.choices.has("aa_test"), "Only the session-only AA experiment should be exposed")
 	assert(get_viewport().msaa_3d == Viewport.MSAA_DISABLED, "MSAA must remain disabled during startup")
 	var values := {"graphics": "performance", "fps": 30, "walk": 0.65, "look": 1.35, "msaa": 2}
 	_save_settings(values)
@@ -960,6 +972,38 @@ func _test_device_settings() -> void:
 	_open_settings()
 	_save_settings(DeviceSettings.DEFAULTS)
 	assert(device_preferences == DeviceSettings.DEFAULTS and Engine.max_fps == 0 and shadow.visible, "Default settings were not restored")
+	# Exercise the preview through the same settings path a TV remote uses.
+	_open_settings()
+	assert(settings_panel.choices["aa_test"].text.begins_with("Off"))
+	settings_panel.choices["aa_test"].pressed.emit()
+	assert(settings_panel.draft["aa_test"] == 2 and get_viewport().msaa_3d == Viewport.MSAA_DISABLED)
+	settings_panel.draft["graphics"] = "quality"
+	settings_panel.apply_button.pressed.emit()
+	assert(aa_test_samples == 2 and get_viewport().msaa_3d == Viewport.MSAA_2X and get_viewport().scaling_3d_scale == 1.0)
+	_open_settings()
+	settings_panel.choices["aa_test"].pressed.emit()
+	assert(settings_panel.draft["aa_test"] == 4)
+	settings_panel.apply_button.pressed.emit()
+	assert(get_viewport().msaa_3d == Viewport.MSAA_4X and get_viewport().scaling_3d_scale == 1.0)
+	assert(not DeviceSettings.load_preferences(settings_path).has("aa_test") and not DeviceSettings.load_preferences(settings_path).has("msaa"))
+	legacy.clear()
+	assert(legacy.load(settings_path) == OK and not legacy.has_section_key("device", "aa_test"))
+	_open_settings()
+	settings_panel.choices["aa_test"].pressed.emit()
+	_close_settings()
+	assert(get_viewport().msaa_3d == Viewport.MSAA_4X, "Cancel must not change AA")
+	_apply_aa_test("quality")
+	assert(aa_test_samples == 4 and get_viewport().msaa_3d == Viewport.MSAA_DISABLED, "Menu rendering must never use MSAA")
+	_apply_aa_test("quality", true)
+	assert(get_viewport().msaa_3d == Viewport.MSAA_4X)
+	_open_settings()
+	settings_panel.choices["aa_test"].pressed.emit()
+	settings_panel.apply_button.pressed.emit()
+	assert(get_viewport().msaa_3d == Viewport.MSAA_DISABLED and get_viewport().scaling_3d_scale == 1.25)
+	_open_settings()
+	_save_settings(DeviceSettings.DEFAULTS)
+	assert(full_store.geometry.get_child(0) == original_geometry)
+	print("RETRO_RENTAL_AA_PREVIEW_OK")
 	DirAccess.remove_absolute(settings_path)
 	print("RETRO_RENTAL_DEVICE_SETTINGS_OK")
 
@@ -1626,7 +1670,7 @@ func _apply_device_preferences() -> void:
 	menu_scrim_gradient.colors = PackedColorArray([tint, Color(tint, 0.94), Color(tint, 0.12), Color(tint, 0.04)])
 	var graphics: String = device_preferences["graphics"]
 	get_viewport().scaling_3d_mode = Viewport.SCALING_3D_MODE_BILINEAR
-	get_viewport().scaling_3d_scale = float(DeviceSettings.RENDER_SCALE[graphics])
+	_apply_aa_test(graphics, full_store.visible or store_room.visible)
 	Engine.max_fps = int(device_preferences["fps"])
 	full_store.set_banner_text(str(device_preferences["store_banner"]))
 	full_store.set_contact_shadows_enabled(device_preferences["shadows"] == "on" or (device_preferences["shadows"] == "preset" and graphics != "performance"))
@@ -1649,6 +1693,30 @@ func _apply_device_preferences() -> void:
 	if is_instance_valid(diagnostics):
 		_update_diagnostics()
 
+# Keep the MSAA experiment independent of the render scaling path which
+# previously produced stretched frames or crashes on some Android devices.
+func _apply_aa_test(graphics: String, store_rendering: bool = false) -> void:
+	var viewport := get_viewport()
+	var requested := Viewport.MSAA_DISABLED
+	if store_rendering:
+		match aa_test_samples:
+			2: requested = Viewport.MSAA_2X
+			4: requested = Viewport.MSAA_4X
+	var changed := viewport.msaa_3d != requested
+	if changed:
+		# Disable multisampling before resizing or changing sample count.
+		viewport.msaa_3d = Viewport.MSAA_DISABLED
+	viewport.scaling_3d_scale = 1.0 if requested != Viewport.MSAA_DISABLED else float(DeviceSettings.RENDER_SCALE[graphics])
+	if changed:
+		viewport.msaa_3d = requested
+		print("Retro Rental AA test: %s | 3D scale: %.2f | GPU: %s" % [_aa_test_label(), viewport.scaling_3d_scale, RenderingServer.get_video_adapter_name()])
+
+func _aa_test_label() -> String:
+	match get_viewport().msaa_3d:
+		Viewport.MSAA_2X: return "2x MSAA"
+		Viewport.MSAA_4X: return "4x MSAA"
+	return "Off"
+
 func _open_settings() -> void:
 	if settings_panel.visible or plex_panel.visible or not load_phase.is_empty():
 		return
@@ -1663,7 +1731,7 @@ func _open_settings() -> void:
 		settings_origin = "shelf"
 		store_room.pause_room()
 	main_canvas.visible = false
-	settings_panel.open(device_preferences)
+	settings_panel.open(device_preferences, aa_test_samples)
 	settings_panel.set_media_libraries_available(not plex.offline and not plex.server_url.is_empty() and not beta_libraries.is_empty())
 
 func _open_media_libraries_from_settings() -> void:
@@ -1688,6 +1756,8 @@ func _save_settings(values: Dictionary) -> void:
 		return
 	var refresh_layout: bool = device_preferences["departments"] != safe["departments"] and full_store_session and not store_catalog_items.is_empty()
 	device_preferences = safe
+	var requested_aa = values.get("aa_test", aa_test_samples)
+	aa_test_samples = requested_aa if requested_aa is int and requested_aa in [0, 2, 4] else 0
 	_apply_device_preferences()
 	if refresh_layout:
 		_refresh_store_layout()
@@ -1901,6 +1971,7 @@ func _update_diagnostics() -> void:
 		str(device_preferences["graphics"]).capitalize(),
 		roundi(get_viewport().scaling_3d_scale * 100.0),
 		"Display default" if Engine.max_fps == 0 else str(Engine.max_fps)]
+	diagnostics.text += "\nAA test: " + _aa_test_label() + " active | requested: " + ("Off" if aa_test_samples == 0 else "%dx MSAA" % aa_test_samples) + " (session only)"
 	if OS.get_name() == "Android":
 		var bridge = Engine.get_singleton("RetroRentalVault") if Engine.has_singleton("RetroRentalVault") else null
 		diagnostics.text += "\nPlayback bridge: " + _playback_bridge_mode(bridge, "restart").capitalize()
@@ -2122,6 +2193,7 @@ func _close_plex() -> void:
 	shelf_request_id = -1
 	plex.cancel()
 	plex_panel.visible = false
+	_apply_aa_test(str(device_preferences["graphics"]))
 	main_canvas.visible = true
 	_set_original_scene_visible(true)
 	(get_node("Camera3D") as Camera3D).current = true
@@ -2181,6 +2253,7 @@ func _logout() -> void:
 	full_store.set_rental_count(0)
 	plex_panel.visible = false
 	connect_button.text = "Connect Plex"
+	_apply_aa_test(str(device_preferences["graphics"]))
 	main_canvas.show()
 	status.text = "Signed out. Connect Plex to sign in again."
 	connect_button.grab_focus()
@@ -2742,6 +2815,7 @@ func _check_loading_complete() -> void:
 		_open_store_overview()
 
 func _open_store_overview() -> void:
+	_apply_aa_test(str(device_preferences["graphics"]), true)
 	full_store.interaction_enabled = false
 	full_store.overlay.hide()
 	store_overview.open()
@@ -3680,6 +3754,7 @@ func _full_exit() -> void:
 	beta_continue_button.show()
 	beta_manage_button.show()
 	_set_original_scene_visible(true)
+	_apply_aa_test(str(device_preferences["graphics"]))
 	main_canvas.visible = true
 	(get_node("Camera3D") as Camera3D).current = true
 	connect_button.text = "Return to store"
@@ -3714,6 +3789,7 @@ func _open_store() -> void:
 	_set_original_scene_visible(false)
 	get_viewport().gui_release_focus()
 	store_room.show_room(page_items)
+	_apply_aa_test(str(device_preferences["graphics"]), true)
 	_start_shelf_posters()
 
 func _start_page_preload() -> void:
@@ -3788,6 +3864,7 @@ func _hide_store() -> void:
 	plex.cancel_poster()
 	store_room.hide_room()
 	_set_original_scene_visible(true)
+	_apply_aa_test(str(device_preferences["graphics"]))
 	main_canvas.visible = true
 	(get_node("Camera3D") as Camera3D).current = true
 
@@ -4427,6 +4504,7 @@ func _beta_return_menu() -> void:
 	beta_continue_origin = false
 	_clear_plex_list()
 	plex_panel.hide()
+	_apply_aa_test(str(device_preferences["graphics"]))
 	main_canvas.show()
 	connect_button.grab_focus()
 

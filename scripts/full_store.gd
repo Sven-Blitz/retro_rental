@@ -1719,8 +1719,8 @@ func _build_featured_posters(back_z: float) -> void:
 	for side in [-1.0, 1.0]:
 		# Clear of the side lobby graphics and the wall shelving beyond the carpet.
 		_add_wall_poster("Side", Vector3(side * (ROOM_HALF_WIDTH - 0.28), WALL_POSTER_HEIGHT, 15.25), -side * PI * 0.5, WALL_POSTER_SIZE)
-		# Rear posters still sit above the storage shelves.
-		_add_wall_poster("Rear", Vector3(side * 17.0, 7.25, back_z + 0.28), 0.0, Vector2(1.02, 1.30))
+		# Rear posters fill the gaps between the outer wall shelves.
+		_add_wall_poster("Rear", Vector3(side * RACK_X * 1.5, WALL_POSTER_HEIGHT, back_z + 0.28), 0.0, WALL_POSTER_SIZE)
 
 func _poster_identity(item: Dictionary) -> String:
 	# Plex keys are server-local. Treat copies of the same release across
