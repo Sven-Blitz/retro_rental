@@ -690,8 +690,8 @@ func _test_compact_wire_racks() -> void:
 			assert(data["title"] in ["ACTION", "MORE TO EXPLORE", "TV SHOWS"])
 	assert(checked == 23 and face_counts == {"THRILLER": 4, "SET": 4})
 	var batch := full_store.geometry.get_node_or_null("CompactWireRacks") as MultiMeshInstance3D
-	# Each rack draws the same 18 three-bar pockets, 24 rails and 9 supports.
-	var bars_per_rack := 18 * 3 + 24 + 9
+	# Each rack draws the same mesh layout of supports and welded pockets.
+	var bars_per_rack: int = full_store._compact_wire_frame().size()
 	assert(is_instance_valid(batch) and batch.multimesh.instance_count == bars_per_rack * 2)
 	for rack in range(2):
 		for face in range(4):
@@ -818,7 +818,7 @@ func _test_store_entry_and_layout() -> void:
 	assert(is_instance_valid(marquee) and marquee.position.y > full_store.camera.position.y, "The new marquee must sit above the aisle")
 	assert(full_store.geometry.find_children("RetroLobbyGraphic_*", "MeshInstance3D", true, false).size() == 4, "Lobby graphic missing")
 	assert((full_store.geometry.find_child("Finish_carpet", true, false).mesh.material.albedo_texture as ImageTexture).get_width() == 128)
-	assert(full_store.case_body_mesh.size.is_equal_approx(Vector3(0.91, 1.10, 0.14)), "Remodel changed the DVD case dimensions")
+	assert(full_store.case_body_mesh.size.is_equal_approx(Vector3(0.78, 1.10, 0.16)), "DVD case sleeve proportions regressed")
 	var target: Vector3 = full_store.SETTINGS_DESK + Vector3(0, 2.25, 0)
 	var seat := target + Vector3(-4.0, 1.15, 0)
 	full_store.camera.position = seat
@@ -1806,7 +1806,7 @@ func _save_settings(values: Dictionary) -> void:
 		settings_panel.show_error("Could not save device settings. Please try again.")
 		return
 	var refresh_layout: bool = device_preferences["departments"] != safe["departments"] and full_store_session and not store_catalog_items.is_empty()
-	var refresh_appearance: bool = device_preferences["storefront"] != safe["storefront"] or (safe["storefront"] != "neighborhood" and device_preferences["graphics"] != safe["graphics"])
+	var refresh_appearance: bool = device_preferences["storefront"] != safe["storefront"]
 	device_preferences = safe
 	var requested_aa = values.get("aa_test", aa_test_samples)
 	aa_test_samples = requested_aa if requested_aa is int and requested_aa in [0, 2, 4] else 0

@@ -353,11 +353,11 @@ func _refresh() -> void:
 	choices["graphics"].text = str(draft["graphics"]).capitalize() + "  ›"
 	match draft["graphics"]:
 		"performance":
-			description.text = "75% 3D resolution; rack contact shadows off. Simplified fixture detail."
+			description.text = "75% 3D resolution; rack contact shadows off. Open racks with a wider wire grid."
 		"balanced":
-			description.text = "100% 3D resolution and contact shadows. Standard fixture detail."
+			description.text = "100% 3D resolution and contact shadows. Detailed open wire baskets."
 		"quality":
-			description.text = "125% 3D resolution and contact shadows. Sharper edges and finer fixture detail."
+			description.text = "125% 3D resolution and contact shadows. Sharper edges and a finer welded grid."
 	choices["fps"].text = ("Display default" if int(draft["fps"]) == 0 else "%d FPS" % draft["fps"]) + "  ›"
 	choices["walk"].text = _speed_label(float(draft["walk"])) + "  ›"
 	choices["look"].text = _speed_label(float(draft["look"])) + "  ›"

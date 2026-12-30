@@ -58,13 +58,13 @@ Open **Settings → Appearance → Storefront design**, cycle through the design
 
 | Design | Exterior & interior |
 | --- | --- |
-| Neighborhood Video (default) | Original neighborhood storefront, maple shelves, walnut endcaps and patterned plum carpet. |
-| Video Superstore | Broad canopy, cream laminate end panels, blue textured carpet and dark wire basket fronts. |
+| Neighborhood Video (default) | Original neighborhood storefront, maple laminate endcaps, open steel racks and patterned plum carpet. |
+| Video Superstore | Broad canopy, cream laminate end panels, blue textured carpet and dark full-height wire grids and baskets. |
 | Retro Neon | Electric pink and mint lighting strips, purple fascia and violet carpet. |
-| Millennium Video | Silver/blue-green glass-front styling, slate flooring and silver fixtures. |
+| Millennium Video | Silver/blue-green exterior styling, slate flooring and silver wire fixtures. |
 
-The original aisle layout, shelf capacity, duplicate stock, promotional rotation, movie posters, Plex artwork and media selection remain unchanged. The overhead Ashley's Treats sign is removed in every design; the concession counter, striped awning, candy and popcorn remain. Viewing the store while changing a design rebuilds its fixtures with resident artwork reused and restores the previous position when clear; active wayfinding and shelf selection reset during the rebuild.
+The original aisle layout, shelf capacity, duplicate stock, promotional rotation, movie posters, Plex artwork and media selection remain unchanged. All designs now have entirely open welded-wire rack faces with angled backrests, three-dimensional basket floors and retaining lips, slim metal supports and edge-banded end panels. Movie cases fit their sleeve artwork more naturally and lean into the baskets. Wall and promotional displays use real wire geometry as well. Artificial front lobby window panels are removed; the entrance doors remain. The overhead Ashley's Treats sign is removed in every design; the concession counter, striped awning, candy and popcorn remain. Viewing the store while changing a design rebuilds its fixtures with resident artwork reused and restores the previous position when clear; active wayfinding and shelf selection reset during the rebuild.
 
-The non-classic themes use batched wire details and opaque simulated glazing. Performance omits basket cross-struts; Balanced uses standard struts; Quality uses finer struts. The original Android renderer and AA safety behavior are retained.
+Every design uses shared fixture meshes and small spatial instance batches. Performance retains open wire grids and baskets with wider spacing; Balanced and Quality increase density. The rack geometry changes in place when selecting a graphics preset, without remapping shelf stock. The original Android renderer and AA safety behavior are retained.
 
 This branch builds signed test artifacts through Android Actions without publishing to public Releases. It uses the same Android package and release signing certificate as main, so installing a preview may update the production app in place. It does not require uninstalling or deleting Plex data. Test on the target hardware before merging. OpenXR remains an independent branch.

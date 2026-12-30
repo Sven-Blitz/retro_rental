@@ -1,6 +1,7 @@
 extends Node3D
 const BannerSettings = preload("res://scripts/device_settings.gd")
 const RetroTheme = preload("res://scripts/retro_theme.gd")
+const WireRackMesh = preload("res://scripts/wire_rack_mesh.gd")
 const StorefrontDesign = preload("res://scripts/storefront_design.gd")
 const StoreSurfaces = preload("res://scripts/store_surfaces.gd")
 const StoreCatalog = preload("res://scripts/store_catalog.gd")
@@ -46,7 +47,16 @@ var cover_resolution := BannerSettings.shelf_resolution(BannerSettings.AUTO_SHEL
 var rack_fill := 40
 var lighting_multiplier := 1.0
 var storefront := "neighborhood"
-var fixture_detail := "balanced"
+var rack_face_batches: Array[MultiMeshInstance3D] = []
+var fixture_detail := "balanced":
+	set(value):
+		if fixture_detail == value:
+			return
+		fixture_detail = value
+		# Swap the shared mesh without resetting the catalog, player, routes or art.
+		for batch in rack_face_batches:
+			if is_instance_valid(batch):
+				batch.multimesh.mesh = WireRackMesh.face(value)
 
 func _finish(key: String, fallback: Variant) -> Variant:
 	return StorefrontDesign.finish(storefront, key, fallback)
@@ -260,35 +270,43 @@ var compact_centers: Array[Vector3] = []
 func _rack_center(rack: int) -> Vector3:
 	return rack_centers[rack]
 
+# Real open-wire fixture faces. Small spatial batches retain useful culling
+# in large stores; even the lowest preset has functional grid and baskets.
+func _rack_metal() -> StandardMaterial3D:
+	var material := StandardMaterial3D.new()
+	material.albedo_color = _finish("metal", Color("292d32"))
+	material.roughness = 0.58
+	material.metallic = 0.18
+	return material
+
 func _rack_meshes() -> void:
-	for part in range(2):
+	var placements: Array[Transform3D] = []
+	var ordered := rack_centers.duplicate()
+	ordered.sort_custom(func(a: Vector3, b: Vector3): return a.x < b.x if is_equal_approx(a.z, b.z) else a.z < b.z)
+	for center in ordered:
+		for yaw in [0.0, PI]:
+			placements.append(Transform3D(Basis(Vector3.UP, yaw), center))
+	for bay in bays:
+		if bay["wall"] and not bay["compact"]:
+			placements.append(Transform3D(Basis(Vector3.UP, float(bay["yaw"])), bay["origin"]))
+	if placements.is_empty():
+		return
+	var metal := _rack_metal()
+	var mesh := WireRackMesh.face(fixture_detail)
+	for offset in range(0, placements.size(), 12):
 		var multi := MultiMesh.new()
 		multi.transform_format = MultiMesh.TRANSFORM_3D
-		var mesh := BoxMesh.new()
-		mesh.size = Vector3(10.7, 5.1, 0.12) if part == 0 else Vector3(10.8, 0.12, 0.68)
-		mesh.material = StoreSurfaces.material("maple", Vector2(3.8, 2.0) if part == 0 else Vector2(3.8, 0.65), Color.WHITE if part == 0 else Color("fff0d4"))
-		if storefront != "neighborhood":
-			var finish_material := StandardMaterial3D.new()
-			finish_material.albedo_color = _finish("panel" if part == 0 else "metal", Color.WHITE)
-			finish_material.roughness = 0.72
-			mesh.material = finish_material
 		multi.mesh = mesh
-		multi.instance_count = rack_count * (2 if part == 0 else 8)
-		for rack in range(rack_count):
-			var center := _rack_center(rack)
-			for side_index in range(2):
-				var side := 1.0 if side_index == 0 else -1.0
-				if part == 0:
-					var panel_basis := Basis(Vector3.RIGHT, -side * 0.085)
-					multi.set_instance_transform(rack * 2 + side_index, Transform3D(panel_basis, center + Vector3(0, 2.55, side * 0.62)))
-				else:
-					for level in range(4):
-						var y := 0.38 + float(level) * 1.2
-						var z := side * (0.87 + float(3 - level) * 0.09)
-						multi.set_instance_transform(rack * 8 + side_index * 4 + level, Transform3D(Basis.IDENTITY, center + Vector3(0, y, z)))
+		multi.instance_count = mini(12, placements.size() - offset)
+		for i in range(multi.instance_count):
+			multi.set_instance_transform(i, placements[offset + i])
 		var instance := MultiMeshInstance3D.new()
+		instance.name = "OpenWireRackFaces_%d" % (offset / 12)
 		instance.multimesh = multi
+		instance.material_override = metal
+		instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		geometry.add_child(instance)
+		rack_face_batches.append(instance)
 
 func _add_bay(title: String, items: Array, first: bool, compact: bool) -> void:
 	bays.append({"title": title, "items": items, "first": first, "wall": false, "compact": compact})
@@ -508,6 +526,7 @@ func show_catalog(sections: Array, reuse_cover_textures: bool = false, progress 
 	clear_route()
 	route_grid = null
 	bays.clear()
+	highlighted_case = -1
 	interactive_stations.clear()
 	checkout_count_labels.clear()
 	lobby_highlight = null
@@ -515,6 +534,7 @@ func show_catalog(sections: Array, reuse_cover_textures: bool = false, progress 
 	for child in geometry.get_children():
 		geometry.remove_child(child)
 		child.queue_free()
+	rack_face_batches.clear()
 	rack_centers.clear()
 	compact_centers.clear()
 	if progress.is_valid() and not await progress.call(0.02, "Sorting titles"):
@@ -674,28 +694,14 @@ func show_catalog(sections: Array, reuse_cover_textures: bool = false, progress 
 	_add_retail_finishes()
 	_add_architectural_surfaces(back_z, depth)
 	_add_entrance_finish()
-	if storefront != "neighborhood":
-		_add_v2_glazing()
 	_build_featured_posters(back_z)
 	_build_lobby_displays()
 	_add_wayfinding()
-	if rack_count > 0:
-		_rack_meshes()
+	_rack_meshes()
 	if progress.is_valid() and not await progress.call(0.50, "Adding signs and fixtures"):
 		return
 	_add_neighborhood_endcaps()
 	_seed_movie_posters()
-	for wall in range(bays.size()):
-		if not bays[wall]["wall"]:
-			continue
-		var origin: Vector3 = bays[wall]["origin"]
-		var yaw: float = bays[wall]["yaw"]
-		var basis := Basis(Vector3.UP, yaw)
-		for level in range(4):
-			_wall_fixture(Vector3(10.8, 0.12, 0.68), origin + basis * Vector3(0, 0.38 + float(level) * 1.2, 1.05), yaw, _finish("metal", NEIGHBORHOOD_TRIM))
-		_wall_fixture(Vector3(10.8, 5.1, 0.12), origin + basis * Vector3(0, 2.55, 0.45), yaw, _finish("panel", Color("c8c1b1")))
-	if storefront != "neighborhood":
-		_add_v2_shelf_baskets()
 	_build_compact_racks()
 	_add_neighborhood_department_signs()
 	_add_shared_row_signs()
@@ -804,12 +810,18 @@ func _case_position(bay: int, slot: int) -> Vector3:
 	var z := 0.82 + float(row) * 0.09
 	return origin + Basis(Vector3.UP, float(bays[bay]["yaw"])) * Vector3(x, y, z)
 
+func _case_stock_color(item: Dictionary) -> Color:
+	# Stable, generic plastic colors (not claims about media formats).
+	var palette := [Color("25272a"), Color("25272a"), Color("263d78"), Color("39444c"), Color("532e38")]
+	var identity := str(item.get("ratingKey", item.get("title", "")))
+	return palette[posmod(identity.hash(), palette.size())]
+
 func _place_covers(progress := Callable()) -> void:
 	cover_indices.clear()
 	var n := 0
 	for bay in range(bays.size()):
 		var yaw: float = bays[bay]["yaw"]
-		var basis := Basis(Vector3.UP, yaw)
+		var basis := Basis(Vector3.UP, yaw) * Basis(Vector3.RIGHT, 0.0 if bays[bay]["compact"] else WireRackMesh.CASE_LEAN)
 		for slot in range(bays[bay]["items"].size()):
 			if progress.is_valid() and not await progress.call(lerpf(0.81, 0.99, float(n) / cases.size()), "Placing media cases"):
 				return
@@ -819,13 +831,15 @@ func _place_covers(progress := Callable()) -> void:
 			cover_indices[key] = n
 			cases[n].show()
 			cases[n].position = pos
-			cases[n].rotation.y = yaw
+			cases[n].basis = basis
+			cases[n].scale = Vector3.ONE
 			covers[n].show()
 			covers[n].position = pos + basis * Vector3(0, 0, 0.085)
-			covers[n].rotation.y = yaw
+			covers[n].basis = basis
 			var material: StandardMaterial3D = covers[n].material_override
 			var item: Dictionary = bays[bay]["items"][slot]
 			var audio_case := str(item.get("type", "")) == "album"
+			RetroTheme.paint(cases[n].material_override, "albedo_color", _case_stock_color(item))
 			cases[n].mesh = audio_body_mesh if audio_case else case_body_mesh
 			covers[n].mesh = audio_cover_mesh if audio_case else case_cover_mesh
 			var path := str(item.get("thumb", ""))
@@ -1069,7 +1083,9 @@ func _update_info() -> void:
 	var desired := int(cover_indices.get(selected_bay * SLOTS_PER_BAY + selected_slot, -1)) if browsing and not back_selected else -1
 	if highlighted_case != desired:
 		if highlighted_case >= 0 and highlighted_case < cases.size():
-			RetroTheme.paint(cases[highlighted_case].material_override, "albedo_color", Color("263d78"))
+			var old_key := pool_keys[highlighted_case]
+			if old_key >= 0 and old_key / SLOTS_PER_BAY < bays.size() and old_key % SLOTS_PER_BAY < bays[old_key / SLOTS_PER_BAY]["items"].size():
+				RetroTheme.paint(cases[highlighted_case].material_override, "albedo_color", _case_stock_color(bays[old_key / SLOTS_PER_BAY]["items"][old_key % SLOTS_PER_BAY]))
 			cases[highlighted_case].scale = Vector3.ONE
 		highlighted_case = desired
 		if highlighted_case >= 0:
@@ -1134,13 +1150,20 @@ func _touch_target(point: Vector2) -> Dictionary:
 						target = {"item": items[slot], "bay": bay, "slot": slot, "distance": distance}
 						break
 			continue
+		var tilt := Basis(Vector3.RIGHT, WireRackMesh.CASE_LEAN)
+		var normal := tilt.z
+		var denominator := ray.dot(normal)
+		if denominator >= -0.1:
+			continue
 		for row in range(4):
-			var distance := (0.905 + float(row) * 0.09 - origin.z) / ray.z
+			var center_y := 4.55 - float(row) * 1.2
+			var plane_center := Vector3(0.0, center_y, 0.82 + float(row) * 0.09) + normal * 0.085
+			var distance := (plane_center - origin).dot(normal) / denominator
 			if distance <= 0.0 or distance >= nearest:
 				continue
 			var hit := origin + ray * distance
-			var center_y := 4.55 - float(row) * 1.2
-			if absf(hit.x) > 5.5 or absf(hit.y - center_y) > 0.6:
+			var hit_height := (hit - plane_center).dot(tilt.y)
+			if absf(hit.x) > 5.5 or absf(hit_height) > 0.6:
 				continue
 			# A closer shelf surface occludes a more distant case, even
 			# when the tap is between covers or on an unoccupied slot.
@@ -1148,7 +1171,7 @@ func _touch_target(point: Vector2) -> Dictionary:
 			target = {}
 			if bays[bay].has("short_rows"):
 				var rows: Array = bays[bay]["short_rows"]
-				if row < rows.size() and absf(hit.y - center_y) <= 0.55:
+				if row < rows.size() and absf(hit_height) <= 0.55:
 					var group: Dictionary = rows[row]
 					for i in range(int(group["count"])):
 						if absf(hit.x - _short_case_x(i, int(group["count"]))) <= 0.46:
@@ -1158,7 +1181,7 @@ func _touch_target(point: Vector2) -> Dictionary:
 				continue
 			var col := roundi(hit.x / 1.05 + 4.5)
 			var slot := row * 10 + col
-			if col >= 0 and col < 10 and slot < items.size() and absf(hit.x - (float(col) - 4.5) * 1.05) <= 0.46 and absf(hit.y - center_y) <= 0.55:
+			if col >= 0 and col < 10 and slot < items.size() and absf(hit.x - (float(col) - 4.5) * 1.05) <= 0.46 and absf(hit_height) <= 0.55:
 				target = {"item": items[slot], "bay": bay, "slot": slot, "distance": distance}
 	# The promotional shelves have front and rear cases. Compare their
 	# actual intersection distances with rack hits, rather than prioritizing
@@ -1240,9 +1263,9 @@ func go_back() -> void:
 func _ensure_cover_slots(count: int, progress := Callable()) -> void:
 	if case_body_mesh == null:
 		case_body_mesh = BoxMesh.new()
-		case_body_mesh.size = Vector3(0.91, 1.10, 0.14)
+		case_body_mesh.size = Vector3(0.78, 1.10, 0.16)
 		case_cover_mesh = QuadMesh.new()
-		case_cover_mesh.size = Vector2(0.70, 1.05)
+		case_cover_mesh.size = Vector2(0.73, 1.05)
 		audio_body_mesh = BoxMesh.new()
 		audio_body_mesh.size = Vector3(0.91, 0.91, 0.14)
 		audio_cover_mesh = QuadMesh.new()
@@ -1254,6 +1277,7 @@ func _ensure_cover_slots(count: int, progress := Callable()) -> void:
 		body.mesh = case_body_mesh
 		var mat := StandardMaterial3D.new()
 		RetroTheme.paint(mat, "albedo_color", Color("263d78"))
+		mat.roughness = 0.44
 		body.material_override = mat
 		add_child(body)
 		cases.append(body)
@@ -1353,20 +1377,6 @@ func _build_store_finish(back_z: float, depth: float, center_z: float) -> void:
 	_repeat_fixture(Vector3(0.055, 0.045, depth), longbars, Color("aeb5bf"))
 	_repeat_fixture(Vector3(5.0, 0.10, 2.4), housings, Color("a6afbd"))
 	_repeat_fixture(Vector3(4.8, 0.035, 0.045), louvers, Color("c4c8bd"))
-	# Dark shelf trim frames the covers rather than competing with them.
-	var lips: Array[Vector3] = []
-	var bases: Array[Vector3] = []
-	var crowns: Array[Vector3] = []
-	for rack in range(rack_count):
-		var center := _rack_center(rack)
-		bases.append(center + Vector3(0, 0.16, 0))
-		crowns.append(center + Vector3(0, 5.25, 0))
-		for side in [-1.0, 1.0]:
-			for level in range(4):
-				lips.append(center + Vector3(0, 0.38 + float(level) * 1.2, side * (1.22 + float(3 - level) * 0.09)))
-	_repeat_fixture(Vector3(10.8, 0.065, 0.055), lips, Color("5d534c"))
-	_repeat_fixture(Vector3(10.8, 0.30, 2.1), bases, NEIGHBORHOOD_TRIM)
-	_repeat_fixture(Vector3(10.9, 0.20, 1.6), crowns, NEIGHBORHOOD_TRIM)
 	# A single opaque sign board with independent outward-facing text.
 	_double_sided_sign("CHECKOUT", Vector3(19, 4.45, 12), 6.50, 0.92, 48)
 	var queue_backing := _box(Vector3(6.50, 0.49, 0.22), Vector3(19, 3.75, 12), ERA_TEAL)
@@ -1388,50 +1398,6 @@ func _surface_plane(kind: String, size: Vector2, location: Vector3, ceiling: boo
 	instance.rotation.x = PI / 2.0 if ceiling else -PI / 2.0
 	instance.position = location
 	geometry.add_child(instance)
-
-# Open wire baskets and simulated glass keep the original collision/slot map.
-# One batch per finish; performance omits the extra cross-struts entirely.
-func _add_v2_shelf_baskets() -> void:
-	var rails: Array[Transform3D] = []
-	var wires: Array[Transform3D] = []
-	for bay in bays:
-		if bay["compact"]:
-			continue
-		var origin: Vector3 = bay["origin"]
-		var basis := Basis(Vector3.UP, float(bay["yaw"]))
-		for level in range(4):
-			var y := 0.38 + float(level) * 1.2
-			var z := 1.27 if bay["wall"] else 1.25 + float(3 - level) * 0.09
-			var left := origin + basis * Vector3(-5.30, y + 0.13, z)
-			var right := origin + basis * Vector3(5.30, y + 0.13, z)
-			_wire_bar(rails, left, right, 0.055)
-			if fixture_detail == "performance":
-				continue
-			var divisions := 20 if fixture_detail == "quality" else 10
-			for i in range(divisions + 1):
-				var x := lerpf(-5.3, 5.3, float(i) / divisions)
-				_wire_bar(wires, origin + basis * Vector3(x, y + 0.02, z - 0.30),
-					origin + basis * Vector3(x, y + 0.13, z), 0.035)
-	_neighborhood_plate("V2ShelfBasketRails", rails, _finish("metal", NEIGHBORHOOD_TRIM))
-	_neighborhood_plate("V2ShelfBasketWires", wires, _finish("metal", NEIGHBORHOOD_TRIM))
-
-func _add_v2_glazing() -> void:
-	var frames: Array[Vector3] = []
-	for x in [-38.0, -22.0, -12.0, 12.0, 22.0, 38.0]:
-		var center := Vector3(x, 2.45, FRONT_Z - 0.17)
-		var window := _box(Vector3(5.9, 3.45, 0.08), center, _finish("glazing", Color("708e9b")), true)
-		window.name = "V2Glazing_%d" % int(x)
-		for offset in [-2.95, 0.0, 2.95]:
-			frames.append(center + Vector3(offset, 0, -0.055))
-		_box(Vector3(6.0, 0.10, 0.11), center + Vector3(0, -1.73, -0.06), _finish("metal", NEIGHBORHOOD_TRIM))
-		# Opaque reflection strips avoid transparency sorting and extra lights.
-		_box(Vector3(0.13, 2.65, 0.025), center + Vector3(-1.35, 0.12, -0.055), Color("a7bec9"), true)
-	_repeat_fixture(Vector3(0.10, 3.55, 0.15), frames, _finish("metal", NEIGHBORHOOD_TRIM))
-	var header := _box(Vector3(80, 0.13, 0.15), Vector3(0, 5.22, FRONT_Z - 0.18), _finish("accent", RetroTheme.GOLD), true)
-	header.name = "V2EntranceLightStrip"
-	if storefront == "retro neon":
-		_box(Vector3(80, 0.08, 0.16), Vector3(0, 5.49, FRONT_Z - 0.19), ERA_MINT, true)
-	_store_sign("OPEN", Vector3(5.9, 4.9, FRONT_Z - 0.31), PI, 30)
 
 func _add_lobby_details() -> void:
 	# Framed entrance glazing and branded door headers.
@@ -1497,22 +1463,6 @@ func _add_store_lighting() -> void:
 	geometry.add_child(fill)
 
 func _add_shelf_details() -> void:
-	var uprights: Array[Vector3] = []
-	var rails: Array[Vector3] = []
-	var panels: Array[Vector3] = []
-	for rack in range(rack_count):
-		var center: Vector3 = _rack_center(rack)
-		for side in [-1.0, 1.0]:
-			var facing: float = float(side)
-			for x in [-5.3, 5.3]:
-				uprights.append(center + Vector3(float(x), 2.65, facing * 1.0))
-			for level in range(4):
-				var y: float = 0.47 + float(level) * 1.2
-				rails.append(center + Vector3(0, y, facing * (1.24 + float(3 - level) * 0.09)))
-			panels.append(center + Vector3(0, 5.23, facing * 0.86))
-	_repeat_fixture(Vector3(0.12, 4.95, 0.13), uprights, Color("30343b"))
-	_repeat_fixture(Vector3(10.5, 0.10, 0.075), rails, NEIGHBORHOOD_TRIM)
-	_repeat_fixture(Vector3(10.5, 0.09, 0.08), panels, Color("efbd56"))
 	# A retro CRT display and keyboard on the existing checkout counter.
 	_box(Vector3(0.92, 0.76, 0.64), Vector3(20.2, 2.54, 12.0), Color("bcb6a7"))
 	_box(Vector3(0.72, 0.54, 0.035), Vector3(20.2, 2.56, 12.34), Color("142541"), true)
@@ -1554,6 +1504,12 @@ func _compact_wire_frame() -> Array[Transform3D]:
 					var front := basis * Vector3(edge, bottom + 0.15, 1.27)
 					_wire_bar(bars, basis * Vector3(edge, bottom, 0.92), front, thickness)
 				_wire_bar(bars, basis * Vector3(x - 0.48, bottom + 0.15, 1.27), basis * Vector3(x + 0.48, bottom + 0.15, 1.27), thickness)
+				for cross in [-0.24, 0.0, 0.24]:
+					var xx := x + float(cross)
+					_wire_bar(bars, basis * Vector3(xx, bottom, 0.92), basis * Vector3(xx, bottom, 1.27), 0.038)
+					_wire_bar(bars, basis * Vector3(xx, bottom, 0.92), basis * Vector3(xx, bottom + 0.59, 0.96), 0.038)
+					_wire_bar(bars, basis * Vector3(xx, bottom, 1.27), basis * Vector3(xx, bottom + 0.15, 1.27), 0.038)
+
 	return bars
 
 func _build_compact_racks() -> void:
@@ -1644,25 +1600,31 @@ func _neighborhood_plate(id: String, placements: Array[Transform3D], color: Colo
 func _add_neighborhood_endcaps() -> void:
 	if rack_centers.is_empty():
 		return
-	var posts: Array[Transform3D] = []
+	var panels: Array[Transform3D] = []
 	var veneer: Array[Transform3D] = []
+	var edge_bands: Array[Transform3D] = []
 	var frames: Array[Transform3D] = []
-	for i in range(rack_centers.size()):
+	for center in rack_centers:
 		for side in [-1.0, 1.0]:
-			var end := rack_centers[i] + Vector3(float(side) * 5.48, 2.46, 0)
+			var end: Vector3 = center + Vector3(float(side) * 5.49, 2.58, 0)
 			var yaw := float(side) * PI * 0.5
 			var basis := Basis(Vector3.UP, yaw)
 			var outward := basis.z
-			posts.append(Transform3D(basis.scaled_local(Vector3(2.32, 4.84, 0.26)), end))
-			veneer.append(Transform3D(basis.scaled_local(Vector3(2.10, 4.58, 0.025)), end + outward * 0.14))
-			var poster_center := end + outward * 0.18 + Vector3.DOWN * 0.12
-			frames.append(Transform3D(basis.scaled_local(Vector3(1.86, 2.72, 0.065)), poster_center))
-			_add_movie_poster("Endcap", poster_center + outward * 0.042, yaw, Vector2(1.68, 2.52))
-	_neighborhood_plate("NeighborhoodEndcaps", posts, _finish("panel", NEIGHBORHOOD_TRIM))
-	if storefront == "neighborhood":
-		_neighborhood_batch("NeighborhoodWalnutVeneer", BoxMesh.new(), StoreSurfaces.material("walnut", Vector2.ONE), veneer)
+			panels.append(Transform3D(basis.scaled_local(Vector3(2.83, 5.02, 0.14)), end))
+			veneer.append(Transform3D(basis.scaled_local(Vector3(2.76, 4.95, 0.012)), end + outward * 0.078))
+			for edge in [-1.0, 1.0]:
+				edge_bands.append(Transform3D(basis.scaled_local(Vector3(0.048, 5.02, 0.155)), end + basis.x * float(edge) * 1.39))
+				edge_bands.append(Transform3D(basis.scaled_local(Vector3(2.83, 0.045, 0.155)), end + Vector3.UP * float(edge) * 2.49))
+			var poster_center := end + outward * 0.096 + Vector3.DOWN * 0.12
+			frames.append(Transform3D(basis.scaled_local(Vector3(1.90, 2.76, 0.044)), poster_center))
+			_add_movie_poster("Endcap", poster_center + outward * 0.030, yaw, Vector2(1.78, 2.62))
+	_neighborhood_plate("NeighborhoodEndcaps", panels, _finish("panel", Color("cbb899")))
+	if storefront == "neighborhood" or storefront == "superstore":
+		var tint := Color.WHITE if storefront == "neighborhood" else Color("fff5e0")
+		_neighborhood_batch("WireRackLaminate", BoxMesh.new(), StoreSurfaces.material("maple", Vector2(1.0, 1.7), tint), veneer)
 	else:
-		_neighborhood_plate("V2EndcapLaminate", veneer, _finish("panel", Color.WHITE))
+		_neighborhood_plate("WireRackLaminate", veneer, _finish("panel", Color.WHITE))
+	_neighborhood_plate("WireRackEdgeBanding", edge_bands, _finish("metal", Color("343437")))
 	_neighborhood_plate("NeighborhoodEndcapFrames", frames, NEIGHBORHOOD_TRIM)
 
 func _add_neighborhood_department_signs() -> void:
@@ -1675,10 +1637,10 @@ func _add_neighborhood_department_signs() -> void:
 		var yaw: float = bay["yaw"]
 		var basis := Basis(Vector3.UP, yaw)
 		var caption: String = str(bay["title"])
-		var height := 6.0 if bay["wall"] else 5.68
+		var height := 5.62 if bay["wall"] else 5.53
 		var width := clampf(float(caption.length()) * 0.33 + 1.35, 4.5, 9.8)
-		trims.append(Transform3D(basis.scaled_local(Vector3(width + 0.15, 0.80, 0.16)), origin + basis * Vector3(0, height, 0.78)))
-		boards.append(Transform3D(basis.scaled_local(Vector3(width, 0.66, 0.05)), origin + basis * Vector3(0, height, 0.885)))
+		trims.append(Transform3D(basis.scaled_local(Vector3(width + 0.12, 0.64, 0.12)), origin + basis * Vector3(0, height, 0.78)))
+		boards.append(Transform3D(basis.scaled_local(Vector3(width, 0.54, 0.05)), origin + basis * Vector3(0, height, 0.885)))
 		var font := clampi(int(870.0 / maxf(1.0, float(caption.length()))), 12, 44)
 		var label := _store_sign(caption, origin + basis * Vector3(0, height, 0.93), yaw, font, 4)
 		label.name = "NeighborhoodDepartmentSign"
@@ -1722,19 +1684,7 @@ func _wall_fixture(size: Vector3, location: Vector3, yaw: float, color: Color) -
 	instance.rotation.y = yaw
 	geometry.add_child(instance)
 
-# Low-cost retail detailing, with shared geometry for repeated fixtures.
 func _add_retail_finishes() -> void:
-	var feet: Array[Vector3] = []
-	var end_trim: Array[Vector3] = []
-	for rack in range(rack_count):
-		var center: Vector3 = _rack_center(rack)
-		for x in [-5.1, 5.1]:
-			for z in [-0.85, 0.85]:
-				feet.append(center + Vector3(float(x), 0.07, float(z)))
-		for x in [-5.61, 5.61]:
-			end_trim.append(center + Vector3(float(x), 2.5, 0))
-	_repeat_fixture(Vector3(0.38, 0.14, 0.38), feet, Color("30343b"))
-	_repeat_fixture(Vector3(0.045, 4.5, 0.12), end_trim, ERA_ROSE)
 	# Branded checkout lane and entrance welcome mat.
 	_box(Vector3(5.8, 0.025, 2.5), Vector3(0, 0.035, 16.5), Color("142541"))
 	_box(Vector3(5.8, 0.028, 0.08), Vector3(0, 0.04, 15.3), Color("efbd56"))
@@ -2090,26 +2040,27 @@ func _build_display_cases(x: float, entries: Array, department: String) -> void:
 	var base := _box(Vector3(DISPLAY_WIDTH, 0.72, DISPLAY_DEPTH), stem + Vector3(0, 0.36, 0), _era_sign_color(department))
 	base.name = "DisplayBase_" + department.to_lower().replace(" ", "_")
 	_box(Vector3(DISPLAY_WIDTH, 0.10, DISPLAY_DEPTH), stem + Vector3(0, 0.77, 0), RetroTheme.GOLD)
-	_box(Vector3(DISPLAY_WIDTH - 0.18, 3.10, 0.22), stem + Vector3(0, 2.35, 0), Color("142541"))
-	_box(Vector3(DISPLAY_WIDTH, 0.16, DISPLAY_DEPTH - 0.08), stem + Vector3(0, 2.52, 0), Color("244a80"))
-	_box(Vector3(DISPLAY_WIDTH, 0.12, DISPLAY_DEPTH - 0.08), stem + Vector3(0, 3.92, 0), Color("244a80"))
-	for offset in [-3.26, 3.26]:
-		_box(Vector3(0.14, 3.11, DISPLAY_DEPTH - 0.14), stem + Vector3(float(offset), 2.35, 0), Color("244a80"))
-		_box(Vector3(0.12, 0.23, 0.18), stem + Vector3(float(offset), 4.08, 0), Color("244a80"))
+	for yaw in [0.0, PI]:
+		var frame := MeshInstance3D.new()
+		frame.name = "PromotionalWireRack_%d_%d" % [int(x), roundi(yaw)]
+		frame.mesh = WireRackMesh.promotional()
+		frame.material_override = _rack_metal()
+		frame.position = stem
+		frame.rotation.y = yaw
+		frame.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		geometry.add_child(frame)
 	_double_sided_sign(department, stem + Vector3(0, 4.62, 0), DISPLAY_WIDTH - 0.10, 0.96, 42, "RECENTLY ADDED" if department == "NEW RELEASES" else "")
 	var front_count := mini(DISPLAY_SIDE_TITLES, (entries.size() + 1) / 2)
 	var back_count := entries.size() - front_count
 	for side in [1.0, -1.0]:
 		var facing := float(side)
-		_box(Vector3(DISPLAY_WIDTH, 0.075, 0.10), stem + Vector3(0, 2.61, facing * (DISPLAY_DEPTH * 0.5 - 0.05)), RetroTheme.GOLD)
-		_box(Vector3(DISPLAY_WIDTH, 0.055, 0.10), stem + Vector3(0, 3.83, facing * (DISPLAY_DEPTH * 0.5 - 0.05)), Color("fff1cf"), true)
 		var count := front_count if side > 0 else back_count
 		var offset := 0 if side > 0 else front_count
 		var yaw := 0.0 if side > 0 else PI
 		for i in range(count):
 			var entry: Dictionary = entries[offset + i]
 			var location := stem + Vector3(facing * (float(i) - float(count - 1) * 0.5) * 1.23, 3.22, facing * DISPLAY_CASE_Z)
-			_box(Vector3(1.06, 1.22, 0.18), location, Color("142541"))
+			_box(Vector3(0.91, 1.22, 0.18), location, _case_stock_color(entry["item"]))
 			var quad := QuadMesh.new()
 			quad.size = Vector2(0.85, 1.12)
 			var material := StandardMaterial3D.new()
