@@ -96,7 +96,7 @@ func _ready() -> void:
 	footer.add_child(spacer)
 	cancel_button = _button("Cancel", func(): cancel_requested.emit())
 	footer.add_child(cancel_button)
-	apply_button = _button("Save & return", func(): apply_requested.emit(draft.duplicate()), true)
+	apply_button = _button("Save & return", func(): apply_requested.emit(draft.duplicate()))
 	footer.add_child(apply_button)
 	# Explicit vertical navigation for TV remotes, with horizontal movement in footer.
 	var ordered: Array[Button] = []
@@ -149,14 +149,20 @@ func _add_color_preview(parent: VBoxContainer) -> void:
 	preview_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	chip.add_child(preview_label)
 
-func _button(caption: String, action: Callable, primary: bool = false) -> Button:
+func _button(caption: String, action: Callable) -> Button:
 	var button := Button.new()
 	button.text = caption
 	button.custom_minimum_size.y = 48
 	button.add_theme_font_size_override("font_size", 21)
-	RetroTheme.button(button, primary)
+	RetroTheme.button(button)
+	var update_style := _style_button_focus.bind(button)
+	button.focus_entered.connect(update_style)
+	button.focus_exited.connect(update_style)
 	button.pressed.connect(action)
 	return button
+
+func _style_button_focus(button: Button) -> void:
+	RetroTheme.button(button, button.has_focus() and not button.disabled)
 
 func _add_choice(parent: VBoxContainer, key: String, caption: String, options: Array) -> void:
 	var row := HBoxContainer.new()
@@ -225,7 +231,7 @@ func _build_banner_editor(center: CenterContainer) -> void:
 		_button("Delete", _delete_banner_character),
 		_button("Use default", _use_default_banner),
 		_button("Cancel", func(): close_banner_editor()),
-		_button("Done", _finish_banner_editor, true),
+		_button("Done", _finish_banner_editor),
 	]
 	for control in action_buttons:
 		control.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -363,3 +369,4 @@ func _refresh() -> void:
 
 func set_media_libraries_available(available: bool) -> void:
 	media_library_button.disabled = not available
+	_style_button_focus(media_library_button)

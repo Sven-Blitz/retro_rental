@@ -3,6 +3,7 @@ extends SceneTree
 const FullStore = preload("res://scripts/full_store.gd")
 const DeviceSettings = preload("res://scripts/device_settings.gd")
 const SettingsPanel = preload("res://scripts/settings_panel.gd")
+const RetroTheme = preload("res://scripts/retro_theme.gd")
 
 func _initialize() -> void:
 	call_deferred("_check")
@@ -37,6 +38,12 @@ func _check_sign_rasterization() -> void:
 		var color: Color = samples[name][1]
 		assert(image.get_pixelv(point).is_equal_approx(color), "Lobby lettering leaks into the margin: " + name)
 
+func _assert_settings_focus(settings: Node) -> void:
+	for child in settings.find_children("*", "Button", true, false):
+		var button := child as Button
+		var style := button.get_theme_stylebox("normal") as StyleBoxFlat
+		assert(style.bg_color == RetroTheme.color(RetroTheme.GOLD if button.has_focus() and not button.disabled else RetroTheme.PANEL), "Settings button has incorrect focus color: " + button.text)
+
 func _check() -> void:
 	_check_sign_rasterization()
 	var settings_path := "user://test_neighborhood_preferences.cfg"
@@ -68,6 +75,20 @@ func _check() -> void:
 	assert(settings.choices["cover_resolution"].text.begins_with("Device default (%d px)" % DeviceSettings.shelf_resolution(resolution)))
 	settings.choices["departments"].pressed.emit()
 	assert(settings.choices["departments"].text.begins_with("Genres & Collections  "))
+	# All settings and banner keyboard buttons follow actual input focus.
+	for focused in [settings.choices["primary_color"], settings.choices["subtitle_position"], settings.apply_button, settings.cancel_button, settings.reset_button, settings.media_library_button]:
+		focused.grab_focus()
+		_assert_settings_focus(settings)
+	settings.set_media_libraries_available(false)
+	settings.cancel_button.grab_focus()
+	_assert_settings_focus(settings)
+	settings.choices["store_banner"].pressed.emit()
+	_assert_settings_focus(settings)
+	settings.banner_keys[1].grab_focus()
+	_assert_settings_focus(settings)
+	settings.close_banner_editor()
+	_assert_settings_focus(settings)
+	print("RETRO_RENTAL_SETTINGS_FOCUS_OK")
 	settings.queue_free()
 	DirAccess.remove_absolute(settings_path)
 	var store = FullStore.new()
