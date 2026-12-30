@@ -50,3 +50,21 @@ For updates, install the new APK **over** the existing Retro Rental installation
 ## Feedback
 
 [Report a problem or suggest a feature](https://github.com/Sven-Blitz/retro_rental/issues). For a problem, include your device model, the Retro Rental version, and what you were doing when it happened.
+
+
+### Store Design 2.0 preview
+
+Open **Settings → Appearance → Storefront design**, cycle through the designs, then select **Save & return**. The choice is device-local, and works independently of the existing primary/alternate color settings.
+
+| Design | Exterior & interior |
+| --- | --- |
+| Neighborhood Video (default) | Original neighborhood storefront, maple shelves, walnut endcaps and patterned plum carpet. |
+| Video Superstore | Broad canopy, cream laminate end panels, blue textured carpet and dark wire basket fronts. |
+| Retro Neon | Electric pink and mint lighting strips, purple fascia and violet carpet. |
+| Millennium Video | Silver/blue-green glass-front styling, slate flooring and silver fixtures. |
+
+The original aisle layout, shelf capacity, duplicate stock, promotional rotation, movie posters, Plex artwork and media selection remain unchanged. The overhead Ashley's Treats sign is removed in every design; the concession counter, striped awning, candy and popcorn remain. Viewing the store while changing a design rebuilds its fixtures with resident artwork reused and restores the previous position when clear; active wayfinding and shelf selection reset during the rebuild.
+
+The non-classic themes use batched wire details and opaque simulated glazing. Performance omits basket cross-struts; Balanced uses standard struts; Quality uses finer struts. The original Android renderer and AA safety behavior are retained.
+
+This branch builds signed test artifacts through Android Actions without publishing to public Releases. It uses the same Android package and release signing certificate as main, so installing a preview may update the production app in place. It does not require uninstalling or deleting Plex data. Test on the target hardware before merging. OpenXR remains an independent branch.

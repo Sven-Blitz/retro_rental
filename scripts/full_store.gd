@@ -1,6 +1,7 @@
 extends Node3D
 const BannerSettings = preload("res://scripts/device_settings.gd")
 const RetroTheme = preload("res://scripts/retro_theme.gd")
+const StorefrontDesign = preload("res://scripts/storefront_design.gd")
 const StoreSurfaces = preload("res://scripts/store_surfaces.gd")
 const StoreCatalog = preload("res://scripts/store_catalog.gd")
 const ERA_TEAL := Color("23696a")
@@ -44,6 +45,12 @@ const COMPACT_AISLE_OFFSET := 5.75
 var cover_resolution := BannerSettings.shelf_resolution(BannerSettings.AUTO_SHELF_RESOLUTION)
 var rack_fill := 40
 var lighting_multiplier := 1.0
+var storefront := "neighborhood"
+var fixture_detail := "balanced"
+
+func _finish(key: String, fallback: Variant) -> Variant:
+	return StorefrontDesign.finish(storefront, key, fallback)
+
 const WALK_STEP := 0.7
 const WALK_SPEED := 6.0
 const TURN_STEP := 15.0
@@ -260,6 +267,11 @@ func _rack_meshes() -> void:
 		var mesh := BoxMesh.new()
 		mesh.size = Vector3(10.7, 5.1, 0.12) if part == 0 else Vector3(10.8, 0.12, 0.68)
 		mesh.material = StoreSurfaces.material("maple", Vector2(3.8, 2.0) if part == 0 else Vector2(3.8, 0.65), Color.WHITE if part == 0 else Color("fff0d4"))
+		if storefront != "neighborhood":
+			var finish_material := StandardMaterial3D.new()
+			finish_material.albedo_color = _finish("panel" if part == 0 else "metal", Color.WHITE)
+			finish_material.roughness = 0.72
+			mesh.material = finish_material
 		multi.mesh = mesh
 		multi.instance_count = rack_count * (2 if part == 0 else 8)
 		for rack in range(rack_count):
@@ -617,19 +629,19 @@ func show_catalog(sections: Array, reuse_cover_textures: bool = false, progress 
 	# A distinct vinyl entry lobby gives way to the carpeted browsing aisles.
 	_surface_plane("vinyl", Vector2(ROOM_HALF_WIDTH * 2.0 - 0.2, LOBBY_TILE_DEPTH), Vector3(0, 0.003, FRONT_Z - LOBBY_TILE_DEPTH * 0.5), false, Vector2(ROOM_HALF_WIDTH / 2.0, 3.0))
 	_box(Vector3(ROOM_HALF_WIDTH * 2.0 - 0.5, 0.014, 0.12), Vector3(0, 0.014, LOBBY_TILE_EDGE_Z), Color("c8a461"))
-	_box(Vector3(ROOM_HALF_WIDTH * 2.0, 8.2, 0.2), Vector3(0, 4.1, back_z), Color("eee4d1"))
-	_box(Vector3(0.2, 8.2, depth), Vector3(-ROOM_HALF_WIDTH, 4.1, center_z), Color("e1e6ee"))
-	_box(Vector3(0.2, 8.2, depth), Vector3(ROOM_HALF_WIDTH, 4.1, center_z), Color("e1e6ee"))
+	_box(Vector3(ROOM_HALF_WIDTH * 2.0, 8.2, 0.2), Vector3(0, 4.1, back_z), _finish("wall", Color("eee4d1")))
+	_box(Vector3(0.2, 8.2, depth), Vector3(-ROOM_HALF_WIDTH, 4.1, center_z), _finish("wall", Color("e1e6ee")))
+	_box(Vector3(0.2, 8.2, depth), Vector3(ROOM_HALF_WIDTH, 4.1, center_z), _finish("wall", Color("e1e6ee")))
 	_surface_plane("ceiling", Vector2(ROOM_HALF_WIDTH * 2.0, depth), Vector3(0, 8.12, center_z), true, Vector2(ROOM_HALF_WIDTH / 2.0, depth / 4.0))
 	_add_neighborhood_wall_finish(back_z, depth, center_z)
 	var light_panels: Array[Vector3] = []
 	for row in range(rack_rows + 1):
 		for x in [-32.0, -16.0, 0.0, 16.0, 32.0]:
 			light_panels.append(Vector3(x, 8.065, 5.0 - float(row) * RACK_Z))
-	_repeat_fixture(Vector3(4.8, 0.06, 2.2), light_panels, Color("fff5dc"), true)
+	_repeat_fixture(Vector3(4.8, 0.06, 2.2), light_panels, _finish("fixture", Color("fff5dc")), true)
 	# A simple checkout counter near the entrance.
-	_box(Vector3(6.5, 2.0, 2.2), Vector3(19.0, 1.0, 12.0), Color("edf1f7"))
-	_box(Vector3(6.7, 0.18, 2.4), Vector3(19.0, 2.05, 12.0), ERA_TEAL)
+	_box(Vector3(6.5, 2.0, 2.2), Vector3(19.0, 1.0, 12.0), _finish("panel", Color("edf1f7")))
+	_box(Vector3(6.7, 0.18, 2.4), Vector3(19.0, 2.05, 12.0), _finish("band", ERA_TEAL))
 	_box(Vector3(6.5, 0.48, 0.12), Vector3(19.0, 1.3, 10.85), ERA_BURGUNDY)
 	# Front lobby, entrance portal, checkout and promotional display.
 	_box(Vector3(40, 0.18, 0.25), Vector3(-24, 4.5, FRONT_Z), Color("193b89"))
@@ -642,7 +654,7 @@ func show_catalog(sections: Array, reuse_cover_textures: bool = false, progress 
 	# Plum runner and vintage checkout fixtures.
 	for side in [-1.0, 1.0]:
 		_box(Vector3(0.22, 0.3, depth), Vector3(side * (ROOM_HALF_WIDTH - 0.12), 0.15, center_z), Color("142541"))
-	_box(Vector3(7.0, 0.015, 12.0), Vector3(0, 0.012, 10), ERA_PLUM)
+	_box(Vector3(7.0, 0.015, 12.0), Vector3(0, 0.012, 10), _finish("band", ERA_PLUM))
 	_box(Vector3(0.10, 0.018, 12.0), Vector3(-3.5, 0.016, 10), ERA_MINT)
 	_box(Vector3(0.10, 0.018, 12.0), Vector3(3.5, 0.016, 10), ERA_ROSE)
 	_box(Vector3(6.5, 0.12, 0.14), Vector3(19, 1.62, 10.83), Color("efbd56"))
@@ -662,6 +674,8 @@ func show_catalog(sections: Array, reuse_cover_textures: bool = false, progress 
 	_add_retail_finishes()
 	_add_architectural_surfaces(back_z, depth)
 	_add_entrance_finish()
+	if storefront != "neighborhood":
+		_add_v2_glazing()
 	_build_featured_posters(back_z)
 	_build_lobby_displays()
 	_add_wayfinding()
@@ -678,8 +692,10 @@ func show_catalog(sections: Array, reuse_cover_textures: bool = false, progress 
 		var yaw: float = bays[wall]["yaw"]
 		var basis := Basis(Vector3.UP, yaw)
 		for level in range(4):
-			_wall_fixture(Vector3(10.8, 0.12, 0.68), origin + basis * Vector3(0, 0.38 + float(level) * 1.2, 1.05), yaw, NEIGHBORHOOD_TRIM)
-		_wall_fixture(Vector3(10.8, 5.1, 0.12), origin + basis * Vector3(0, 2.55, 0.45), yaw, Color("c8c1b1"))
+			_wall_fixture(Vector3(10.8, 0.12, 0.68), origin + basis * Vector3(0, 0.38 + float(level) * 1.2, 1.05), yaw, _finish("metal", NEIGHBORHOOD_TRIM))
+		_wall_fixture(Vector3(10.8, 5.1, 0.12), origin + basis * Vector3(0, 2.55, 0.45), yaw, _finish("panel", Color("c8c1b1")))
+	if storefront != "neighborhood":
+		_add_v2_shelf_baskets()
 	_build_compact_racks()
 	_add_neighborhood_department_signs()
 	_add_shared_row_signs()
@@ -1360,7 +1376,7 @@ func _build_store_finish(back_z: float, depth: float, center_z: float) -> void:
 
 # Quad UVs map one continuous tiling across the floor or ceiling.
 func _surface_floor(size: Vector3, location: Vector3) -> void:
-	_surface_plane("carpet", Vector2(size.x, size.z), location + Vector3(0, size.y * 0.5, 0), false, Vector2(size.x / 4.0, size.z / 4.0))
+	_surface_plane(_finish("carpet", "carpet"), Vector2(size.x, size.z), location + Vector3(0, size.y * 0.5, 0), false, Vector2(size.x / 4.0, size.z / 4.0))
 
 func _surface_plane(kind: String, size: Vector2, location: Vector3, ceiling: bool, repeats: Vector2) -> void:
 	var mesh := QuadMesh.new()
@@ -1372,6 +1388,50 @@ func _surface_plane(kind: String, size: Vector2, location: Vector3, ceiling: boo
 	instance.rotation.x = PI / 2.0 if ceiling else -PI / 2.0
 	instance.position = location
 	geometry.add_child(instance)
+
+# Open wire baskets and simulated glass keep the original collision/slot map.
+# One batch per finish; performance omits the extra cross-struts entirely.
+func _add_v2_shelf_baskets() -> void:
+	var rails: Array[Transform3D] = []
+	var wires: Array[Transform3D] = []
+	for bay in bays:
+		if bay["compact"]:
+			continue
+		var origin: Vector3 = bay["origin"]
+		var basis := Basis(Vector3.UP, float(bay["yaw"]))
+		for level in range(4):
+			var y := 0.38 + float(level) * 1.2
+			var z := 1.27 if bay["wall"] else 1.25 + float(3 - level) * 0.09
+			var left := origin + basis * Vector3(-5.30, y + 0.13, z)
+			var right := origin + basis * Vector3(5.30, y + 0.13, z)
+			_wire_bar(rails, left, right, 0.055)
+			if fixture_detail == "performance":
+				continue
+			var divisions := 20 if fixture_detail == "quality" else 10
+			for i in range(divisions + 1):
+				var x := lerpf(-5.3, 5.3, float(i) / divisions)
+				_wire_bar(wires, origin + basis * Vector3(x, y + 0.02, z - 0.30),
+					origin + basis * Vector3(x, y + 0.13, z), 0.035)
+	_neighborhood_plate("V2ShelfBasketRails", rails, _finish("metal", NEIGHBORHOOD_TRIM))
+	_neighborhood_plate("V2ShelfBasketWires", wires, _finish("metal", NEIGHBORHOOD_TRIM))
+
+func _add_v2_glazing() -> void:
+	var frames: Array[Vector3] = []
+	for x in [-38.0, -22.0, -12.0, 12.0, 22.0, 38.0]:
+		var center := Vector3(x, 2.45, FRONT_Z - 0.17)
+		var window := _box(Vector3(5.9, 3.45, 0.08), center, _finish("glazing", Color("708e9b")), true)
+		window.name = "V2Glazing_%d" % int(x)
+		for offset in [-2.95, 0.0, 2.95]:
+			frames.append(center + Vector3(offset, 0, -0.055))
+		_box(Vector3(6.0, 0.10, 0.11), center + Vector3(0, -1.73, -0.06), _finish("metal", NEIGHBORHOOD_TRIM))
+		# Opaque reflection strips avoid transparency sorting and extra lights.
+		_box(Vector3(0.13, 2.65, 0.025), center + Vector3(-1.35, 0.12, -0.055), Color("a7bec9"), true)
+	_repeat_fixture(Vector3(0.10, 3.55, 0.15), frames, _finish("metal", NEIGHBORHOOD_TRIM))
+	var header := _box(Vector3(80, 0.13, 0.15), Vector3(0, 5.22, FRONT_Z - 0.18), _finish("accent", RetroTheme.GOLD), true)
+	header.name = "V2EntranceLightStrip"
+	if storefront == "retro neon":
+		_box(Vector3(80, 0.08, 0.16), Vector3(0, 5.49, FRONT_Z - 0.19), ERA_MINT, true)
+	_store_sign("OPEN", Vector3(5.9, 4.9, FRONT_Z - 0.31), PI, 30)
 
 func _add_lobby_details() -> void:
 	# Framed entrance glazing and branded door headers.
@@ -1407,15 +1467,17 @@ func _ticket_sign(id: String, location: Vector3, yaw: float, width: float) -> Me
 
 func _add_neighborhood_wall_finish(back_z: float, depth: float, center_z: float) -> void:
 	# Three shared warm textures evoke cove lighting; there is no extra light.
-	var wall_color := Color("a77645")
+	var wall_color: Color = _finish("upper", Color("a77645"))
 	_box(Vector3(ROOM_HALF_WIDTH * 2.0 - 0.24, 2.66, 0.12), Vector3(0, 6.78, back_z + 0.16), wall_color)
-	_neighborhood_quad(NEIGHBORHOOD_GLOW, Vector2(ROOM_HALF_WIDTH * 2.0 - 0.32, 2.72), Vector3(0, 6.80, back_z + 0.23), 0.0)
-	_box(Vector3(ROOM_HALF_WIDTH * 2.0 - 0.24, 0.08, 0.15), Vector3(0, 5.47, back_z + 0.23), RetroTheme.GOLD)
+	if storefront == "neighborhood":
+		_neighborhood_quad(NEIGHBORHOOD_GLOW, Vector2(ROOM_HALF_WIDTH * 2.0 - 0.32, 2.72), Vector3(0, 6.80, back_z + 0.23), 0.0)
+	_box(Vector3(ROOM_HALF_WIDTH * 2.0 - 0.24, 0.08, 0.15), Vector3(0, 5.47, back_z + 0.23), _finish("accent", RetroTheme.GOLD))
 	for side in [-1.0, 1.0]:
 		var x := float(side) * (ROOM_HALF_WIDTH - 0.15)
 		_box(Vector3(0.12, 2.66, depth - 0.2), Vector3(x, 6.78, center_z), wall_color)
-		_neighborhood_quad(NEIGHBORHOOD_GLOW, Vector2(depth - 0.24, 2.72), Vector3(x - float(side) * 0.07, 6.80, center_z), -float(side) * PI * 0.5)
-		_box(Vector3(0.15, 0.08, depth - 0.2), Vector3(x - float(side) * 0.07, 5.47, center_z), RetroTheme.GOLD)
+		if storefront == "neighborhood":
+			_neighborhood_quad(NEIGHBORHOOD_GLOW, Vector2(depth - 0.24, 2.72), Vector3(x - float(side) * 0.07, 6.80, center_z), -float(side) * PI * 0.5)
+		_box(Vector3(0.15, 0.08, depth - 0.2), Vector3(x - float(side) * 0.07, 5.47, center_z), _finish("accent", RetroTheme.GOLD))
 
 # Camera-local environment avoids changing the main menu lighting.
 func _add_store_lighting() -> void:
@@ -1596,8 +1658,11 @@ func _add_neighborhood_endcaps() -> void:
 			var poster_center := end + outward * 0.18 + Vector3.DOWN * 0.12
 			frames.append(Transform3D(basis.scaled_local(Vector3(1.86, 2.72, 0.065)), poster_center))
 			_add_movie_poster("Endcap", poster_center + outward * 0.042, yaw, Vector2(1.68, 2.52))
-	_neighborhood_plate("NeighborhoodEndcaps", posts, NEIGHBORHOOD_TRIM)
-	_neighborhood_batch("NeighborhoodWalnutVeneer", BoxMesh.new(), StoreSurfaces.material("walnut", Vector2.ONE), veneer)
+	_neighborhood_plate("NeighborhoodEndcaps", posts, _finish("panel", NEIGHBORHOOD_TRIM))
+	if storefront == "neighborhood":
+		_neighborhood_batch("NeighborhoodWalnutVeneer", BoxMesh.new(), StoreSurfaces.material("walnut", Vector2.ONE), veneer)
+	else:
+		_neighborhood_plate("V2EndcapLaminate", veneer, _finish("panel", Color.WHITE))
 	_neighborhood_plate("NeighborhoodEndcapFrames", frames, NEIGHBORHOOD_TRIM)
 
 func _add_neighborhood_department_signs() -> void:
@@ -1620,8 +1685,8 @@ func _add_neighborhood_department_signs() -> void:
 		RetroTheme.paint(label, "modulate", RetroTheme.GOLD)
 		var label_width := (ThemeDB.fallback_font.get_string_size(caption, HORIZONTAL_ALIGNMENT_LEFT, -1, font).x + 8.0) * label.pixel_size
 		label.scale = Vector3.ONE * minf(1.0, (width - 0.28) / maxf(label_width, 0.001))
-	_neighborhood_plate("NeighborhoodDepartmentTrim", trims, RetroTheme.GOLD, true)
-	_neighborhood_plate("NeighborhoodDepartmentBoards", boards, RetroTheme.NAVY, true)
+	_neighborhood_plate("NeighborhoodDepartmentTrim", trims, _finish("accent", RetroTheme.GOLD), true)
+	_neighborhood_plate("NeighborhoodDepartmentBoards", boards, _finish("band", RetroTheme.NAVY), true)
 
 func _add_shared_row_signs() -> void:
 	var plates: Array[Transform3D] = []
@@ -2199,15 +2264,6 @@ func _build_treats_stand() -> void:
 	for i in range(6):
 		awning_stripes.append(p + Vector3(-2.0 + i * 0.8, 4.11, -0.055))
 	_repeat_fixture(Vector3(0.39, 0.21, 1.92), awning_stripes, berry)
-	var sign_center := p + Vector3(0, 4.47, 0.48)
-	var first_sign_part := geometry.get_child_count()
-	_double_sided_sign("Ashley's Treats", sign_center, 4.72, 0.69, 40)
-	# Rotate the board, trim and lettering together around the sign center.
-	var tilt := Basis(Vector3.RIGHT, deg_to_rad(12.0))
-	for index in range(first_sign_part, geometry.get_child_count()):
-		var part := geometry.get_child(index) as Node3D
-		part.position = sign_center + tilt * (part.position - sign_center)
-		part.basis = tilt * part.basis
 	var subtitle_backing := _box(Vector3(4.45, 0.50, 0.16), p + Vector3(0, 3.78, 0.64), berry)
 	subtitle_backing.name = "AshleysTreatsSubtitleBacking"
 	var subtitle := _store_sign("CANDY  •  POPCORN", p + Vector3(0, 3.78, 0.74), 0.0, 24, 4)
