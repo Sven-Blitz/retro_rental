@@ -603,6 +603,7 @@ func _ready() -> void:
 		assert(not plex_panel.find_children("*", "Button", true, false).any(func(button): return button.text == "Watch Trailer"), "Trailer action must be removed")
 		_test_detail_artwork(fixture)
 		await _test_detail_footer_layout(fixture)
+		await _test_continue_list_layout()
 
 		browse_stack.append({"key": "1", "title": "Movies", "offset": 0, "items": page_items, "total": page_total, "children": false})
 		_back_from_page()
@@ -1009,6 +1010,16 @@ func _test_treats_stand() -> void:
 	var sign_label := full_store.geometry.get_node_or_null("SignFront_ashley's_treats") as Label3D
 	assert(counter != null and badge != null and badge.texture != null, "Lobby concession artwork is missing")
 	assert(sign_label != null and sign_label.text == "Ashley's Treats", "Concession stand lettering changed")
+	var treats_backing := full_store.geometry.get_node_or_null("AshleysTreatsSubtitleBacking") as MeshInstance3D
+	var treats_subtitle := full_store.geometry.get_node_or_null("AshleysTreatsSubtitle") as Label3D
+	assert(treats_backing != null and treats_subtitle != null and treats_subtitle.position.z > treats_backing.position.z)
+	assert((sign_label.basis * Vector3.BACK).y < -0.1, "Concession sign must face downward toward customers")
+	var queue_backing := full_store.geometry.get_node_or_null("CheckoutQueueBacking") as MeshInstance3D
+	var checkout_backing := full_store.geometry.get_node_or_null("SignBacking_checkout") as MeshInstance3D
+	assert(queue_backing != null and checkout_backing != null and checkout_backing.position.y > queue_backing.position.y)
+	assert(full_store.checkout_count_labels.size() == 2)
+	for label in full_store.checkout_count_labels:
+		assert(is_equal_approx(label.position.y, queue_backing.position.y) and absf(label.position.z - queue_backing.position.z) < 0.2, "Queue lettering must be mounted on its board")
 	var center: Vector3 = full_store.TREATS_POSITION
 	assert(full_store._blocked(center), "Player can walk through the stand")
 	assert(not full_store._blocked(Vector3(0, 3.4, center.z)), "Concession stand obstructs the entrance aisle")
@@ -1192,6 +1203,35 @@ func _test_detail_footer_layout(image: Image) -> void:
 	assert(detail_vhs.cover_material.albedo_texture == poster_view.texture)
 	beta_items = previous_items
 	print("RETRO_RENTAL_DETAIL_FOOTER_OK")
+
+func _test_continue_list_layout() -> void:
+	var previous_items := beta_items.duplicate()
+	var was_offline: bool = plex.offline
+	beta_items.clear()
+	for i in range(12):
+		beta_items[str(i + 1000)] = {"ratingKey": str(i + 1000), "type": "movie", "title": ("Long movie title with many words " if i % 2 == 0 else "Test movie ").repeat(18) + str(i), "viewOffset": 60000, "duration": 600000}
+	plex.offline = true
+	_show_continue_watching()
+	await get_tree().process_frame
+	await get_tree().process_frame
+	assert(plex_list.get_child_count() == 12 and plex_footer.get_child_count() == 1, "Continue list should have only the fixed Back button")
+	var first := plex_list.get_child(0) as Button
+	assert(first.clip_text and first.text_overrun_behavior == TextServer.OVERRUN_TRIM_ELLIPSIS)
+	assert(plex_scroll.horizontal_scroll_mode == ScrollContainer.SCROLL_MODE_DISABLED and plex_scroll.scroll_horizontal == 0)
+	assert(plex_list.size.x <= plex_scroll.size.x, "Long titles expanded the list")
+	assert(get_viewport().gui_get_focus_owner() == first)
+	for i in range(9):
+		_test_detail_remote_action(&"ui_down")
+	await get_tree().process_frame
+	assert(plex_scroll.scroll_vertical > 0 and plex_scroll.scroll_horizontal == 0, "Continue list must scroll vertically without losing cover art")
+	var focused := get_viewport().gui_get_focus_owner()
+	assert(is_instance_valid(focused) and focused.get_global_rect().position.x >= plex_scroll.get_global_rect().position.x - 1.0)
+	plex.offline = was_offline
+	beta_items = previous_items
+	beta_continue_origin = false
+	_clear_plex_list()
+	assert(plex_scroll.horizontal_scroll_mode == ScrollContainer.SCROLL_MODE_AUTO and plex_scroll.scroll_horizontal == 0)
+	print("RETRO_RENTAL_CONTINUE_LIST_OK")
 
 func _test_detail_remote_action(action: StringName) -> void:
 	var event := InputEventAction.new()
@@ -1950,6 +1990,8 @@ func _clear_plex_list() -> void:
 			plex_footer.remove_child(child)
 			child.queue_free()
 	plex_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	plex_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	plex_scroll.scroll_horizontal = 0
 	plex_scroll.scroll_vertical = 0
 	plex_list.size_flags_vertical = Control.SIZE_FILL
 	detail_back_action = Callable()
@@ -4330,13 +4372,16 @@ func _show_continue_watching() -> void:
 	plex_screen = "continue_watching"
 	_clear_plex_list()
 	plex_text.text = "Continue Watching — checking Plex…"
-	_browse_button("Back" if not phase3_entry.is_empty() else "Back to menu", _phase3_back if not phase3_entry.is_empty() else _beta_return_menu).grab_focus()
+	plex_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	plex_close.text = "Back" if not phase3_entry.is_empty() else "Back to menu"
+	plex_close.grab_focus()
 	phase3_continue_request += 1
 	if plex.offline:
 		plex_text.text = "Continue Watching — last synced"
 		for item in beta_items.values():
 			if str(item.get("type", "")) in ["movie", "episode", "track"] and _watch_status(item) == "In progress":
-				_tv_thumbnail_row(_playback_caption(item, false), item, _show_continue_detail.bind(item))
+				_continue_row(item)
+		_finish_continue_rows()
 		_next_tv_thumb.call_deferred()
 		return
 	var request := phase3_continue_request
@@ -4396,8 +4441,31 @@ func _show_continue_watching() -> void:
 No saved titles yet. Start a movie, episode or audiobook."
 	for key in found:
 		var item: Dictionary = found[key]
-		_tv_thumbnail_row(_playback_caption(item, false) + "  •  " + _watch_status(item), item, _show_continue_detail.bind(item))
+		_continue_row(item)
+	_finish_continue_rows()
 	_next_tv_thumb.call_deferred()
+
+func _continue_row(item: Dictionary) -> void:
+	var button := _tv_thumbnail_row(_playback_caption(item, false) + "\n" + _watch_status(item), item, _show_continue_detail.bind(item))
+	# The longest caption must never set the minimum width of the whole list.
+	button.clip_text = true
+	button.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	button.tooltip_text = _playback_caption(item, false)
+	button.focus_neighbor_left = button.get_path_to(button)
+	button.focus_neighbor_right = button.get_path_to(button)
+
+func _finish_continue_rows() -> void:
+	var rows := plex_list.get_children()
+	if rows.is_empty():
+		return
+	for index in range(rows.size()):
+		var row: Button = rows[index]
+		row.focus_neighbor_top = row.get_path_to(rows[maxi(0, index - 1)])
+		row.focus_neighbor_bottom = row.get_path_to(rows[index + 1] if index + 1 < rows.size() else plex_close)
+	plex_close.focus_neighbor_top = plex_close.get_path_to(rows[-1])
+	plex_close.focus_neighbor_bottom = plex_close.get_path_to(plex_close)
+	rows[0].grab_focus()
 
 func _show_continue_detail(item: Dictionary) -> void:
 	beta_continue_origin = true
@@ -4723,7 +4791,7 @@ func _phase3_detail(item: Dictionary) -> void:
 func _render_directory() -> void:
 	plex_screen = "phase3_search"
 	plex_text.text = "Find a title • Store directory"
-	_browse_button("Back to checkout" if phase3_station == "checkout" else "Back", _phase3_back).grab_focus()
+	plex_close.text = "Back to checkout" if phase3_station == "checkout" else "Back"
 	var bar := HBoxContainer.new()
 	plex_list.add_child(bar)
 	phase3_search_input = LineEdit.new()
@@ -4736,7 +4804,7 @@ func _render_directory() -> void:
 	phase3_search_input.text_changed.connect(func(value): phase3_query = value)
 	phase3_search_input.text_submitted.connect(func(_value): _directory_submit())
 	bar.add_child(phase3_search_input)
-	_browse_button("Search", _directory_submit, bar)
+	_browse_button("Search", _directory_submit, bar).grab_focus()
 	_browse_button("Keyboard", _directory_toggle_keyboard, bar)
 	if phase3_keyboard:
 		var keyboard := GridContainer.new()
@@ -5016,6 +5084,7 @@ func _test_phase3_features(fixtures: Array) -> void:
 	phase3_query = "test movie 42"
 	_directory_submit()
 	assert(is_instance_valid(_test_button_with_text("Guide")), "Checkout search lost shelf directions")
+	assert(_test_button_with_text("Back to checkout") == null and plex_close.text == "Back to checkout", "Find a Title must use only the fixed Back button")
 	_plex_back()
 	assert(plex_screen == "phase3_checkout", "Back from checkout search did not return to checkout")
 	_phase3_detail(beta_items["42"])
