@@ -624,7 +624,8 @@ func _test_compact_wire_racks() -> void:
 		var members: Array = []
 		for slot in range(group[1]):
 			var key := "%s-%d" % [group[0], slot]
-			members.append({"ratingKey": key, "title": key, "type": "movie", "Genre": [{"tag": str(group[0])}]})
+			var genre: String = {"One": "Comedy", "Rare": "Thriller"}.get(group[0], group[0])
+			members.append({"ratingKey": key, "title": key, "type": "movie", "Genre": [{"tag": genre}]})
 		fixture.append_array(members)
 		if group[0] in ["Set", "Action"]:
 			collections.append({"title": group[0], "items": members})
@@ -640,7 +641,7 @@ func _test_compact_wire_racks() -> void:
 	for i in range(full_store.bays.size()):
 		var data: Dictionary = full_store.bays[i]
 		if data["compact"]:
-			assert(data["title"] in ["RARE", "SET"] and not data["wall"])
+			assert(data["title"] in ["THRILLER", "SET"] and not data["wall"])
 			var face: int = data["compact_face"]
 			assert(full_store._bay_columns(i) == [2, 1, 2, 1][face])
 			assert(full_store._blocked(data["origin"]) and not full_store._blocked(full_store._bay_spot(i)))
@@ -649,7 +650,7 @@ func _test_compact_wire_racks() -> void:
 			assert(data["items"].size() == full_store.COMPACT_TIERS * full_store._bay_columns(i), "Wire rack has empty pockets")
 		else:
 			assert(data["title"] in ["ACTION", "MORE TO EXPLORE", "TV SHOWS"])
-	assert(checked == 23 and face_counts == {"RARE": 4, "SET": 4})
+	assert(checked == 23 and face_counts == {"THRILLER": 4, "SET": 4})
 	var batch := full_store.geometry.get_node_or_null("CompactWireRacks") as MultiMeshInstance3D
 	# Each rack draws the same 18 three-bar pockets, 24 rails and 9 supports.
 	var bars_per_rack := 18 * 3 + 24 + 9
