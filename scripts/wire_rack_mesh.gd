@@ -1,6 +1,6 @@
 extends RefCounted
 ## Shared original retail fixture meshes. Each face is a real three-dimensional
-## open grid and four independent wire baskets, not a texture over a solid box.
+## open grid and three or four independent wire baskets, not a texture over a solid box.
 ## Build once per detail level; small spatial batches instance the result.
 const HALF_WIDTH := 5.32
 const BASE_Y := 0.38
@@ -10,6 +10,9 @@ const FRONT_DEPTH := 1.13
 const REAR_TOP := 0.60
 const REAR_SLOPE := 0.075
 static var _cache: Dictionary = {}
+
+static func top_height(tiers: int) -> float:
+	return 5.18 - float(4 - tiers) * ROW_STEP
 
 static func rear_depth(y: float) -> float:
 	return REAR_TOP + (5.18 - y) * REAR_SLOPE
@@ -45,9 +48,12 @@ static func rod(builder: SurfaceTool, source: Mesh, a: Vector3, b: Vector3, diam
 static func box(builder: SurfaceTool, cube: Mesh, center: Vector3, size: Vector3) -> void:
 	builder.append_from(cube, 0, Transform3D(Basis.IDENTITY.scaled(size), center))
 
-static func face(preset: String) -> ArrayMesh:
-	if _cache.has(preset):
-		return _cache[preset]
+static func face(preset: String, tiers: int = 4) -> ArrayMesh:
+	var key := "%s_%d" % [preset, tiers]
+	if _cache.has(key):
+		return _cache[key]
+	var top := top_height(tiers)
+	var header_z := rear_depth(top)
 	var quality := preset == "quality"
 	var performance := preset == "performance"
 	var wire := wire_source(4 if performance else (8 if quality else 6))
@@ -57,24 +63,24 @@ static func face(preset: String) -> ArrayMesh:
 	builder.begin(Mesh.PRIMITIVE_TRIANGLES)
 	# Tubular steel uprights and folded feet anchor the display.
 	for x in [-HALF_WIDTH, 0.0, HALF_WIDTH]:
-		rod(builder, structural, Vector3(x, 0.06, rear_depth(0.06)), Vector3(x, 5.18, REAR_TOP), 0.12)
+		rod(builder, structural, Vector3(x, 0.06, rear_depth(0.06)), Vector3(x, top, header_z), 0.12)
 		if x != 0.0:
 			box(builder, cube, Vector3(x, 0.095, 1.0), Vector3(0.22, 0.16, 0.68))
 			rod(builder, structural, Vector3(x, 0.12, 1.24), Vector3(x, 0.74, rear_depth(0.74)), 0.095)
-	for y in [0.22, 5.17]:
+	for y in [0.22, top - 0.01]:
 		rod(builder, structural, Vector3(-HALF_WIDTH, y, rear_depth(y)), Vector3(HALF_WIDTH, y, rear_depth(y)), 0.11)
 	# Full-height welded grid. The openings remain visible between covers.
 	var columns := 18 if performance else (36 if quality else 26)
-	var levels := 8 if performance else (17 if quality else 12)
+	var levels := roundi(float(8 if performance else (17 if quality else 12)) * tiers / 4.0)
 	for i in range(1, columns):
 		var x := lerpf(-HALF_WIDTH, HALF_WIDTH, float(i) / columns)
-		rod(builder, wire, Vector3(x, 0.22, rear_depth(0.22)), Vector3(x, 5.17, rear_depth(5.17)), 0.045)
+		rod(builder, wire, Vector3(x, 0.22, rear_depth(0.22)), Vector3(x, top - 0.01, rear_depth(top - 0.01)), 0.045)
 	for i in range(1, levels):
-		var y := lerpf(0.22, 5.17, float(i) / levels)
+		var y := lerpf(0.22, top - 0.01, float(i) / levels)
 		rod(builder, wire, Vector3(-HALF_WIDTH, y, rear_depth(y)), Vector3(HALF_WIDTH, y, rear_depth(y)), 0.045)
 	# Each tier has an open, welded floor, folded front lip and retaining rail.
 	# The wire runs beneath the cases; no solid shelves or rear boards exist.
-	for level in range(4):
+	for level in range(tiers):
 		var y := BASE_Y + float(level) * ROW_STEP
 		var rear := rear_depth(y)
 		var front := front_depth(level)
@@ -92,9 +98,9 @@ static func face(preset: String) -> ArrayMesh:
 			rod(builder, structural, Vector3(x, y, front), Vector3(x, y - 0.18, rear_depth(y - 0.18)), 0.078)
 	# Slim mounts for genre header boards.
 	for x in [-1.6, 1.6]:
-		rod(builder, structural, Vector3(x, 5.17, REAR_TOP), Vector3(x, 5.72, 0.84), 0.085)
+		rod(builder, structural, Vector3(x, top - 0.01, header_z), Vector3(x, top + 0.54, 0.84), 0.085)
 	var mesh := builder.commit()
-	_cache[preset] = mesh
+	_cache[key] = mesh
 	return mesh
 
 static func promotional() -> ArrayMesh:

@@ -323,7 +323,7 @@ func _check_stocked_shelves(store: Node) -> void:
 	var shared_copies := 0
 	for bay_index in range(store.bays.size()):
 		var bay: Dictionary = store.bays[bay_index]
-		var capacity: int = store.COMPACT_TIERS * store._bay_columns(bay_index) if bay["compact"] else (32 if bay.has("short_rows") else 40)
+		var capacity: int = store.COMPACT_TIERS * store._bay_columns(bay_index) if bay["compact"] else store._bay_capacity(bay)
 		assert(bay["items"].size() == capacity, "Unstocked movie shelf")
 		if not bay["wall"] and not bay["compact"]:
 			faces[bay["origin"]] = int(faces.get(bay["origin"], 0)) + 1

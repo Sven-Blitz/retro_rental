@@ -45,7 +45,7 @@ const LABELS := {"storefront": "Storefront design", "store_banner": "Store banne
 	"shadows": "Rack contact shadows", "lighting": "Store lighting",
 	"cache_budget_mb": "Artwork cache limit (trim on exit)", "download_workers": "Artwork download maximum",
 	"display_workers": "Store preparation workers", "background_workers": "Background workers", "retries": "Artwork retries",
-	"timeout": "Network timeout", "artwork": "Quality of new artwork downloads", "rack_fill": "Titles per rack face (next load)",
+	"timeout": "Network timeout", "artwork": "Quality of new artwork downloads", "rack_fill": "Titles per face (30 max on freestanding racks)",
 	"sort": "Title ordering (next load)", "departments": "Departments", "store_music": "Store music", "quality": "Video quality (beta)", "autoplay": "Auto-play next episode",
 	"audio_language": "Preferred audio language", "subtitle_language": "Preferred subtitles", "subtitle_size": "Subtitle size",
 	"subtitle_color": "Subtitle color", "subtitle_position": "Subtitle position"}

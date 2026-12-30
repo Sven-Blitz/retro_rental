@@ -759,7 +759,7 @@ func _test_compact_rack_cutoff() -> void:
 func _test_compact_rack_spacing() -> void:
 	# Test sparse displays, even/odd pod sizes, and every aisle at capacity.
 	for count in [0, 1, 2, 3, 4, 7, 23, 24, 25, 120]:
-		var rows := maxi(2, ceili(float(count) / 12))
+		var rows := maxi(2, 1 + ceili(float(count) / 12))
 		var positions: Array[Vector3] = full_store._compact_layout(count, rows)
 		assert(positions.size() == count)
 		for i in range(positions.size()):
@@ -1092,8 +1092,8 @@ func _test_treats_stand() -> void:
 	assert(full_store._blocked(center), "Player can walk through the stand")
 	assert(not full_store._blocked(Vector3(0, 3.4, center.z)), "Concession stand obstructs the entrance aisle")
 	full_store._ensure_route_grid()
-	assert(full_store.route_grid.is_point_solid(Vector2i(roundi(center.x), roundi(center.z))), "Shelf directions ignore the stand footprint")
-	assert(not full_store.route_grid.is_point_solid(Vector2i(0, roundi(center.z))), "Concession stand blocks entrance directions")
+	assert(full_store.route_grid.is_point_solid(Vector2i(roundi(center.x / full_store.ROUTE_CELL), roundi(center.z / full_store.ROUTE_CELL))), "Shelf directions ignore the stand footprint")
+	assert(not full_store.route_grid.is_point_solid(Vector2i(0, roundi(center.z / full_store.ROUTE_CELL))), "Concession stand blocks entrance directions")
 	print("RETRO_RENTAL_TREATS_STAND_OK")
 
 func _test_lobby_displays() -> void:
