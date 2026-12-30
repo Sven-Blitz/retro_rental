@@ -58,7 +58,7 @@ device regressions and are not a claim that every combination passed.
 3. Test phone touch and TV remote/controller search and station selection.
 4. Check direct Watch/Resume, episode navigation, subtitles and all previous
    settings. Verify warm-cache reentry does not re-download the entire library.
-5. Confirm floor arrows and cover outline are visible on phone and Shield TV.
+5. Confirm floating chevrons, destination diamond and cover outline are visible on phone and Shield TV.
 6. On Shield, exit and relaunch with an existing artwork cache. If the app
    closes during preparation, record the loading step and capture the Android
    crash log before clearing data. Review logs before sharing.

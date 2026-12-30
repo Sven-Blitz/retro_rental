@@ -170,6 +170,8 @@ func _check() -> void:
 			var screen := Vector3(float(entry[1]), 2.85, kiosk.position.z + side * 0.45)
 			store._tap_case(store.camera.unproject_position(screen))
 			assert(fired.pop_back() == entry[0], "Touch did not open the podium")
+	_assert_podium_sign(store, "search", "find_a_movie")
+	_assert_podium_sign(store, "continue", "continue_watching")
 	var poster_count: int = store.featured_posters.size()
 	assert(poster_count == endcaps.size() + 8)
 	var image := Image.create(4, 6, false, Image.FORMAT_RGB8)
@@ -323,7 +325,7 @@ func _check_stocked_shelves(store: Node) -> void:
 	var shared_copies := 0
 	for bay_index in range(store.bays.size()):
 		var bay: Dictionary = store.bays[bay_index]
-		var capacity: int = store.COMPACT_TIERS * store._bay_columns(bay_index) if bay["compact"] else (32 if bay.has("short_rows") else 40)
+		var capacity: int = store.COMPACT_TIERS * store._bay_columns(bay_index) if bay["compact"] else store._bay_capacity(bay)
 		assert(bay["items"].size() == capacity, "Unstocked movie shelf")
 		if not bay["wall"] and not bay["compact"]:
 			faces[bay["origin"]] = int(faces.get(bay["origin"], 0)) + 1
@@ -388,3 +390,17 @@ func _check_stocked_shelves(store: Node) -> void:
 	for section in sections:
 		assert(section["items"].size() in [421, 9, 3, 2], "Source catalog was changed")
 	print("RETRO_RENTAL_FULL_MOVIE_SHELVES_OK")
+
+
+func _assert_podium_sign(store: Node, station: String, id: String) -> void:
+	var counter: MeshInstance3D = store.geometry.get_node("InteractiveKioskCounter_" + station)
+	var backing: MeshInstance3D = store.geometry.get_node("SignBacking_" + id)
+	assert(is_equal_approx(backing.position.x, counter.position.x))
+	assert(backing.mesh.get_aabb().size.x < counter.mesh.get_aabb().size.x)
+	for edge in ["Top", "Bottom"]:
+		var trim: MeshInstance3D = store.geometry.get_node("SignTrim" + edge + "_" + id)
+		assert(is_equal_approx(trim.mesh.get_aabb().size.x, counter.mesh.get_aabb().size.x), "Sign overhangs podium")
+	for side in ["Front", "Back"]:
+		var label: Label3D = store.geometry.get_node("Sign" + side + "_" + id)
+		var width := (ThemeDB.fallback_font.get_string_size(label.text, HORIZONTAL_ALIGNMENT_LEFT, -1, label.font_size).x + 2.0 * label.outline_size) * label.pixel_size * label.scale.x
+		assert(width <= backing.mesh.get_aabb().size.x - 0.15, "Podium text clips its sign")

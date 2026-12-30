@@ -2,7 +2,7 @@ name: Android APK + App Bundle (release / debug)
 
 on:
   push:
-    branches: [main]
+    branches: [main, store-design-v2]
   pull_request:
   workflow_dispatch:
     inputs:
@@ -32,7 +32,7 @@ jobs:
     steps:
       - name: Validate signed build branch
         if: github.event_name != 'pull_request'
-        run: test "$GITHUB_REF" = 'refs/heads/main'
+        run: test "$GITHUB_REF" = 'refs/heads/main' || test "$GITHUB_REF" = 'refs/heads/store-design-v2'
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
@@ -88,6 +88,13 @@ jobs:
           timeout 60 godot --headless --path . --script res://tests/neighborhood_aisle.gd 2>&1 | tee build/neighborhood-aisle.log
           grep -q RETRO_RENTAL_NEIGHBORHOOD_AISLE_OK build/neighborhood-aisle.log
           if grep -E 'SCRIPT ERROR:|Parse Error:|ERROR:' build/neighborhood-aisle.log; then exit 1; fi
+      - name: Test selectable storefront designs
+        shell: bash
+        run: |
+          set -euo pipefail
+          timeout 60 godot --headless --path . --script res://tests/storefront_design.gd 2>&1 | tee build/storefront-design.log
+          grep -q RETRO_RENTAL_STOREFRONT_DESIGN_OK build/storefront-design.log
+          if grep -E 'SCRIPT ERROR:|Parse Error:|ERROR:' build/storefront-design.log; then exit 1; fi
       - name: Test responsive store preparation
         shell: bash
         run: |
@@ -434,6 +441,7 @@ jobs:
             build/import.log
             build/smoke.log
             build/store-progress.log
+            build/storefront-design.log
             build/playback-test.log
           if-no-files-found: warn
           retention-days: 14

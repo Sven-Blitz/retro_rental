@@ -10,6 +10,7 @@ var media_library_button: Button
 const AA_TEST_OPTIONS := [0, 2, 4]
 var draft: Dictionary = {}
 var choices: Dictionary = {}
+var storefront_description: Label
 var description: Label
 var error_label: Label
 var apply_button: Button
@@ -51,7 +52,7 @@ func _ready() -> void:
 	header.add_child(heading)
 	content.add_child(header)
 	var hint := Label.new()
-	hint.text = "Select to cycle a choice or edit the banner. Press Right on a color to jump to Save & return."
+	hint.text = "Select to cycle a choice or edit the banner. Press Right on a color or storefront to jump to Save."
 	hint.add_theme_font_size_override("font_size", 18)
 	hint.add_theme_color_override("font_color", RetroTheme.MUTED)
 	content.add_child(hint)
@@ -72,6 +73,12 @@ func _ready() -> void:
 		rows.add_child(group_label)
 		for key in DeviceSettings.GROUPS[group]:
 			_add_choice(rows, key, DeviceSettings.LABELS[key], DeviceSettings.OPTIONS.get(key, []))
+			if key == "storefront":
+				storefront_description = Label.new()
+				storefront_description.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+				storefront_description.add_theme_font_size_override("font_size", 16)
+				storefront_description.add_theme_color_override("font_color", RetroTheme.MUTED)
+				rows.add_child(storefront_description)
 			if key == "graphics":
 				description = Label.new()
 				description.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -122,7 +129,7 @@ func _ready() -> void:
 	cancel_button.focus_neighbor_left = cancel_button.get_path_to(reset_button)
 	cancel_button.focus_neighbor_right = cancel_button.get_path_to(apply_button)
 	apply_button.focus_neighbor_left = apply_button.get_path_to(cancel_button)
-	for key in ["primary_color", "alternate_color"]:
+	for key in ["primary_color", "alternate_color", "storefront"]:
 		var button: Button = choices[key]
 		button.focus_neighbor_right = button.get_path_to(apply_button)
 	_build_banner_editor(center)
@@ -342,14 +349,15 @@ func _refresh() -> void:
 	preview_accent.bg_color = alternate
 	preview_label.text = str(draft["alternate_color"]).capitalize()
 	preview_label.add_theme_color_override("font_color", primary)
+	storefront_description.text = DeviceSettings.StorefrontDesign.DESCRIPTIONS[draft["storefront"]]
 	choices["graphics"].text = str(draft["graphics"]).capitalize() + "  ›"
 	match draft["graphics"]:
 		"performance":
-			description.text = "75% 3D resolution; rack contact shadows off. Reduces GPU workload."
+			description.text = "75% 3D resolution; rack contact shadows off. Open racks with a wider wire grid."
 		"balanced":
-			description.text = "100% 3D resolution and contact shadows. Original store appearance."
+			description.text = "100% 3D resolution and contact shadows. Detailed open wire baskets."
 		"quality":
-			description.text = "125% 3D resolution and contact shadows. Sharper edges; more GPU work."
+			description.text = "125% 3D resolution and contact shadows. Sharper edges and a finer welded grid."
 	choices["fps"].text = ("Display default" if int(draft["fps"]) == 0 else "%d FPS" % draft["fps"]) + "  ›"
 	choices["walk"].text = _speed_label(float(draft["walk"])) + "  ›"
 	choices["look"].text = _speed_label(float(draft["look"])) + "  ›"
@@ -362,6 +370,8 @@ func _refresh() -> void:
 			caption = "Off" if value == 0 else "%dx MSAA" % value
 		if key == "departments":
 			caption = "Genres" if value == "genres only" else "Genres & Collections"
+		if key == "storefront":
+			caption = DeviceSettings.StorefrontDesign.TITLES[value]
 		if key == "store_banner":
 			caption = str(value)
 		elif key == "timeout":
