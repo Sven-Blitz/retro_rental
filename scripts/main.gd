@@ -333,6 +333,7 @@ var browse_children := false
 var browse_stack: Array = []
 var poster_view: TextureRect
 var poster_status: Label
+var movie_tagline: Label
 var poster_request_id := 0
 var smoke_poster_seen := false
 var diagnostics: Label
@@ -1222,12 +1223,18 @@ func _assert_footer_focus_highlight() -> void:
 
 func _test_detail_footer_layout(image: Image) -> void:
 	var key := "912"
-	var movie := {"type": "movie", "ratingKey": key, "title": "VHS Details", "summary": "Long synopsis. ".repeat(220), "viewOffset": 120000, "duration": 600000}
+	var movie := {"type": "movie", "ratingKey": key, "title": "VHS Details", "tagline": "  A curious journey begins here.  ", "summary": "Long synopsis. ".repeat(220), "viewOffset": 120000, "duration": 600000}
 	var previous_items := beta_items.duplicate()
 	beta_items[key] = movie
 	_show_details(movie, true)
 	await get_tree().process_frame
 	await get_tree().process_frame
+	assert(is_instance_valid(movie_tagline) and movie_tagline.visible and movie_tagline.text == "A curious journey begins here.")
+	assert(movie_tagline.get_parent() == detail_vhs.get_parent() and movie_tagline.get_global_rect().position.y >= detail_vhs.get_global_rect().end.y, "Tagline belongs beneath the VHS")
+	_update_movie_tagline({"tagline": "A very long movie tagline ".repeat(20)})
+	await get_tree().process_frame
+	await get_tree().process_frame
+	assert(movie_tagline.visible and movie_tagline.get_line_count() > 1 and movie_tagline.max_lines_visible == 4)
 	assert(plex_close.text == "Back to shelf" and plex_footer.get_child_count() == 4)
 	assert(resume_button.get_parent() == plex_footer and watch_button.get_parent() == plex_footer)
 	assert(plex_footer.get_child(3).text.contains("rental queue"))
@@ -1258,9 +1265,17 @@ func _test_detail_footer_layout(image: Image) -> void:
 	_assert_footer_focus_highlight()
 	_poster_ready(poster_request_id, image)
 	assert(detail_vhs.cover_material.albedo_texture == poster_view.texture, "VHS must use Plex cover image")
+	_update_movie_tagline({"tagline": "   "})
+	assert(not movie_tagline.visible, "Empty taglines must not occupy space")
+	_update_movie_tagline({"tagline": "Fresh from Plex"})
+	assert(movie_tagline.visible and movie_tagline.text == "Fresh from Plex")
+	_show_details({"type": "movie", "ratingKey": "914", "title": "No tagline"}, true)
+	assert(is_instance_valid(movie_tagline) and not movie_tagline.visible and movie_tagline.text.is_empty(), "Do not reuse another movie's tagline")
 	_show_details({"type":"album", "_library_type":"audiobook", "ratingKey":"913", "title":"Test book", "summary":"An audiobook synopsis."}, true)
 	await get_tree().process_frame
 	assert(is_instance_valid(detail_vhs) and detail_vhs.disc_case and not poster_view.visible, "Audiobooks need a 3D CD case")
+	assert(not is_instance_valid(movie_tagline), "Audiobooks must keep the existing case layout")
+	print("RETRO_RENTAL_MOVIE_TAGLINE_OK")
 	assert(plex_footer.get_children().any(func(button): return button.text == "Browse chapters"))
 	for button in plex_footer.get_children():
 		if not button.disabled:
@@ -2115,6 +2130,7 @@ func _clear_plex_list() -> void:
 	plex.cancel_poster()
 	poster_view = null
 	poster_status = null
+	movie_tagline = null
 	detail_background_path = ""
 	detail_background_request_id = -1
 	detail_backdrop.hide()
@@ -2976,6 +2992,21 @@ func _show_details(item: Dictionary, from_store: bool = false) -> void:
 	poster_status.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	poster_status.add_theme_color_override("font_color", Color("a9bbd1"))
 	artwork.add_child(poster_status)
+	if kind == "movie":
+		movie_tagline = Label.new()
+		movie_tagline.name = "MovieTagline"
+		movie_tagline.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		movie_tagline.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		movie_tagline.max_lines_visible = 4
+		movie_tagline.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		movie_tagline.add_theme_font_size_override("font_size", 18)
+		var italic := FontVariation.new()
+		italic.base_font = ThemeDB.fallback_font
+		italic.variation_transform = Transform2D(Vector2(1.0, 0.0), Vector2(-0.18, 1.0), Vector2.ZERO)
+		movie_tagline.add_theme_font_override("font", italic)
+		RetroTheme.ink(movie_tagline, "font_color", RetroTheme.CREAM)
+		artwork.add_child(movie_tagline)
+		_update_movie_tagline(item)
 	var content := VBoxContainer.new()
 	content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	content.add_theme_constant_override("separation", 8)
@@ -3277,8 +3308,9 @@ func _test_cache() -> void:
 	assert(test_cache.retain_artwork(selected) == 1, "Obsolete artwork pruning failed")
 	assert(test_cache.get_entry("/movie", "poster", 300) == data, "Selected artwork was removed")
 	test_cache.clear_scope()
-	var filtered: Dictionary = plex._sanitize_container({"Metadata": [{"title": "Example", "authToken": "secret", "Genre": [{"tag": "Drama"}]}]})
+	var filtered: Dictionary = plex._sanitize_container({"Metadata": [{"title": "Example", "tagline": "A new adventure.", "authToken": "secret", "Genre": [{"tag": "Drama"}]}]})
 	assert(not filtered["Metadata"][0].has("authToken") and filtered["Metadata"][0]["Genre"][0]["tag"] == "Drama", "Metadata sanitization failed")
+	assert(filtered["Metadata"][0]["tagline"] == "A new adventure.", "Retain Plex tagline in sanitized metadata")
 
 func _smoke_poster(request_id: int, image: Image) -> void:
 	if request_id == 77 and image != null and image.get_width() == 2 and image.get_height() == 2:
@@ -4144,6 +4176,15 @@ func _metadata_item(result: Array, key: String) -> Dictionary:
 		return {}
 	return item
 
+func _update_movie_tagline(item: Dictionary) -> void:
+	if not is_instance_valid(movie_tagline):
+		return
+	if item.has("tagline"):
+		var raw = item.get("tagline")
+		movie_tagline.text = raw.strip_edges() if raw is String else ""
+	movie_tagline.visible = not movie_tagline.text.is_empty()
+	movie_tagline.tooltip_text = movie_tagline.text
+
 func _refresh_resume_preview(key: String, status: Label) -> void:
 	if plex.offline:
 		return
@@ -4159,6 +4200,7 @@ func _refresh_resume_preview(key: String, status: Label) -> void:
 	var item := _metadata_item(result, native)
 	if not item.is_empty():
 		resume_preview = item
+		_update_movie_tagline(item)
 		_update_resume_button()
 
 func _external_subtitle_sources(part: Dictionary) -> Array[Dictionary]:
