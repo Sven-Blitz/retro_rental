@@ -371,12 +371,13 @@ func _ready() -> void:
 		settings_path = "user://retro_rental_settings_smoke.cfg"
 	else:
 		device_preferences = DeviceSettings.load_preferences(settings_path)
+	_show_startup_menu()
 	_apply_device_preferences()
 	_update_diagnostics()
 	# Launch the actual exported pack in CI, without a source checkout available.
 	if "--packaged-startup-test" in OS.get_cmdline_user_args():
 		await get_tree().process_frame
-		if not main_canvas.visible or not is_instance_valid(connect_button) or not LibrarySelection.modes_for([{"key": "1", "type": "movie"}], {}).has("1"):
+		if not _startup_menu_ready() or not LibrarySelection.modes_for([{"key": "1", "type": "movie"}], {}).has("1"):
 			push_error("Packaged startup did not initialize the title screen and library selector")
 			get_tree().quit(1)
 			return
@@ -384,6 +385,22 @@ func _ready() -> void:
 		get_tree().quit(0)
 		return
 	if "--smoke-test" in OS.get_cmdline_user_args():
+		assert(_startup_menu_ready(), "Cold launch must show the menu without restoring Plex or loading the store")
+		_open_settings()
+		assert(settings_panel.visible and not plex_panel.visible and not full_store.active, "Graphics settings must be accessible before entering the store")
+		_close_settings()
+		assert(_startup_menu_ready())
+		_open_settings()
+		settings_panel.choices["aa_test"].pressed.emit()
+		settings_panel.apply_button.pressed.emit()
+		assert(aa_test_samples == 2 and _startup_menu_ready(), "Selecting AA at the menu must not enable it")
+		_open_settings()
+		assert(settings_panel.draft["aa_test"] == 2)
+		settings_panel._reset()
+		settings_panel.apply_button.pressed.emit()
+		assert(aa_test_samples == 0 and _startup_menu_ready())
+		DirAccess.remove_absolute(settings_path)
+		print("RETRO_RENTAL_MENU_FIRST_OK")
 		var shared_plex_test = preload("res://tests/shared_plex_connection.gd").new()
 		add_child(shared_plex_test)
 		await shared_plex_test.run()
@@ -619,6 +636,22 @@ func _ready() -> void:
 		_test_fire_tv_all_shelf_covers()
 		print("RETRO_RENTAL_SMOKE_OK")
 		get_tree().quit(0)
+
+# The saved Plex session is deliberately not restored here. Cold launch is
+# always a menu; only the Connect Plex / Return to store action opens a store.
+func _show_startup_menu() -> void:
+	full_store.hide_room()
+	store_room.hide_room()
+	plex_panel.hide()
+	settings_panel.hide()
+	store_overview.hide()
+	main_canvas.show()
+	_set_original_scene_visible(true)
+	(get_node("Camera3D") as Camera3D).current = true
+	connect_button.grab_focus()
+
+func _startup_menu_ready() -> bool:
+	return main_canvas.visible and not plex_panel.visible and not settings_panel.visible and not full_store.active and not store_room.active and load_phase.is_empty() and plex.token.is_empty() and plex.server_url.is_empty() and is_instance_valid(connect_button) and is_instance_valid(settings_button) and get_viewport().msaa_3d == Viewport.MSAA_DISABLED
 
 func _test_compact_wire_racks() -> void:
 	var fixture: Array = []
@@ -958,6 +991,10 @@ func _test_device_settings() -> void:
 	settings_panel.choices["aa_test"].pressed.emit()
 	_close_settings()
 	assert(get_viewport().msaa_3d == Viewport.MSAA_4X, "Cancel must not change AA")
+	_apply_aa_test("quality")
+	assert(aa_test_samples == 4 and get_viewport().msaa_3d == Viewport.MSAA_DISABLED, "Menu rendering must never use MSAA")
+	_apply_aa_test("quality", true)
+	assert(get_viewport().msaa_3d == Viewport.MSAA_4X)
 	_open_settings()
 	settings_panel.choices["aa_test"].pressed.emit()
 	settings_panel.apply_button.pressed.emit()
@@ -1618,7 +1655,7 @@ func _apply_device_preferences() -> void:
 	menu_scrim_gradient.colors = PackedColorArray([tint, Color(tint, 0.94), Color(tint, 0.12), Color(tint, 0.04)])
 	var graphics: String = device_preferences["graphics"]
 	get_viewport().scaling_3d_mode = Viewport.SCALING_3D_MODE_BILINEAR
-	_apply_aa_test(graphics)
+	_apply_aa_test(graphics, full_store.visible or store_room.visible)
 	Engine.max_fps = int(device_preferences["fps"])
 	full_store.set_banner_text(str(device_preferences["store_banner"]))
 	full_store.set_contact_shadows_enabled(device_preferences["shadows"] == "on" or (device_preferences["shadows"] == "preset" and graphics != "performance"))
@@ -1643,12 +1680,13 @@ func _apply_device_preferences() -> void:
 
 # Keep the MSAA experiment independent of the render scaling path which
 # previously produced stretched frames or crashes on some Android devices.
-func _apply_aa_test(graphics: String) -> void:
+func _apply_aa_test(graphics: String, store_rendering: bool = false) -> void:
 	var viewport := get_viewport()
 	var requested := Viewport.MSAA_DISABLED
-	match aa_test_samples:
-		2: requested = Viewport.MSAA_2X
-		4: requested = Viewport.MSAA_4X
+	if store_rendering:
+		match aa_test_samples:
+			2: requested = Viewport.MSAA_2X
+			4: requested = Viewport.MSAA_4X
 	var changed := viewport.msaa_3d != requested
 	if changed:
 		# Disable multisampling before resizing or changing sample count.
@@ -1918,7 +1956,7 @@ func _update_diagnostics() -> void:
 		str(device_preferences["graphics"]).capitalize(),
 		roundi(get_viewport().scaling_3d_scale * 100.0),
 		"Display default" if Engine.max_fps == 0 else str(Engine.max_fps)]
-	diagnostics.text += "\nAA test: " + _aa_test_label() + " (session only)"
+	diagnostics.text += "\nAA test: " + _aa_test_label() + " active | requested: " + ("Off" if aa_test_samples == 0 else "%dx MSAA" % aa_test_samples) + " (session only)"
 	if OS.get_name() == "Android":
 		var bridge = Engine.get_singleton("RetroRentalVault") if Engine.has_singleton("RetroRentalVault") else null
 		diagnostics.text += "\nPlayback bridge: " + _playback_bridge_mode(bridge, "restart").capitalize()
@@ -2139,6 +2177,7 @@ func _close_plex() -> void:
 	shelf_request_id = -1
 	plex.cancel()
 	plex_panel.visible = false
+	_apply_aa_test(str(device_preferences["graphics"]))
 	main_canvas.visible = true
 	_set_original_scene_visible(true)
 	(get_node("Camera3D") as Camera3D).current = true
@@ -2198,6 +2237,7 @@ func _logout() -> void:
 	full_store.set_rental_count(0)
 	plex_panel.visible = false
 	connect_button.text = "Connect Plex"
+	_apply_aa_test(str(device_preferences["graphics"]))
 	main_canvas.show()
 	status.text = "Signed out. Connect Plex to sign in again."
 	connect_button.grab_focus()
@@ -2759,6 +2799,7 @@ func _check_loading_complete() -> void:
 		_open_store_overview()
 
 func _open_store_overview() -> void:
+	_apply_aa_test(str(device_preferences["graphics"]), true)
 	full_store.interaction_enabled = false
 	full_store.overlay.hide()
 	store_overview.open()
@@ -3681,6 +3722,7 @@ func _full_exit() -> void:
 	beta_continue_button.show()
 	beta_manage_button.show()
 	_set_original_scene_visible(true)
+	_apply_aa_test(str(device_preferences["graphics"]))
 	main_canvas.visible = true
 	(get_node("Camera3D") as Camera3D).current = true
 	connect_button.text = "Return to store"
@@ -3715,6 +3757,7 @@ func _open_store() -> void:
 	_set_original_scene_visible(false)
 	get_viewport().gui_release_focus()
 	store_room.show_room(page_items)
+	_apply_aa_test(str(device_preferences["graphics"]), true)
 	_start_shelf_posters()
 
 func _start_page_preload() -> void:
@@ -3789,6 +3832,7 @@ func _hide_store() -> void:
 	plex.cancel_poster()
 	store_room.hide_room()
 	_set_original_scene_visible(true)
+	_apply_aa_test(str(device_preferences["graphics"]))
 	main_canvas.visible = true
 	(get_node("Camera3D") as Camera3D).current = true
 
@@ -4418,6 +4462,7 @@ func _beta_return_menu() -> void:
 	beta_continue_origin = false
 	_clear_plex_list()
 	plex_panel.hide()
+	_apply_aa_test(str(device_preferences["graphics"]))
 	main_canvas.show()
 	connect_button.grab_focus()
 

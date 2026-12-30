@@ -80,7 +80,7 @@ func _ready() -> void:
 				rows.add_child(description)
 				_add_choice(rows, "aa_test", "Anti-aliasing (session test)", AA_TEST_OPTIONS)
 				var aa_warning := Label.new()
-				aa_warning.text = "MSAA uses 100% 3D scale. Start with 2x. If rendering fails, force-stop and reopen; AA resets to Off."
+				aa_warning.text = "MSAA activates only inside the store, at 100% 3D scale. Start with 2x. Restarting returns to the menu with AA Off."
 				aa_warning.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 				aa_warning.add_theme_font_size_override("font_size", 16)
 				aa_warning.add_theme_color_override("font_color", RetroTheme.MUTED)
