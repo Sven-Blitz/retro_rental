@@ -1,0 +1,600 @@
+{
+  "artwork": [
+    {
+      "index": 3,
+      "title": "The General",
+      "year": 1926,
+      "file": "The General (1926) - Movie Poster 2.png",
+      "source": "https://commons.wikimedia.org/wiki/File:The_General_(1926)_-_Movie_Poster_2.png",
+      "sha256": "f534c784b61c38db542abb7957af01d9ff55e08d9e99e8b1d381b366d49d77f8"
+    },
+    {
+      "index": 4,
+      "title": "Safety Last!",
+      "year": 1923,
+      "file": "Safety last poster.jpg",
+      "source": "https://commons.wikimedia.org/wiki/File:Safety_last_poster.jpg",
+      "sha256": "5480c51c50cccaff4d520ebb2cba0cfc48cd3b99738c7386378c31dd9ba40f4d"
+    },
+    {
+      "index": 5,
+      "title": "Sherlock Jr.",
+      "year": 1924,
+      "file": "Sherlock Jr (1924) - 1.jpg",
+      "source": "https://commons.wikimedia.org/wiki/File:Sherlock_Jr_(1924)_-_1.jpg",
+      "sha256": "b833ce28c5c44e844cbb8775fe2331df7dfad16325d109a3b26d30a810672755"
+    },
+    {
+      "index": 6,
+      "title": "The Gold Rush",
+      "year": 1925,
+      "file": "Gold rush poster.jpg",
+      "source": "https://commons.wikimedia.org/wiki/File:Gold_rush_poster.jpg",
+      "sha256": "ae1ee5d852517a3170cca6b02ed6f6cee908e212bc9d773ea682cc5ec4f6ee0f"
+    },
+    {
+      "index": 7,
+      "title": "The Kid",
+      "year": 1921,
+      "file": "The Kid (1921) poster.jpg",
+      "source": "https://commons.wikimedia.org/wiki/File:The_Kid_(1921)_poster.jpg",
+      "sha256": "9fe233cdd428bbbbc00b7fda77c2fac36722cc779a8ba99d9bb834310fad045a"
+    },
+    {
+      "index": 8,
+      "title": "Seven Chances",
+      "year": 1925,
+      "file": "Seven Chances (poster, 1925).jpg",
+      "source": "https://commons.wikimedia.org/wiki/File:Seven_Chances_(poster,_1925).jpg",
+      "sha256": "66ffde6b6b6af08ce50adf314860545b308c85c9f34585e8585b94e4ecab887e"
+    },
+    {
+      "index": 9,
+      "title": "College",
+      "year": 1927,
+      "file": "College (1927) - 1.jpg",
+      "source": "https://commons.wikimedia.org/wiki/File:College_(1927)_-_1.jpg",
+      "sha256": "ef5454f89a322b9ac373a5681235a8925faebe6f1cd31d8d34000ef9d0b459e0"
+    },
+    {
+      "index": 10,
+      "title": "Steamboat Bill, Jr.",
+      "year": 1928,
+      "file": "Keaton Steamboat Bill Jr 1928.jpg",
+      "source": "https://commons.wikimedia.org/wiki/File:Keaton_Steamboat_Bill_Jr_1928.jpg",
+      "sha256": "99f8d429cd1f1c9f9706c56a72d2b91f0a72575436397ac17e421adf7545894f"
+    },
+    {
+      "index": 12,
+      "title": "Cops",
+      "year": 1922,
+      "file": "Cops 1922 poster.jpg",
+      "source": "https://commons.wikimedia.org/wiki/File:Cops_1922_poster.jpg",
+      "sha256": "ef58dce191ed8c1d1249cc6f6f7f17f9a80dcc81bfb732e37d27afeb6853c6df"
+    },
+    {
+      "index": 18,
+      "title": "The Freshman",
+      "year": 1925,
+      "file": "Poster - Freshman, The (1925) 02.jpg",
+      "source": "https://commons.wikimedia.org/wiki/File:Poster_-_Freshman,_The_(1925)_02.jpg",
+      "sha256": "5369c6a3babf47cf59a1826c00e7b614160a4e661ab114ec54bc0508a0e6666b"
+    },
+    {
+      "index": 21,
+      "title": "Speedy",
+      "year": 1928,
+      "file": "1928 - Rialto Theater - 10 Apr MC - Allentown PA.jpg",
+      "source": "https://commons.wikimedia.org/wiki/File:1928_-_Rialto_Theater_-_10_Apr_MC_-_Allentown_PA.jpg",
+      "sha256": "3108ec137d1e606e9d02c348f660e8194a7fdc5486cc2a92a50411a63cb69dc6"
+    },
+    {
+      "index": 23,
+      "title": "The Lost World",
+      "year": 1925,
+      "file": "The Lost World (1925) - 9.jpg",
+      "source": "https://commons.wikimedia.org/wiki/File:The_Lost_World_(1925)_-_9.jpg",
+      "sha256": "0d7afb6267e8d4a8f9b8dcd1d6074ef076faabd3500971c6de3f89b81b23c08d"
+    },
+    {
+      "index": 24,
+      "title": "The Thief of Bagdad",
+      "year": 1924,
+      "file": "The Thief of Bagdad (1924) - film poster.jpg",
+      "source": "https://commons.wikimedia.org/wiki/File:The_Thief_of_Bagdad_(1924)_-_film_poster.jpg",
+      "sha256": "0a1e8f2115d612db9b0239f95eae990f235295b5271038dce15996295b74c7db"
+    },
+    {
+      "index": 25,
+      "title": "The Mark of Zorro",
+      "year": 1920,
+      "file": "FairbanksMarkofZorro.jpg",
+      "source": "https://commons.wikimedia.org/wiki/File:FairbanksMarkofZorro.jpg",
+      "sha256": "af17e0189d8d54fa04854479c80a4e633ca8e26b92c17e5ae8068893395b5040"
+    },
+    {
+      "index": 26,
+      "title": "Robin Hood",
+      "year": 1922,
+      "file": "Douglas Fairbanks Robin Hood 1922 film poster.jpg",
+      "source": "https://commons.wikimedia.org/wiki/File:Douglas_Fairbanks_Robin_Hood_1922_film_poster.jpg",
+      "sha256": "d766fefb0d7861599681db973c75ffeac4dc0c85dfdd3415f942761c1ba5ade8"
+    },
+    {
+      "index": 27,
+      "title": "The Three Musketeers",
+      "year": 1921,
+      "file": "Three Musketeers poster.jpg",
+      "source": "https://commons.wikimedia.org/wiki/File:Three_Musketeers_poster.jpg",
+      "sha256": "100fe67ad6ec79403db096ad842f352fd2d70ab7c98ba20aebfea6c976774c5b"
+    },
+    {
+      "index": 28,
+      "title": "The Black Pirate",
+      "year": 1926,
+      "file": "Black pirate 1926 poster.jpg",
+      "source": "https://commons.wikimedia.org/wiki/File:Black_pirate_1926_poster.jpg",
+      "sha256": "8f5bcc0aad6d9199468e9157b9c25a515b70b02e67df1129e792fd05d81719b2"
+    },
+    {
+      "index": 30,
+      "title": "The Navigator",
+      "year": 1924,
+      "file": "Buster Keaton - The Navigator film poster.jpg",
+      "source": "https://commons.wikimedia.org/wiki/File:Buster_Keaton_-_The_Navigator_film_poster.jpg",
+      "sha256": "90d163caa863fcbac2ffdf599e84649172887f63d76e5b77e28de05a811ab71a"
+    },
+    {
+      "index": 31,
+      "title": "The Eagle",
+      "year": 1925,
+      "file": "The Eagle (1925) - 2.jpg",
+      "source": "https://commons.wikimedia.org/wiki/File:The_Eagle_(1925)_-_2.jpg",
+      "sha256": "bd759ec82ea0f662657e9cf72a167142e63c7e8a829c27c8b531616c16b90046"
+    },
+    {
+      "index": 35,
+      "title": "Nosferatu",
+      "year": 1922,
+      "file": "Nosferatu.jpg",
+      "source": "https://commons.wikimedia.org/wiki/File:Nosferatu.jpg",
+      "sha256": "19cda34961b2087cd1aca1e5236764cef89742a5bdf4055fb42d17624b062c00"
+    },
+    {
+      "index": 36,
+      "title": "The Phantom of the Opera",
+      "year": 1925,
+      "file": "Phantom of the opera 1925 poster.jpg",
+      "source": "https://commons.wikimedia.org/wiki/File:Phantom_of_the_opera_1925_poster.jpg",
+      "sha256": "42e37bf7bd50a4622c36d4e3a5a3969226b55cab3c9792308377ac56319ac553"
+    },
+    {
+      "index": 37,
+      "title": "The Cabinet of Dr. Caligari",
+      "year": 1920,
+      "file": "Das Kabinett des Doktor Caligari 1920 Poster.jpg",
+      "source": "https://commons.wikimedia.org/wiki/File:Das_Kabinett_des_Doktor_Caligari_1920_Poster.jpg",
+      "sha256": "022553a97f187c0971a426d241bff874926ab15878b123a5bd0e8723502fd425"
+    },
+    {
+      "index": 38,
+      "title": "Dr. Jekyll and Mr. Hyde",
+      "year": 1920,
+      "file": "Dr Jekyll and Mr Hyde 1920 poster.jpg",
+      "source": "https://commons.wikimedia.org/wiki/File:Dr_Jekyll_and_Mr_Hyde_1920_poster.jpg",
+      "sha256": "8f82f350cef3d3addf10196bf52d0ae901235a8d04832526151705e02340dc98"
+    },
+    {
+      "index": 39,
+      "title": "The Man Who Laughs",
+      "year": 1928,
+      "file": "The Man Who Laughs (1928) - 1.jpg",
+      "source": "https://commons.wikimedia.org/wiki/File:The_Man_Who_Laughs_(1928)_-_1.jpg",
+      "sha256": "8a44a1f51ad93f6ecb95126dfb094cfdfa0f6e5dcbd3378681db549b43160446"
+    },
+    {
+      "index": 40,
+      "title": "The Cat and the Canary",
+      "year": 1927,
+      "file": "CatandtheCanaryPoster.jpg",
+      "source": "https://commons.wikimedia.org/wiki/File:CatandtheCanaryPoster.jpg",
+      "sha256": "fa6a790f81210b274941b9ec79c727111c652dd7bffa61175fd1285a0b456e49"
+    },
+    {
+      "index": 45,
+      "title": "Frankenstein",
+      "year": 1910,
+      "file": "Poster Frankenstein film 1910.jpg",
+      "source": "https://commons.wikimedia.org/wiki/File:Poster_Frankenstein_film_1910.jpg",
+      "sha256": "385a16840feb85c577cfbade0073fa765b87959fd31ea0953bfb3390e19bba69"
+    },
+    {
+      "index": 46,
+      "title": "Faust",
+      "year": 1926,
+      "file": "Faust-1926-Poster-MGM.jpg",
+      "source": "https://commons.wikimedia.org/wiki/File:Faust-1926-Poster-MGM.jpg",
+      "sha256": "61711731698067e28eefecf88adedb6eb36a2a9e1b1fdf1d1e5c057d73053688"
+    },
+    {
+      "index": 48,
+      "title": "A Trip to the Moon",
+      "year": 1902,
+      "file": "Trip-to-moon-1902.jpg",
+      "source": "https://commons.wikimedia.org/wiki/File:Trip-to-moon-1902.jpg",
+      "sha256": "c8c28b6d8997aa8d890bd540b4bb875db0f5c89c45809bc138bcb73c0a812e6e"
+    },
+    {
+      "index": 50,
+      "title": "Aelita",
+      "year": 1924,
+      "file": "Aelita 1924 still 04.jpg",
+      "source": "https://commons.wikimedia.org/wiki/File:Aelita_1924_still_04.jpg",
+      "sha256": "35319116f0b8d38f64c31643473702bb8d18e3f7cba04d719f16e5839e5972fe"
+    },
+    {
+      "index": 52,
+      "title": "20,000 Leagues Under the Sea",
+      "year": 1916,
+      "file": "Allen Holubar as Captain Nemo (1916).jpg",
+      "source": "https://commons.wikimedia.org/wiki/File:Allen_Holubar_as_Captain_Nemo_(1916).jpg",
+      "sha256": "5b4f0422c76be12bee9afbb394c4531f43542f4e00c40fd7701c18e08d330f77"
+    },
+    {
+      "index": 55,
+      "title": "The Passion of Joan of Arc",
+      "year": 1928,
+      "file": "Passion of Joan of Arc movie poster.jpg",
+      "source": "https://commons.wikimedia.org/wiki/File:Passion_of_Joan_of_Arc_movie_poster.jpg",
+      "sha256": "584afac6c15d0bffc824fc24c75c5d21f44e70dda0007e2d52239000d1da436c"
+    },
+    {
+      "index": 56,
+      "title": "Sunrise",
+      "year": 1927,
+      "file": "Sunrise vintage.jpg",
+      "source": "https://commons.wikimedia.org/wiki/File:Sunrise_vintage.jpg",
+      "sha256": "badc7c1746f141a7ad1c1f906b47d965ccf85e31a7482c74a165e9778d3338b0"
+    },
+    {
+      "index": 57,
+      "title": "Greed",
+      "year": 1924,
+      "file": "Greed, 1924, 13 rapacità.jpg",
+      "source": "https://commons.wikimedia.org/wiki/File:Greed,_1924,_13_rapacità.jpg",
+      "sha256": "fe9f5ed68d905a5723460ee54e37e56ab3358b09095561c5623dbf9c69ddfc15"
+    },
+    {
+      "index": 58,
+      "title": "Broken Blossoms",
+      "year": 1919,
+      "file": "Broken blossoms poster.jpg",
+      "source": "https://commons.wikimedia.org/wiki/File:Broken_blossoms_poster.jpg",
+      "sha256": "ef4a58a6fc566301715de202b410078b05b133b32a6010dfd5ccde79b95666c4"
+    },
+    {
+      "index": 59,
+      "title": "The Four Horsemen of the Apocalypse",
+      "year": 1921,
+      "file": "Poster - Four Horsemen of the Apocalypse, The 02.jpg",
+      "source": "https://commons.wikimedia.org/wiki/File:Poster_-_Four_Horsemen_of_the_Apocalypse,_The_02.jpg",
+      "sha256": "7baa451cb703580abdcbbfbe2160e0ff2e1a18d61e3c4986cf0b55949792e7a4"
+    },
+    {
+      "index": 60,
+      "title": "The Big Parade",
+      "year": 1925,
+      "file": "The Big Parade (1925) poster 1.jpg",
+      "source": "https://commons.wikimedia.org/wiki/File:The_Big_Parade_(1925)_poster_1.jpg",
+      "sha256": "c64e6b35a86d4d14dd22ec2d7fd7a2e14c60eb392fc28f65e2c2e14d165acc5a"
+    },
+    {
+      "index": 61,
+      "title": "Wings",
+      "year": 1927,
+      "file": "Wings (1927) poster.jpg",
+      "source": "https://commons.wikimedia.org/wiki/File:Wings_(1927)_poster.jpg",
+      "sha256": "6abb64ada77968a87e6ee9e03e994803c00f977533c181c0bed68a77392c50f9"
+    },
+    {
+      "index": 62,
+      "title": "The Crowd",
+      "year": 1928,
+      "file": "Film still from The Crowd (1928) - fairground.jpg",
+      "source": "https://commons.wikimedia.org/wiki/File:Film_still_from_The_Crowd_(1928)_-_fairground.jpg",
+      "sha256": "38a60ece235d643b72e60ab05f1b5025204a8e226b789bed4eb4d60b30f1e9fb"
+    },
+    {
+      "index": 75,
+      "title": "The Great Train Robbery",
+      "year": 1903,
+      "file": "Great Train Robbery Poster.jpeg",
+      "source": "https://commons.wikimedia.org/wiki/File:Great_Train_Robbery_Poster.jpeg",
+      "sha256": "3f76b6bcc0d5804e1911d95da31305e895514240a74e09ded5419b10cbb0a622"
+    },
+    {
+      "index": 76,
+      "title": "The Covered Wagon",
+      "year": 1923,
+      "file": "The Covered Wagon poster 1923.jpg",
+      "source": "https://commons.wikimedia.org/wiki/File:The_Covered_Wagon_poster_1923.jpg",
+      "sha256": "eeb39509c262eab6445e43d34c68038e02f3cf4989ce1b67e6b8d06c4ecec972"
+    },
+    {
+      "index": 89,
+      "title": "Gertie the Dinosaur",
+      "year": 1914,
+      "file": "Gertie (1).JPG",
+      "source": "https://commons.wikimedia.org/wiki/File:Gertie_(1).JPG",
+      "sha256": "2b94d046b33e4b269fd19adabe12c7d641803e6ae35bd94ffe7f4e419625afb1"
+    },
+    {
+      "index": 91,
+      "title": "Feline Follies",
+      "year": 1919,
+      "file": "Felix Prototype.jpg",
+      "source": "https://commons.wikimedia.org/wiki/File:Felix_Prototype.jpg",
+      "sha256": "114d73d4b8feb83165f35cd2a136eb9c4399944368b5b0adf1716b8cd8f349d5"
+    },
+    {
+      "index": 97,
+      "title": "Nanook of the North",
+      "year": 1922,
+      "file": "Nanook of the North (1922) - 5.jpg",
+      "source": "https://commons.wikimedia.org/wiki/File:Nanook_of_the_North_(1922)_-_5.jpg",
+      "sha256": "fe54763431dc5a4aa98501ca8fb63e9d707639d57208ead979d88438ed453d38"
+    },
+    {
+      "index": 99,
+      "title": "Man with a Movie Camera",
+      "year": 1929,
+      "file": "Man with a movie camera 1929 1.png",
+      "source": "https://commons.wikimedia.org/wiki/File:Man_with_a_movie_camera_1929_1.png",
+      "sha256": "66960a515ddf3e7712d1c478340a8b57291e00a06ff0c90b886e70c4f0e17298"
+    },
+    {
+      "index": 100,
+      "title": "Moana",
+      "year": 1926,
+      "file": "Moana (1926) - 2.jpg",
+      "source": "https://commons.wikimedia.org/wiki/File:Moana_(1926)_-_2.jpg",
+      "sha256": "804652e83eff3dcc85a00036f70cd430af4e7ad19053c1ac017677fde62b078d"
+    },
+    {
+      "index": 16,
+      "title": "The Scarecrow",
+      "year": 1920,
+      "file": "The Scarecrow 1920.jpg",
+      "source": "https://commons.wikimedia.org/wiki/File:The_Scarecrow_1920.jpg",
+      "sha256": "8cef5452534a56b3bd9179f2b0d5c96651c042359f2cf72889d8db1afee91faa"
+    },
+    {
+      "index": 29,
+      "title": "Don Q, Son of Zorro",
+      "year": 1925,
+      "file": "Don Q Son of Zorro - film poster.jpg",
+      "source": "https://commons.wikimedia.org/wiki/File:Don_Q_Son_of_Zorro_-_film_poster.jpg",
+      "sha256": "d2d7469af80f01581479b279e1d44e1e557b04ccba86323ff7ed655744d4b6a1"
+    },
+    {
+      "index": 32,
+      "title": "The Gaucho",
+      "year": 1927,
+      "file": "The Gaucho Poster.jpg",
+      "source": "https://commons.wikimedia.org/wiki/File:The_Gaucho_Poster.jpg",
+      "sha256": "e75a4e2d64ab54af670eb3536b2c894bef89c97325eda2add24b190563824c72"
+    },
+    {
+      "index": 33,
+      "title": "The Prisoner of Zenda",
+      "year": 1922,
+      "file": "The Prisoner of Zenda (1922) - 15.jpg",
+      "source": "https://commons.wikimedia.org/wiki/File:The_Prisoner_of_Zenda_(1922)_-_15.jpg",
+      "sha256": "77f7b50606baa30c006d184c05d15235b3aa5f3808c3c1efee70d1cc36ea1e0a"
+    },
+    {
+      "index": 34,
+      "title": "The Sea Beast",
+      "year": 1926,
+      "file": "The Sea Beast (1926) - 1.jpg",
+      "source": "https://commons.wikimedia.org/wiki/File:The_Sea_Beast_(1926)_-_1.jpg",
+      "sha256": "6fcccb8e4de4e1f3efcf23aeb098dbde90e3f7c7209b73fededcec77cc4a8ff2"
+    },
+    {
+      "index": 41,
+      "title": "The Bat",
+      "year": 1926,
+      "file": "The Bat (1926) - 3.jpg",
+      "source": "https://commons.wikimedia.org/wiki/File:The_Bat_(1926)_-_3.jpg",
+      "sha256": "835a54ba6aa2914e74f97a8af4eabcb7271b392369f5c145f75ac3dd58a6c33d"
+    },
+    {
+      "index": 42,
+      "title": "The Unknown",
+      "year": 1927,
+      "file": "The Unknown 1927 film poster.jpg",
+      "source": "https://commons.wikimedia.org/wiki/File:The_Unknown_1927_film_poster.jpg",
+      "sha256": "9f4538954cfaf8d6b1e85bc22a4ccee86c1c0d9750568d0d16952cfc60c61e60"
+    },
+    {
+      "index": 51,
+      "title": "A Trip to Mars",
+      "year": 1918,
+      "file": "A Trip to Mars aka Himmelskibet advertisement 1920.jpg",
+      "source": "https://commons.wikimedia.org/wiki/File:A_Trip_to_Mars_aka_Himmelskibet_advertisement_1920.jpg",
+      "sha256": "ba9028c7c81b3908f74b318436072ff91fa47ac1906c0ae60ce9cfad5c778df3"
+    },
+    {
+      "index": 63,
+      "title": "The Scarlet Letter",
+      "year": 1926,
+      "file": "The Scarlet Letter (1926) - 2.jpg",
+      "source": "https://commons.wikimedia.org/wiki/File:The_Scarlet_Letter_(1926)_-_2.jpg",
+      "sha256": "867fee37e14c660df07b7c209364a959007545f0947af7cec163290e3885d05a"
+    },
+    {
+      "index": 67,
+      "title": "The Divorcee",
+      "year": 1930,
+      "file": "Norma Shearer in The Divorcee (1930 Poster).jpg",
+      "source": "https://commons.wikimedia.org/wiki/File:Norma_Shearer_in_The_Divorcee_(1930_Poster).jpg",
+      "sha256": "8c0e8faa5fa260a42062554a462b6cea93c32ce651649453c2e7fd753e851d0a"
+    },
+    {
+      "index": 68,
+      "title": "Underworld",
+      "year": 1927,
+      "file": "Underworld film poster 1927.jpg",
+      "source": "https://commons.wikimedia.org/wiki/File:Underworld_film_poster_1927.jpg",
+      "sha256": "ceaa36504b2870ea5c39d8d2fdd5c52978b9c78e8e6f7b2b3edae7803fa9ccbb"
+    },
+    {
+      "index": 69,
+      "title": "The Jazz Singer",
+      "year": 1927,
+      "file": "The Jazz Singer 1927 Poster.jpg",
+      "source": "https://commons.wikimedia.org/wiki/File:The_Jazz_Singer_1927_Poster.jpg",
+      "sha256": "276446f161a994852a5d7eef1523f9976969ccd46d1609c7ca469dc30670c5ce"
+    },
+    {
+      "index": 70,
+      "title": "The Broadway Melody",
+      "year": 1929,
+      "file": "Broadway Melody poster.jpg",
+      "source": "https://commons.wikimedia.org/wiki/File:Broadway_Melody_poster.jpg",
+      "sha256": "e79285ec664ad627f3a7424bcc8e383d529227b7ac467b2f8912dfa09e7270fb"
+    },
+    {
+      "index": 72,
+      "title": "Way Down East",
+      "year": 1920,
+      "file": "Waydowneast1.jpg",
+      "source": "https://commons.wikimedia.org/wiki/File:Waydowneast1.jpg",
+      "sha256": "5e62c86fc5083b648af89d1f0a7b86ff5b4f0d73c47d949c34584c694cc7ff7f"
+    },
+    {
+      "index": 73,
+      "title": "The Toll of the Sea",
+      "year": 1922,
+      "file": "Thetollofthesea-publicityphotos1922.jpg",
+      "source": "https://commons.wikimedia.org/wiki/File:Thetollofthesea-publicityphotos1922.jpg",
+      "sha256": "ca6e52482cbf4d4f7ddf36ab256de677fe6f448759577feaebdf4fab6bad6e2b"
+    },
+    {
+      "index": 78,
+      "title": "The Vanishing American",
+      "year": 1925,
+      "file": "The Vanishing American (1925) - 12.jpg",
+      "source": "https://commons.wikimedia.org/wiki/File:The_Vanishing_American_(1925)_-_12.jpg",
+      "sha256": "52097f694aab16f7206f847d9d67edef6d7c0b765392174bfde60393cf4de50c"
+    },
+    {
+      "index": 80,
+      "title": "The Trail of '98",
+      "year": 1928,
+      "file": "Emily Fitzroy-Tenen Holtz in The Trail of '98.jpg",
+      "source": "https://commons.wikimedia.org/wiki/File:Emily_Fitzroy-Tenen_Holtz_in_The_Trail_of_'98.jpg",
+      "sha256": "d2594ea3671f4f17b37fabe3bd3eeabeb72493daa7ff0977387021fdf3f3c82a"
+    },
+    {
+      "index": 81,
+      "title": "The Virginian",
+      "year": 1929,
+      "file": "The Virginian Poster.jpg",
+      "source": "https://commons.wikimedia.org/wiki/File:The_Virginian_Poster.jpg",
+      "sha256": "73c860477017dc9d57a243634f5eabf399f5b614a5651136ce44594693d5dd6c"
+    },
+    {
+      "index": 87,
+      "title": "Little Nemo",
+      "year": 1911,
+      "file": "Winsor McCay 1911 Little Nemo film still.jpg",
+      "source": "https://commons.wikimedia.org/wiki/File:Winsor_McCay_1911_Little_Nemo_film_still.jpg",
+      "sha256": "912581d7817cfd3bab2191e5f0c511ff6a57d45d62ced21143a92cbc3936c09c"
+    },
+    {
+      "index": 88,
+      "title": "How a Mosquito Operates",
+      "year": 1912,
+      "file": "How a Mosquito Operates (1).png",
+      "source": "https://commons.wikimedia.org/wiki/File:How_a_Mosquito_Operates_(1).png",
+      "sha256": "331b8c42629d4891879b946e5617ed4d4a6118b82db2f3a87236e5bb580aec63"
+    },
+    {
+      "index": 90,
+      "title": "The Sinking of the Lusitania",
+      "year": 1918,
+      "file": "Winsor McCay - The Sinking of the Lusitania still - Lusitania torpedoed.jpg",
+      "source": "https://commons.wikimedia.org/wiki/File:Winsor_McCay_-_The_Sinking_of_the_Lusitania_still_-_Lusitania_torpedoed.jpg",
+      "sha256": "5243a11b6c93830dcf8aa753a35f5a662a0605d166df4531275f58fe759698cb"
+    },
+    {
+      "index": 95,
+      "title": "Steamboat Willie",
+      "year": 1928,
+      "file": "Steamboat Willie1928.jpg",
+      "source": "https://commons.wikimedia.org/wiki/File:Steamboat_Willie1928.jpg",
+      "sha256": "564f572363b7692ea661bd787dad38c244958e81eef5a263d6bb89d03c5bd650"
+    },
+    {
+      "index": 96,
+      "title": "The Skeleton Dance",
+      "year": 1929,
+      "file": "The Skeleton Dance (1929).jpg",
+      "source": "https://commons.wikimedia.org/wiki/File:The_Skeleton_Dance_(1929).jpg",
+      "sha256": "55dd65abe64f5e8fd9251d95b7f3ce19e184377f842bb266e65b2cc0ecb48450"
+    }
+  ],
+  "films": [
+    {
+      "index": 85,
+      "title": "The Enchanted Drawing",
+      "year": 1900,
+      "file": "The Enchanted Drawing.ogv",
+      "duration_seconds": 89,
+      "frame_seconds": 25,
+      "source": "https://commons.wikimedia.org/wiki/File:The_Enchanted_Drawing.ogv",
+      "sha256": "5f3dd929bdf0453baa4c7fd5aabfa92f18e99f4ce45c7f7804096b0e8ab85793"
+    },
+    {
+      "index": 86,
+      "title": "Humorous Phases of Funny Faces",
+      "year": 1906,
+      "file": "Humorous Phases of Funny Faces HD.webm",
+      "duration_seconds": 180,
+      "frame_seconds": 35,
+      "source": "https://commons.wikimedia.org/wiki/File:Humorous_Phases_of_Funny_Faces_HD.webm",
+      "sha256": "eb39af7440501363893ac02f27b500260396f6326dbd5f86aebe1822743ce811"
+    },
+    {
+      "index": 45,
+      "title": "Frankenstein",
+      "year": 1910,
+      "file": "Frankenstein - Edison Mfg. Co., 1910.webm",
+      "duration_seconds": 726,
+      "frame_seconds": 230,
+      "source": "https://commons.wikimedia.org/wiki/File:Frankenstein_-_Edison_Mfg._Co.,_1910.webm",
+      "sha256": "be4853e7e3d0c7c20448cc98efaa8ecea3f8b66af21160016c1e3d8740e96ba4"
+    },
+    {
+      "index": 75,
+      "title": "The Great Train Robbery",
+      "year": 1903,
+      "file": "The Great Train Robbery (1903) - yt.webm",
+      "duration_seconds": 711,
+      "frame_seconds": 90,
+      "source": "https://commons.wikimedia.org/wiki/File:The_Great_Train_Robbery_(1903)_-_yt.webm",
+      "sha256": "66cc0314a8eb446ea29a7e5605836838ae7bb13d79ec279903cacf267c3bec5e"
+    },
+    {
+      "index": 13,
+      "title": "One Week",
+      "year": 1920,
+      "file": "One Week (1920).webm",
+      "duration_seconds": 1466,
+      "frame_seconds": 320,
+      "source": "https://commons.wikimedia.org/wiki/File:One_Week_(1920).webm",
+      "sha256": "21dbb8821f2aa6c53ed5b08a84ad483c93564bf7f6304108400e3513e4fad1fe"
+    }
+  ]
+}

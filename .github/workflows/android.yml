@@ -2,7 +2,7 @@ name: Android APK + App Bundle (release / debug)
 
 on:
   push:
-    branches: [main, store-design-v2, google-play-compliance]
+    branches: [main, store-design-v2, google-play-compliance, demo-store-preview]
   pull_request:
   workflow_dispatch:
     inputs:
@@ -32,7 +32,7 @@ jobs:
     steps:
       - name: Validate signed build branch
         if: github.event_name != 'pull_request'
-        run: test "$GITHUB_REF" = 'refs/heads/main' || test "$GITHUB_REF" = 'refs/heads/store-design-v2' || test "$GITHUB_REF" = 'refs/heads/google-play-compliance'
+        run: test "$GITHUB_REF" = 'refs/heads/main' || test "$GITHUB_REF" = 'refs/heads/store-design-v2' || test "$GITHUB_REF" = 'refs/heads/google-play-compliance' || test "$GITHUB_REF" = 'refs/heads/demo-store-preview'
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
@@ -88,6 +88,13 @@ jobs:
           timeout 60 godot --headless --path . --script res://tests/neighborhood_aisle.gd 2>&1 | tee build/neighborhood-aisle.log
           grep -q RETRO_RENTAL_NEIGHBORHOOD_AISLE_OK build/neighborhood-aisle.log
           if grep -E 'SCRIPT ERROR:|Parse Error:|ERROR:' build/neighborhood-aisle.log; then exit 1; fi
+      - name: Test independent Demo Store
+        shell: bash
+        run: |
+          set -euo pipefail
+          timeout 75 godot --headless --path . -- --demo-store-test 2>&1 | tee build/demo-store.log
+          grep -q RETRO_RENTAL_DEMO_STORE_OK build/demo-store.log
+          if grep -E 'SCRIPT ERROR:|Parse Error:|ERROR:' build/demo-store.log; then exit 1; fi
       - name: Test selectable storefront designs
         shell: bash
         run: |
@@ -143,6 +150,31 @@ jobs:
           javac -d /tmp/retro-playback-tests android-plugin/PlaybackMath.java android-plugin/tests/PlaybackMathTest.java
           java -cp /tmp/retro-playback-tests com.svenblitz.retrorental.PlaybackMathTest | tee build/playback-test.log
           grep -q RETRO_RENTAL_PLAYBACK_MATH_OK build/playback-test.log
+      - name: Cache prepared archival films
+        if: github.event_name != 'pull_request'
+        id: demo_archive_cache
+        uses: actions/cache/restore@v4
+        with:
+          path: android-plugin/demo/rr_classic_*.mp4
+          key: retro-archive-v1-${{ runner.os }}-${{ hashFiles('tools/demo_archive_sources.json', 'tools/prepare_demo_archive.py') }}
+      - name: Prepare full archival Demo Store films
+        if: github.event_name != 'pull_request' && steps.demo_archive_cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! command -v ffmpeg >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends ffmpeg
+          fi
+          command -v ffprobe
+          python3 tools/prepare_demo_archive.py --films-only | tee build/demo-archive.log
+          grep -q RETRO_RENTAL_ARCHIVE_OK build/demo-archive.log
+      - name: Save verified archival films immediately
+        if: github.event_name != 'pull_request' && steps.demo_archive_cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: android-plugin/demo/rr_classic_*.mp4
+          key: ${{ steps.demo_archive_cache.outputs.cache-primary-key }}
       - name: Prepare Android build template
         if: github.event_name != 'pull_request'
         shell: bash
@@ -156,6 +188,10 @@ jobs:
           test -f android/build/build.gradle
           mkdir -p android/build/src/main/java/com/svenblitz/retrorental
           cp android-plugin/{RetroRentalVault,RetroRentalPlayer,PlaybackMath,PlaybackRequest,PlexPlaybackProgress}.java android/build/src/main/java/com/svenblitz/retrorental/
+          mkdir -p android/build/src/main/res/raw
+          cp android-plugin/demo/demo1.mp4 android/build/src/main/res/raw/rr_demo1.mp4
+          cp android-plugin/demo/demo1.srt android/build/src/main/res/raw/rr_demo1_captions.srt
+          cp android-plugin/demo/rr_classic_*.mp4 android/build/src/main/res/raw/
           python3 android-plugin/install_manifest.py android/build/src/main/AndroidManifest.xml
           python3 android-plugin/install_player_dependencies.py android/build/build.gradle
       - name: Cache Gradle dependencies
@@ -287,6 +323,11 @@ jobs:
           assert struct.unpack(">II", data[16:24]) == (320, 180), "TV banner must be 320 x 180"
           print("Verified 320 x 180 Android TV banner:", match.group(1))
           PY
+          "$ANDROID_HOME/build-tools/35.0.1/aapt2" dump resources "$apk" > build/apk-resources.txt
+          for res in rr_demo1 rr_demo1_captions rr_classic_13 rr_classic_45 rr_classic_75 rr_classic_85 rr_classic_86; do
+            grep -q "raw/$res" build/apk-resources.txt
+          done
+          python3 tools/verify_demo_media.py "$apk"
           grep -q 'arm64-v8a' build/apk-info.txt
           grep -q 'x86_64' build/apk-info.txt
           grep -q 'armeabi-v7a' build/apk-info.txt
@@ -411,6 +452,7 @@ jobs:
                   assert loads > 0, path
           print("RETRO_RENTAL_AAB_VERIFIED: API 36, same certificate, TV app, all ABIs, 16 KiB alignment")
           PYVERIFY
+            python3 tools/verify_demo_media.py "$aab"
             (cd build && sha256sum "$(basename "$aab")" > AAB-SHA256SUMS.txt)
             echo "verified_release=true" >> "$GITHUB_OUTPUT"
           fi
@@ -443,6 +485,8 @@ jobs:
             build/store-progress.log
             build/storefront-design.log
             build/playback-test.log
+            build/demo-archive.log
+            build/demo-store.log
           if-no-files-found: warn
           retention-days: 14
 

@@ -83,6 +83,15 @@ public final class RetroRentalVault extends GodotPlugin {
         }
     }
 
+    /** No Plex session or remote URL is accepted for the bundled demo. */
+    @UsedByGodot public boolean playDemoMedia(String payload) {
+        try {
+            return openPlayback(PlaybackRequest.demo(getActivity(), payload), "");
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
     @UsedByGodot public int previewResume(String scope, String ratingKey, String metadata) {
         try {
             Activity activity = getActivity();
@@ -96,7 +105,7 @@ public final class RetroRentalVault extends GodotPlugin {
     private boolean openPlayback(PlaybackRequest request, String token) {
         Activity activity = getActivity();
         if (activity == null || activity.isFinishing() || activity.isDestroyed() ||
-                request == null || token == null || token.isEmpty() ||
+                request == null || token == null || (!request.isDemo() && token.isEmpty()) ||
                 !playbackOpen.compareAndSet(false, true)) return false;
         activity.runOnUiThread(() -> {
             if (activity.isFinishing() || activity.isDestroyed()) {

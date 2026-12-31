@@ -4,6 +4,9 @@ const RetroTheme = preload("res://scripts/retro_theme.gd")
 const DeviceSettings = preload("res://scripts/device_settings.gd")
 const RentalQueue = preload("res://scripts/rental_queue.gd")
 const StoreDirectory = preload("res://scripts/store_directory.gd")
+const DemoCatalog = preload("res://scripts/demo_catalog.gd")
+var demo_mode := false
+var demo_button: Button
 const DIRECTORY_PAGE_SIZE := 12
 var rental_keys: Array[String] = []
 var rental_scope := ""
@@ -369,7 +372,7 @@ func _ready() -> void:
 	settings_panel.media_libraries_requested.connect(_open_media_libraries_from_settings)
 	settings_panel.cancel_requested.connect(_close_settings)
 	# Smoke tests must never read or write the actual user's preferences.
-	if "--smoke-test" in OS.get_cmdline_user_args():
+	if "--smoke-test" in OS.get_cmdline_user_args() or "--demo-store-test" in OS.get_cmdline_user_args():
 		settings_path = "user://retro_rental_settings_smoke.cfg"
 	else:
 		device_preferences = DeviceSettings.load_preferences(settings_path)
@@ -384,6 +387,42 @@ func _ready() -> void:
 			get_tree().quit(1)
 			return
 		print("RETRO_RENTAL_PACKAGED_STARTUP_OK")
+		get_tree().quit(0)
+		return
+	if "--demo-store-test" in OS.get_cmdline_user_args():
+		rental_path = "user://retro_rental_demo_smoke_queue.cfg"
+		DirAccess.remove_absolute(rental_path)
+		assert(_startup_menu_ready() and demo_button.is_visible_in_tree())
+		_open_demo_store()
+		var deadline := Time.get_ticks_msec() + 30000
+		while (not full_store.active or not load_phase.is_empty() or full_store.shared_cover_textures.is_empty()) and Time.get_ticks_msec() < deadline:
+			await get_tree().process_frame
+		assert(demo_mode and full_store.active and load_phase.is_empty(), "Demo failed to open")
+		assert(plex.token.is_empty() and plex.server_url.is_empty() and plex.active_sources.is_empty(), "Demo must never use Plex")
+		assert(beta_items.size() >= 65 and full_sections.size() >= 6, "Demo catalog too small")
+		assert(not full_store.shared_cover_textures.is_empty(), "Local demo covers failed")
+		assert(full_sections[0]["title"] == DemoCatalog.WATCH_SHELF and full_sections[0]["items"].size() == 6)
+		for item in full_sections[0]["items"]:
+			assert(bool(item["_demo_playable"]) and not full_store.find_shelf(str(item["ratingKey"])).is_empty())
+		var watch_displays: Array = full_store.lobby_displays.filter(func(slot): return slot["department"] == DemoCatalog.WATCH_SHELF)
+		assert(watch_displays.size() >= 6 and watch_displays.all(func(slot): return bool(slot["item"]["_demo_playable"])))
+		_refresh_feature_artwork()
+		assert(watch_displays.all(func(slot): return bool(slot["item"]["_demo_playable"])), "Watch shelf must not rotate to browse-only")
+		_full_inspect(beta_items["900046"])
+		assert(watch_button.visible and not watch_button.disabled, "Full film playback is hidden")
+		assert(rental_scope == DemoCatalog.scope() and _save_rentals(["900001"]))
+		_close_store_overview()
+		_full_inspect(beta_items["900001"])
+		assert(watch_button.visible and not watch_button.disabled, "Sample playback is hidden")
+		_show_details(beta_items["900004"], true)
+		assert(not watch_button.visible and playback_status.text.contains("Browse-only"), "Browse title misrepresented")
+		_show_continue_watching()
+		assert(plex_text.text.contains("Demo Store"))
+		_close_plex()
+		assert(not demo_mode and _startup_menu_ready() and rental_scope.is_empty())
+		assert(RentalQueue.load_queue(DemoCatalog.scope(), rental_path).has("900001"))
+		DirAccess.remove_absolute(rental_path)
+		print("RETRO_RENTAL_DEMO_STORE_OK")
 		get_tree().quit(0)
 		return
 	if "--smoke-test" in OS.get_cmdline_user_args():
@@ -521,7 +560,7 @@ func _ready() -> void:
 		assert(smoke_poster_seen, "Poster background decode failed")
 		plex.cache.clear_scope()
 		assert(not get_tree().quit_on_go_back, "Android Back must not quit automatically")
-		assert(menu.get_child_count() == 4 and is_instance_valid(settings_button) and is_instance_valid(connect_button) and is_instance_valid(exit_button), "Polished menu actions missing")
+		assert(menu.get_child_count() == 5 and is_instance_valid(demo_button) and is_instance_valid(settings_button) and is_instance_valid(connect_button) and is_instance_valid(exit_button), "Polished menu actions missing")
 		assert(get_node_or_null("Camera3D") != null, "Missing camera")
 		assert(plex_panel != null and plex != null, "Plex interface not initialized")
 		connect_button.pressed.emit()
@@ -1687,7 +1726,7 @@ func _build_interface() -> void:
 	brand.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	layout.add_child(brand)
 	status = Label.new()
-	status.text = "Connect your media library to enter the store."
+	status.text = "Connect Plex or explore the demo store without an account."
 	status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	status.add_theme_font_size_override("font_size", 21)
 	status.add_theme_color_override("font_color", RetroTheme.MUTED)
@@ -1699,6 +1738,7 @@ func _build_interface() -> void:
 	menu.add_theme_constant_override("separation", 10)
 	layout.add_child(menu)
 	connect_button = _button("Connect Plex", _connect_from_menu, true)
+	demo_button = _button("Explore Demo Store", _open_demo_store)
 	settings_button = _button("Settings", _open_settings)
 	diagnostics_button = _button("Show diagnostics", _toggle_diagnostics)
 	exit_button = _button("Exit", func(): get_tree().quit())
@@ -1737,7 +1777,7 @@ func _apply_device_preferences() -> void:
 	get_viewport().scaling_3d_mode = Viewport.SCALING_3D_MODE_BILINEAR
 	_apply_aa_test(graphics, full_store.visible or store_room.visible)
 	Engine.max_fps = int(device_preferences["fps"])
-	full_store.set_banner_text(str(device_preferences["store_banner"]))
+	full_store.set_banner_text("DEMO STORE" if demo_mode else str(device_preferences["store_banner"]))
 	full_store.set_contact_shadows_enabled(device_preferences["shadows"] == "on" or (device_preferences["shadows"] == "preset" and graphics != "performance"))
 	full_store.camera.far = float(device_preferences["distance"])
 	full_store.cover_resolution = DeviceSettings.shelf_resolution(int(device_preferences["cover_resolution"]))
@@ -1797,10 +1837,10 @@ func _open_settings() -> void:
 		store_room.pause_room()
 	main_canvas.visible = false
 	settings_panel.open(device_preferences, aa_test_samples)
-	settings_panel.set_media_libraries_available(not plex.offline and not plex.server_url.is_empty() and not beta_libraries.is_empty())
+	settings_panel.set_media_libraries_available(not demo_mode and not plex.offline and not plex.server_url.is_empty() and not beta_libraries.is_empty())
 
 func _open_media_libraries_from_settings() -> void:
-	if plex.offline or beta_libraries.is_empty():
+	if demo_mode or plex.offline or beta_libraries.is_empty():
 		return
 	library_picker_origin = "store" if settings_origin == "full" else "manage"
 	settings_panel.hide()
@@ -2208,8 +2248,40 @@ func _clear_plex_list() -> void:
 		child.queue_free()
 
 func _connect_from_menu() -> void:
+	if demo_mode:
+		_close_plex()
 	var returning: bool = full_store_session and not full_sections.is_empty() and (plex.offline or not plex.server_url.is_empty())
 	_open_plex(not returning)
+
+func _open_demo_store() -> void:
+	# Cancel only the live Plex session. Never erase saved credentials or its cache.
+	_close_plex()
+	demo_mode = true
+	offline_badge.hide()
+	for button in [full_logout_button, beta_continue_button, beta_manage_button]:
+		if is_instance_valid(button):
+			button.hide()
+	plex_screen = "store_loading"
+	main_canvas.hide()
+	plex_panel.show()
+	full_stack.clear()
+	full_sections.clear()
+	beta_libraries.clear()
+	store_catalog_items = DemoCatalog.items()
+	store_catalog_collections = [{"title": DemoCatalog.WATCH_SHELF, "items": store_catalog_items.filter(func(item): return bool(item.get("_demo_playable", false)))}]
+	_index_beta_catalog(store_catalog_items, [])
+	_sync_rental_scope()
+	full_sections = _sections_for_current_layout()
+	full_store.set_banner_text("DEMO STORE")
+	full_queue.clear()
+	full_background.clear()
+	fallback_paths.clear()
+	preload_failed.clear()
+	_reset_artwork_retry_stats()
+	feature_rotate_at = Time.get_ticks_msec() + FEATURE_ROTATE_MS
+	warm_catalog_start = true
+	load_phase = "building"
+	_prepare_store_display.call_deferred()
 
 func _open_plex(pick_servers: bool = false) -> void:
 	_reset_phase3_navigation()
@@ -2232,6 +2304,8 @@ func _open_plex(pick_servers: bool = false) -> void:
 	plex.resume_or_signin(pick_servers)
 
 func _close_plex() -> void:
+	var leaving_demo := demo_mode
+	demo_mode = false
 	_reset_catalog_sync()
 	store_overview.hide()
 	_reset_phase3_navigation()
@@ -2266,6 +2340,19 @@ func _close_plex() -> void:
 	_set_original_scene_visible(true)
 	(get_node("Camera3D") as Camera3D).current = true
 	connect_button.text = "Connect Plex"
+	if leaving_demo:
+		for button in [full_logout_button, beta_continue_button, beta_manage_button]:
+			if is_instance_valid(button):
+				button.hide()
+		beta_items.clear()
+		beta_neighbors.clear()
+		beta_libraries.clear()
+		full_sections.clear()
+		rental_scope = ""
+		rental_keys.clear()
+		full_store.set_rental_count(0)
+		full_store.set_banner_text(str(device_preferences["store_banner"]))
+		status.text = "Connect Plex or explore the demo store without an account."
 	connect_button.grab_focus()
 
 func _restore_started() -> void:
@@ -2594,6 +2681,11 @@ func _reset_catalog_sync() -> void:
 	warm_catalog_start = false
 
 func _tick_catalog_sync() -> void:
+	if demo_mode:
+		if full_store.active and full_store.interaction_enabled and not plex_panel.visible and feature_rotate_at > 0 and Time.get_ticks_msec() >= feature_rotate_at:
+			feature_rotate_at = Time.get_ticks_msec() + FEATURE_ROTATE_MS
+			_refresh_feature_artwork()
+		return
 	var in_store: bool = full_store_session and full_store.active and full_store.interaction_enabled and not plex_panel.visible and load_phase.is_empty() and not main_canvas.visible
 	if full_store_session and app_in_foreground and not plex.server_url.is_empty() and not offline_probe_busy and not ("--smoke-test" in OS.get_cmdline_user_args()) and Time.get_ticks_msec() >= offline_probe_at:
 		_check_store_connection()
@@ -2665,7 +2757,7 @@ func _store_inventory_error(message: String) -> void:
 	_browse_button("Cancel", _close_plex)
 
 func _sections_for_current_layout() -> Array:
-	var sections: Array = preload("res://scripts/store_catalog.gd").new().build(store_catalog_items, store_catalog_collections if device_preferences["departments"] != "genres only" else [])
+	var sections: Array = preload("res://scripts/store_catalog.gd").new().build(store_catalog_items, store_catalog_collections if demo_mode or device_preferences["departments"] != "genres only" else [])
 	if device_preferences["sort"] != "title":
 		var field := "addedAt" if device_preferences["sort"] == "recent" else "rating"
 		for section in sections:
@@ -3154,13 +3246,15 @@ func _show_details(item: Dictionary, from_store: bool = false) -> void:
 		resume_key = key
 		resume_kind = kind
 		_update_resume_button()
-		if not resume_button.disabled:
+		if demo_mode and not bool(item.get("_demo_playable", false)):
+			primary = null
+		elif not resume_button.disabled:
 			primary = resume_button
 		if beta_items.has(key) and not _playback_scope().is_empty():
 			_sync_rental_scope()
 			var rental_button := _footer_button("Remove from rental queue" if rental_keys.has(key) else "Add to rental queue", func(): pass)
 			rental_button.pressed.connect(_toggle_rental.bind(key, rental_button, playback_status))
-		if not ("--smoke-test" in OS.get_cmdline_user_args()):
+		if not demo_mode and not ("--smoke-test" in OS.get_cmdline_user_args()):
 			_refresh_resume_preview.call_deferred(key, playback_status)
 	elif kind == "album" and plex.valid_media_key(key):
 		var audio := _album_tracks(key)
@@ -3189,7 +3283,7 @@ func _show_details(item: Dictionary, from_store: bool = false) -> void:
 	if not ("--smoke-test" in OS.get_cmdline_user_args()):
 		if not poster_path.is_empty():
 			poster_status.text = "Loading cover…"
-			plex.load_poster(poster_path, poster_request_id)
+			_load_catalog_poster(poster_path, poster_request_id)
 		else:
 			_next_detail_background.call_deferred(poster_request_id)
 
@@ -3235,7 +3329,17 @@ func _next_detail_background(previous_request: int) -> void:
 	detail_background_path = ""
 	poster_request_id += 1
 	detail_background_request_id = poster_request_id
-	plex.load_poster(path, detail_background_request_id)
+	_load_catalog_poster(path, detail_background_request_id)
+
+func _load_catalog_poster(path: String, request_id: int) -> void:
+	if demo_mode:
+		var image := DemoCatalog.cover(path)
+		if image != null:
+			_poster_ready.call_deferred(request_id, image)
+		else:
+			_poster_failed.call_deferred(request_id)
+	else:
+		plex.load_poster(path, request_id)
 
 func _poster_ready(request_id: int, image: Image) -> void:
 	if request_id == detail_background_request_id and request_id == poster_request_id and plex_screen in ["detail", "store_detail", "tv_episode"]:
@@ -3641,6 +3745,21 @@ func _schedule_full_pump() -> void:
 
 func _full_next_poster() -> void:
 	full_pump_scheduled = false
+	if demo_mode:
+		if not full_store.active or load_phase in ["building", "failed"] or (load_phase == "display" and not display_geometry_ready):
+			return
+		for i in range(4):
+			var entry := _take_full_poster_request()
+			if entry.is_empty():
+				return
+			var image := DemoCatalog.cover(str(entry["path"]))
+			if image != null:
+				full_store.set_feature_cover(str(entry["path"]), image)
+				for key in entry["keys"]:
+					full_store.set_cover(key, image)
+		if not full_queue.is_empty() or not full_background.is_empty():
+			_schedule_full_pump()
+		return
 	if not full_store.active and load_phase != "artwork":
 		return
 	if load_phase == "display" and not display_geometry_ready:
@@ -3796,6 +3915,9 @@ func _tv_list_back() -> void:
 
 
 func _full_exit() -> void:
+	if demo_mode:
+		_close_plex()
+		return
 	_cancel_full_workers()
 	plex.cancel_poster()
 	full_request_id = -1
@@ -4060,6 +4182,8 @@ func _catalog_rating_key(value) -> String:
 	return candidate if plex.valid_media_key(candidate) else ""
 
 func _item_playback_scope(key: String) -> String:
+	if demo_mode:
+		return DemoCatalog.scope()
 	var route: Dictionary = plex.source_for_key(key)
 	return str(route.get("scope", "")) if "~" in key else _playback_scope()
 
@@ -4130,6 +4254,14 @@ func _test_playback_bridge() -> void:
 func _update_resume_button() -> void:
 	if not is_instance_valid(resume_button):
 		return
+	if demo_mode and not bool(resume_preview.get("_demo_playable", false)):
+		resume_button.disabled = true
+		watch_button.disabled = true
+		resume_button.hide()
+		watch_button.hide()
+		if is_instance_valid(playback_status):
+			playback_status.text = "Browse-only classic title. Find full films on the WATCH NOW shelf."
+		return
 	if is_instance_valid(watch_button):
 		watch_button.disabled = plex.offline
 		_style_footer_focus(watch_button)
@@ -4167,6 +4299,8 @@ func _update_resume_button() -> void:
 	_set_resume_display(position)
 
 func _playback_scope() -> String:
+	if demo_mode:
+		return DemoCatalog.scope()
 	if not plex.cache.scope.is_empty():
 		return plex.cache.scope
 	# Keep the private identity stable even if catalog caching is unavailable.
@@ -4387,6 +4521,9 @@ func _test_playback_sources() -> void:
 	print("RETRO_RENTAL_PLAYBACK_SOURCES_OK")
 
 func _play_selected_media(key: String, mode: String = "auto") -> void:
+	if demo_mode:
+		_play_demo_media(key, mode)
+		return
 	var status := playback_status
 	if playback_requesting or not is_instance_valid(status) or not plex.valid_media_key(key):
 		return
@@ -4466,6 +4603,22 @@ func _play_selected_media(key: String, mode: String = "auto") -> void:
 	status.text = "No compatible media source was found."
 
 
+func _play_demo_media(key: String, mode: String) -> void:
+	if not is_instance_valid(playback_status) or not bool(beta_items.get(key, {}).get("_demo_playable", false)):
+		return
+	if not Engine.has_singleton("RetroRentalVault"):
+		playback_status.text = "Demo playback is available in the Android app."
+		return
+	var bridge = Engine.get_singleton("RetroRentalVault")
+	if not _native_has_method(bridge, &"playDemoMedia"):
+		playback_status.text = "Update to the latest demo preview for playback."
+		return
+	var options := {"rating_key": key, "resume_mode": mode, "preview_ms": resume_position if mode == "resume" else 0}
+	for option in ["subtitle_language", "subtitle_size", "subtitle_color", "subtitle_position"]:
+		options[option] = device_preferences[option]
+	var opened: bool = bridge.playDemoMedia(JSON.stringify(options))
+	playback_status.text = "" if opened else "Could not open the bundled film. Try again."
+
 func _poster_worker_limit() -> int:
 	if fire_tv_stick and load_phase != "artwork":
 		var workers := "display_workers" if load_phase == "display" else "background_workers"
@@ -4506,7 +4659,7 @@ func _next_tv_thumb() -> void:
 		tv_thumb_button = entry["button"]
 		tv_thumb_episode = entry["episode"]
 		poster_request_id += 1
-		plex.load_poster(str(entry["path"]), poster_request_id)
+		_load_catalog_poster(str(entry["path"]), poster_request_id)
 		return
 
 func _brand_button(button: Button) -> void:
@@ -4538,6 +4691,8 @@ func _index_beta_catalog(items: Array, children: Array) -> void:
 			beta_neighbors[key] = {"previous": _catalog_rating_key(episodes[i-1].get("ratingKey", "")) if i > 0 else "", "next": _catalog_rating_key(episodes[i+1].get("ratingKey", "")) if i + 1 < episodes.size() else ""}
 
 func _watch_status(item: Dictionary) -> String:
+	if demo_mode and not bool(item.get("_demo_playable", false)):
+		return "Browse only"
 	var offset := _resume_offset(_playback_milliseconds(item.get("viewOffset", 0)), _item_duration(item))
 	var key := _catalog_rating_key(item.get("ratingKey", ""))
 	if not key.is_empty() and Engine.has_singleton("RetroRentalVault"):
@@ -4589,6 +4744,16 @@ func _show_continue_watching() -> void:
 	plex_close.text = "Back" if not phase3_entry.is_empty() else "Back to menu"
 	plex_close.grab_focus()
 	phase3_continue_request += 1
+	if demo_mode:
+		plex_text.text = "Continue Watching — Demo Store"
+		for item in beta_items.values():
+			if bool(item.get("_demo_playable", false)) and _watch_status(item) == "In progress":
+				_continue_row(item)
+		if plex_list.get_child_count() == 0:
+			plex_text.text += "\nPlay a film from WATCH NOW to save a position."
+		_finish_continue_rows()
+		_next_tv_thumb.call_deferred()
+		return
 	if plex.offline:
 		plex_text.text = "Continue Watching — last synced"
 		for item in beta_items.values():
@@ -5113,7 +5278,7 @@ func _render_checkout() -> void:
 	plex_text.text = "Checkout • %d title%s in your rental queue" % [rental_keys.size(), "" if rental_keys.size() == 1 else "s"]
 	_browse_button("Back", _phase3_back).grab_focus()
 	for key in rental_keys:
-		if not plex.offline and beta_items.has(key):
+		if not plex.offline and beta_items.has(key) and (not demo_mode or bool(beta_items[key].get("_demo_playable", false))):
 			_browse_button("Play next rental", _play_next_rental.bind(key))
 			break
 	_browse_button("Find a title", _phase3_choose.bind("search"))
