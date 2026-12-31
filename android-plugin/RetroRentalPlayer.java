@@ -41,7 +41,6 @@ import androidx.media3.common.TrackSelectionOverride;
 import androidx.media3.common.Tracks;
 import androidx.media3.common.util.UnstableApi;
 import androidx.media3.datasource.DataSource;
-import androidx.media3.datasource.DefaultHttpDataSource;
 import androidx.media3.datasource.okhttp.OkHttpDataSource;
 import okhttp3.HttpUrl;
 import okhttp3.OkHttpClient;
@@ -384,16 +383,16 @@ final class RetroRentalPlayer extends Dialog {
         }
     }
 
-    private DataSource.Factory trailerDataSource() {
-        HttpUrl serverUrl = HttpUrl.get(request.server);
-        // Supply Plex credentials only on a network hop to this Plex origin.
-        // Provider redirects (including HTTP Plex -> HTTPS CDN) never get them.
+    private DataSource.Factory plexDataSource() {
+        HttpUrl serverUrl = HttpUrl.get(request.server.isEmpty() ? request.uri.toString() : request.server);
+        // Bind credentials to the selected HTTPS Plex origin on every hop,
+        // including HLS segments, subtitle requests and redirected media.
         OkHttpClient client = new OkHttpClient.Builder().addNetworkInterceptor(chain -> {
             Request current = chain.request();
             HttpUrl url = current.url();
             boolean plexOrigin = PlaybackMath.sameOrigin(serverUrl.scheme(), serverUrl.host(), serverUrl.port(),
                     url.scheme(), url.host(), url.port());
-            if (!plexOrigin && !url.isHttps()) throw new java.io.IOException("Insecure trailer redirect");
+            if (!url.isHttps()) throw new java.io.IOException("Insecure Plex media connection");
             Request.Builder outbound = current.newBuilder();
             for (Map.Entry<String, String> header : headers.entrySet()) {
                 outbound.removeHeader(header.getKey());
@@ -436,10 +435,7 @@ final class RetroRentalPlayer extends Dialog {
         exit.requestFocus();
         try {
             DataSource.Factory http = request.isAlternateProvider() ? providerDataSource() :
-                    request.isTrailer ? trailerDataSource() : new DefaultHttpDataSource.Factory()
-                    .setDefaultRequestProperties(headers)
-                    .setAllowCrossProtocolRedirects(false)
-                    .setUserAgent("Retro Rental");
+                    plexDataSource();
             player = new ExoPlayer.Builder(getContext())
                     .setMediaSourceFactory(new DefaultMediaSourceFactory(http))
                     .build();

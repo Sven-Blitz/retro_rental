@@ -6,6 +6,8 @@ signal apply_requested(values: Dictionary)
 signal cancel_requested
 signal media_libraries_requested
 var media_library_button: Button
+var privacy_policy_button: Button
+const PRIVACY_POLICY_URL := "https://retro-rental.pages.dev/privacy"
 
 const AA_TEST_OPTIONS := [0, 2, 4]
 var draft: Dictionary = {}
@@ -101,6 +103,18 @@ func _ready() -> void:
 	content.add_child(error_label)
 	media_library_button = _button("Media libraries • Choose movies, TV, music and audiobooks", func(): media_libraries_requested.emit())
 	rows.add_child(media_library_button)
+	var privacy_heading := Label.new()
+	privacy_heading.text = "Privacy & support"
+	RetroTheme.ink(privacy_heading, "font_color", RetroTheme.GOLD)
+	rows.add_child(privacy_heading)
+	privacy_policy_button = _button("Privacy Policy • Open website", _open_privacy_policy)
+	rows.add_child(privacy_policy_button)
+	var privacy_hint := Label.new()
+	privacy_hint.text = "retro-rental.pages.dev/privacy — On TVs without a browser, open this address on another device. Manage saved Plex data with sign-out and Android app storage settings."
+	privacy_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	privacy_hint.add_theme_font_size_override("font_size", 16)
+	privacy_hint.add_theme_color_override("font_color", RetroTheme.MUTED)
+	rows.add_child(privacy_hint)
 	var footer := HBoxContainer.new()
 	footer.add_theme_constant_override("separation", 10)
 	content.add_child(footer)
@@ -118,6 +132,7 @@ func _ready() -> void:
 	for key in choices:
 		ordered.append(choices[key])
 	ordered.append(media_library_button)
+	ordered.append(privacy_policy_button)
 	ordered.append(apply_button)
 	for i in range(ordered.size()):
 		ordered[i].focus_neighbor_top = ordered[i].get_path_to(ordered[maxi(i - 1, 0)])
@@ -389,6 +404,15 @@ func _refresh() -> void:
 			caption = {"en": "English", "es": "Spanish", "fr": "French", "de": "German", "ja": "Japanese"}.get(value, caption)
 		choices[key].text = caption + "  ›"
 
+func _open_privacy_policy() -> void:
+	var result := OS.shell_open(PRIVACY_POLICY_URL)
+	if result != OK:
+		show_error("Open " + PRIVACY_POLICY_URL + " on a phone or computer.")
+
 func set_media_libraries_available(available: bool) -> void:
 	media_library_button.disabled = not available
 	_style_button_focus(media_library_button)
+	# Skip the disabled media selector on cold launch; keep privacy reachable by D-pad.
+	var last_choice: Button = choices[choices.keys().back()]
+	last_choice.focus_neighbor_bottom = last_choice.get_path_to(media_library_button if available else privacy_policy_button)
+	privacy_policy_button.focus_neighbor_top = privacy_policy_button.get_path_to(media_library_button if available else last_choice)
