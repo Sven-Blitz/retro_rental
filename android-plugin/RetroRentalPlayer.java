@@ -61,7 +61,7 @@ final class RetroRentalPlayer extends Dialog {
     private static final int GOLD = 0xffefbd56;
     private static final int CREAM = 0xfff6eddc;
     private static final int MUTED = 0xffa9bbd1;
-    private static final long HIDE_AFTER_MS = 5000;
+    private static final long HIDE_AFTER_MS = 2500;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private float listeningSpeed = 1f;
     private long sleepDeadline = 0;
@@ -73,6 +73,7 @@ final class RetroRentalPlayer extends Dialog {
     private final PlayerView video;
     private ExoPlayer player;
     private final LinearLayout chrome;
+    private final boolean compactControls;
     private final LinearLayout messagePanel;
     private final TextView message;
     private final ProgressBar spinner;
@@ -223,23 +224,29 @@ final class RetroRentalPlayer extends Dialog {
 
         chrome = new LinearLayout(activity);
         chrome.setOrientation(LinearLayout.VERTICAL);
-        chrome.setPadding(dp(20), dp(12), dp(20), dp(14));
+        // One compact row of actions on wide displays; retain two rows when space is limited.
+        android.content.res.Configuration configuration = getContext().getResources().getConfiguration();
+        float usableWidth = configuration.screenWidthDp / Math.max(1f, configuration.fontScale);
+        compactControls = usableWidth >= 720;
+        boolean inlineTitle = usableWidth >= 600;
+        chrome.setPadding(dp(12), dp(4), dp(12), dp(6));
         chrome.setBackgroundColor(0xe8101d32);
         View rule = new View(activity);
         rule.setBackgroundColor(GOLD);
         chrome.addView(rule, new LinearLayout.LayoutParams(-1, dp(2)));
-        TextView heading = label(title == null || title.trim().isEmpty() ? "Retro Rental" : title, 21, CREAM);
+        TextView heading = label(title == null || title.trim().isEmpty() ? "Retro Rental" : title, 17, CREAM);
         heading.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         heading.setSingleLine(true);
         heading.setEllipsize(TextUtils.TruncateAt.END);
-        heading.setPadding(0, dp(8), 0, dp(4));
-        chrome.addView(heading, new LinearLayout.LayoutParams(-1, -2));
+        heading.setPadding(0, dp(2), dp(8), dp(2));
+        if (!inlineTitle) chrome.addView(heading, new LinearLayout.LayoutParams(-1, -2));
 
         LinearLayout timeline = new LinearLayout(activity);
         timeline.setGravity(Gravity.CENTER_VERTICAL);
-        elapsed = label("0:00", 15, CREAM);
+        if (inlineTitle) timeline.addView(heading, new LinearLayout.LayoutParams(0, -2, 0.65f));
+        elapsed = label("0:00", 13, CREAM);
         elapsed.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
-        timeline.addView(elapsed, new LinearLayout.LayoutParams(dp(78), dp(48)));
+        timeline.addView(elapsed, new LinearLayout.LayoutParams(dp(56), dp(48)));
         seek = new SeekBar(activity);
         seek.setId(View.generateViewId());
         seek.setContentDescription("Playback position");
@@ -250,9 +257,9 @@ final class RetroRentalPlayer extends Dialog {
         seek.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(0xff36516d));
         seek.setBackground(focusBackground(false, true));
         timeline.addView(seek, new LinearLayout.LayoutParams(0, dp(48), 1f));
-        total = label("--:--", 15, MUTED);
+        total = label("--:--", 13, MUTED);
         total.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
-        timeline.addView(total, new LinearLayout.LayoutParams(dp(78), dp(48)));
+        timeline.addView(total, new LinearLayout.LayoutParams(dp(56), dp(48)));
         chrome.addView(timeline, new LinearLayout.LayoutParams(-1, -2));
 
         LinearLayout tracks = new LinearLayout(activity);
@@ -264,52 +271,63 @@ final class RetroRentalPlayer extends Dialog {
         audio.setEllipsize(TextUtils.TruncateAt.END);
         subtitles.setSingleLine(true);
         subtitles.setEllipsize(TextUtils.TruncateAt.END);
-        addButton(tracks, audio, 1f);
-        addButton(tracks, subtitles, 1f);
         markerButton = action("Skip intro", false, this::skipMarker);
         markerButton.setVisibility(View.GONE);
-        addButton(tracks, markerButton, 0.8f);
         more = action("More", false, this::showMore);
-        addButton(tracks, more, 0.65f);
-        chrome.addView(tracks, new LinearLayout.LayoutParams(-1, -2));
 
         LinearLayout buttons = new LinearLayout(activity);
         buttons.setGravity(Gravity.CENTER_VERTICAL);
         rewind = action("−10 sec", false, () -> skip(-10000));
         play = action("Pause", true, this::togglePlayback);
         forward = action("+30 sec", false, () -> skip(30000));
-        exit = action("Exit playback", false, this::dismiss);
-        addButton(buttons, rewind, 1f);
-        addButton(buttons, play, 1.15f);
-        addButton(buttons, forward, 1f);
-        addButton(buttons, exit, 1.65f);
+        exit = action(compactControls ? "Exit" : "Exit playback", false, this::dismiss);
+        exit.setContentDescription("Exit playback");
+        if (!compactControls) {
+            addButton(tracks, audio, 1f);
+            addButton(tracks, subtitles, 1f);
+            addButton(tracks, markerButton, 0.8f);
+            addButton(tracks, more, 0.65f);
+            chrome.addView(tracks, new LinearLayout.LayoutParams(-1, -2));
+        }
+        addButton(buttons, rewind, 0.85f);
+        addButton(buttons, play, 0.9f);
+        addButton(buttons, forward, 0.85f);
+        if (compactControls) {
+            addButton(buttons, audio, 1.25f);
+            addButton(buttons, subtitles, 1.35f);
+            addButton(buttons, markerButton, 1f);
+            addButton(buttons, more, 0.75f);
+        }
+        addButton(buttons, exit, compactControls ? 0.65f : 1.65f);
         chrome.addView(buttons, new LinearLayout.LayoutParams(-1, -2));
         frame.addView(chrome, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
 
-        Button[] row = {rewind, play, forward, exit};
-        for (int i = 0; i < row.length; i++) {
-            row[i].setNextFocusLeftId(row[Math.max(0, i - 1)].getId());
-            row[i].setNextFocusRightId(row[Math.min(row.length - 1, i + 1)].getId());
-            row[i].setNextFocusUpId((i < 2 ? audio : subtitles).getId());
-            row[i].setNextFocusDownId(row[i].getId());
+        if (!compactControls) {
+            Button[] row = {rewind, play, forward, exit};
+            for (int i = 0; i < row.length; i++) {
+                row[i].setNextFocusLeftId(row[Math.max(0, i - 1)].getId());
+                row[i].setNextFocusRightId(row[Math.min(row.length - 1, i + 1)].getId());
+                row[i].setNextFocusUpId((i < 2 ? audio : subtitles).getId());
+                row[i].setNextFocusDownId(row[i].getId());
+            }
+            exit.setNextFocusUpId(more.getId());
+            audio.setNextFocusLeftId(audio.getId());
+            audio.setNextFocusRightId(subtitles.getId());
+            subtitles.setNextFocusLeftId(audio.getId());
+            subtitles.setNextFocusRightId(more.getId());
+            more.setNextFocusLeftId(subtitles.getId());
+            more.setNextFocusUpId(seek.getId());
+            more.setNextFocusDownId(exit.getId());
+            markerButton.setNextFocusLeftId(subtitles.getId());
+            markerButton.setNextFocusRightId(more.getId());
+            markerButton.setNextFocusUpId(seek.getId());
+            markerButton.setNextFocusDownId(forward.getId());
+            audio.setNextFocusUpId(seek.getId());
+            subtitles.setNextFocusUpId(seek.getId());
+            audio.setNextFocusDownId(play.getId());
+            subtitles.setNextFocusDownId(exit.getId());
+            seek.setNextFocusDownId(audio.getId());
         }
-        exit.setNextFocusUpId(more.getId());
-        audio.setNextFocusLeftId(audio.getId());
-        audio.setNextFocusRightId(subtitles.getId());
-        subtitles.setNextFocusLeftId(audio.getId());
-        subtitles.setNextFocusRightId(more.getId());
-        more.setNextFocusLeftId(subtitles.getId());
-        more.setNextFocusUpId(seek.getId());
-        more.setNextFocusDownId(exit.getId());
-        markerButton.setNextFocusLeftId(subtitles.getId());
-        markerButton.setNextFocusRightId(more.getId());
-        markerButton.setNextFocusUpId(seek.getId());
-        markerButton.setNextFocusDownId(forward.getId());
-        audio.setNextFocusUpId(seek.getId());
-        subtitles.setNextFocusUpId(seek.getId());
-        audio.setNextFocusDownId(play.getId());
-        subtitles.setNextFocusDownId(exit.getId());
-        seek.setNextFocusDownId(audio.getId());
         seek.setNextFocusUpId(seek.getId());
 
         seek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
@@ -1013,8 +1031,11 @@ final class RetroRentalPlayer extends Dialog {
     }
 
     private void addButton(LinearLayout row, Button button, float weight) {
-        LinearLayout.LayoutParams layout = new LinearLayout.LayoutParams(0, dp(50), weight);
-        layout.setMargins(dp(4), dp(4), dp(4), 0);
+        button.setTextSize(14);
+        button.setSingleLine(true);
+        button.setEllipsize(TextUtils.TruncateAt.END);
+        LinearLayout.LayoutParams layout = new LinearLayout.LayoutParams(0, dp(48), weight);
+        layout.setMargins(dp(2), dp(2), dp(2), 0);
         row.addView(button, layout);
     }
 
@@ -1062,14 +1083,34 @@ final class RetroRentalPlayer extends Dialog {
         more.setEnabled(player != null);
         audio.setEnabled(ready && hasTrack(C.TRACK_TYPE_AUDIO));
         subtitles.setEnabled(ready);
-        audio.setText("Audio: " + selectedTrackName(C.TRACK_TYPE_AUDIO, "Automatic"));
-        subtitles.setText(request.isAudio ? "Speed: " + listeningSpeed + "x" : "Subtitles: " + selectedTrackName(C.TRACK_TYPE_TEXT, "Off"));
+        String audioLabel = "Audio: " + selectedTrackName(C.TRACK_TYPE_AUDIO, "Automatic");
+        String selectedSubtitle = selectedTrackName(C.TRACK_TYPE_TEXT, "Off");
+        String subtitleLabel = request.isAudio ? "Speed: " + listeningSpeed + "x" :
+                "Subtitles: " + selectedSubtitle;
+        audio.setText(compactControls ? "Audio" : audioLabel);
+        audio.setContentDescription(audioLabel);
+        subtitles.setText(compactControls && !request.isAudio ? ("Off".equals(selectedSubtitle) ? "Subs: Off" : "Subs: On") : subtitleLabel);
+        subtitles.setContentDescription(subtitleLabel);
+        if (compactControls) updateCompactFocus();
         seek.setEnabled(canSeek);
         play.setText(playRequested && !failed ? "Pause" : "Play");
         if (!ready || !canSeek) total.setText("--:--");
         View focus = getCurrentFocus();
         if (chrome.getVisibility() == View.VISIBLE && focus != null && !focus.isEnabled())
             (ready ? play : more.isEnabled() ? more : exit).requestFocus();
+    }
+
+    private void updateCompactFocus() {
+        Button[] row = markerButton.getVisibility() == View.VISIBLE ?
+                new Button[]{rewind, play, forward, audio, subtitles, markerButton, more, exit} :
+                new Button[]{rewind, play, forward, audio, subtitles, more, exit};
+        for (int i = 0; i < row.length; i++) {
+            row[i].setNextFocusLeftId(row[Math.max(0, i - 1)].getId());
+            row[i].setNextFocusRightId(row[Math.min(row.length - 1, i + 1)].getId());
+            row[i].setNextFocusUpId(seek.getId());
+            row[i].setNextFocusDownId(row[i].getId());
+        }
+        seek.setNextFocusDownId(play.getId());
     }
 
     private void setPlaying(boolean value) {
@@ -1126,9 +1167,32 @@ final class RetroRentalPlayer extends Dialog {
     private void hideWhenIdle() {
         if (released || !choiceMode.isEmpty() || !prepared || failed || buffering || dragging || !playRequested || (player == null || !player.isPlaying()))
             return;
-        lastFocus = getCurrentFocus();
-        chrome.setVisibility(View.GONE);
-        frame.requestFocus();
+        dismissControls();
+    }
+
+    private void dismissControls() {
+        handler.removeCallbacks(hideControls);
+        if (chrome.getVisibility() == View.VISIBLE) {
+            lastFocus = getCurrentFocus();
+            chrome.setVisibility(View.GONE);
+            frame.requestFocus();
+        }
+    }
+
+    private void handlePlaybackBack() {
+        if (!choiceMode.isEmpty()) {
+            // The initial resume prompt has no active playback to return to.
+            if ("resume".equals(choiceMode)) {
+                closeChooser();
+                return;
+            }
+            closeChooser();
+            dismissControls();
+        } else if (chrome.getVisibility() == View.VISIBLE) {
+            dismissControls();
+        } else {
+            dismiss();
+        }
     }
 
     private void scheduleHide() {
@@ -1160,9 +1224,9 @@ final class RetroRentalPlayer extends Dialog {
     @Override public boolean dispatchKeyEvent(KeyEvent event) {
         int code = event.getKeyCode();
         boolean down = event.getAction() == KeyEvent.ACTION_DOWN;
-        if (!choiceMode.isEmpty() && (code == KeyEvent.KEYCODE_BACK ||
-                code == KeyEvent.KEYCODE_BUTTON_B || code == KeyEvent.KEYCODE_ESCAPE)) {
-            if (event.getAction() == KeyEvent.ACTION_UP && !event.isCanceled()) closeChooser();
+        if (code == KeyEvent.KEYCODE_BACK || code == KeyEvent.KEYCODE_BUTTON_B ||
+                code == KeyEvent.KEYCODE_ESCAPE) {
+            if (event.getAction() == KeyEvent.ACTION_UP && !event.isCanceled()) handlePlaybackBack();
             return true;
         }
         if (!choiceMode.isEmpty() && code == KeyEvent.KEYCODE_BUTTON_A && getCurrentFocus() instanceof Button) {
@@ -1171,10 +1235,8 @@ final class RetroRentalPlayer extends Dialog {
             return true;
         }
         if (!choiceMode.isEmpty()) return super.dispatchKeyEvent(event);
-        // Android Back uses the dialog's normal cancel action (no controller popup).
-        // Controller B and Escape explicitly dismiss from either overlay state.
-        if (code == KeyEvent.KEYCODE_BUTTON_B || code == KeyEvent.KEYCODE_ESCAPE ||
-                code == KeyEvent.KEYCODE_MEDIA_STOP) {
+        // Media Stop is an explicit stop command, unlike Back.
+        if (code == KeyEvent.KEYCODE_MEDIA_STOP) {
             if (event.getAction() == KeyEvent.ACTION_UP && !event.isCanceled()) dismiss();
             return true;
         }
@@ -1252,8 +1314,7 @@ final class RetroRentalPlayer extends Dialog {
     }
 
     @Override public void onBackPressed() {
-        if (!choiceMode.isEmpty()) closeChooser();
-        else dismiss();
+        handlePlaybackBack();
     }
 
     @Override public void dismiss() {
