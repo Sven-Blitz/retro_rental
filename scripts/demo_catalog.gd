@@ -1,8 +1,7 @@
 extends RefCounted
-## Original artwork and summaries. Historic titles are browse-only.
+## Curated historical artwork and five original-era silent films. IDs remain stable across previews.
 const SCOPE := "retro-rental-demo-v1"
-const ATLAS = preload("res://assets/demo/poster_atlas.png")
-static var atlas_image: Image
+const ATLAS = preload("res://assets/demo/archival_atlas.jpg")
 const ROWS := [
   [
     "A Night at Retro Rentals",
@@ -639,20 +638,23 @@ const COLUMNS := 10
 const COVER_W := 144
 const COVER_H := 216
 const DEMO_ID_START := 900001
+const CATALOG_INDICES := [0, 3, 4, 5, 6, 7, 8, 9, 10, 12, 13, 16, 18, 21, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 45, 46, 48, 50, 51, 52, 55, 56, 57, 58, 59, 60, 61, 62, 63, 67, 68, 69, 70, 72, 73, 75, 76, 78, 80, 81, 85, 86, 87, 88, 89, 90, 91, 95, 96, 97, 99, 100]
+const FILM_DURATIONS := {85: 89000, 86: 180000, 45: 726000, 75: 711000, 13: 1466000}
+const WATCH_SHELF := "WATCH NOW"
 
 static func scope() -> String:
 	return SCOPE.sha256_text()
 
 static func items() -> Array:
 	var result: Array = []
-	for i in ROWS.size():
+	for i in CATALOG_INDICES:
 		var row: Array = ROWS[i]
-		var playable := i < 3
+		var playable: bool = i == 0 or FILM_DURATIONS.has(i)
 		result.append({"ratingKey": str(DEMO_ID_START + i), "title": row[0], "year": row[1],
 			"type": "movie", "_library_type": "movie", "_source_name": "Demo Store",
 			"Genre": [{"tag": row[2]}], "summary": row[3], "thumb": "demo-cover:" + str(i),
-			"tagline": "Original playable sample" if playable else "Classic cinema • Browse only",
-			"_demo_playable": playable, "duration": 60000 if playable else 0})
+			"tagline": "Captioned playback test reel" if i == 0 else ("Full archival silent film • Watch now" if playable else "Classic cinema • Browse only"),
+			"_demo_playable": playable, "duration": 60000 if i == 0 else int(FILM_DURATIONS.get(i, 0))})
 	return result
 
 static func cover(path: String) -> Image:
@@ -664,6 +666,5 @@ static func cover(path: String) -> Image:
 	var index := value.to_int()
 	if index < 0 or index >= ROWS.size() or str(index) != value:
 		return null
-	if atlas_image == null:
-		atlas_image = ATLAS.get_image()
-	return atlas_image.get_region(Rect2i(index % COLUMNS * COVER_W, int(index / COLUMNS) * COVER_H, COVER_W, COVER_H))
+	var atlas: Image = ATLAS.get_image()
+	return atlas.get_region(Rect2i(index % COLUMNS * COVER_W, int(index / COLUMNS) * COVER_H, COVER_W, COVER_H))

@@ -399,9 +399,17 @@ func _ready() -> void:
 			await get_tree().process_frame
 		assert(demo_mode and full_store.active and load_phase.is_empty(), "Demo failed to open")
 		assert(plex.token.is_empty() and plex.server_url.is_empty() and plex.active_sources.is_empty(), "Demo must never use Plex")
-		assert(beta_items.size() >= 100 and full_sections.size() >= 6, "Demo catalog too small")
+		assert(beta_items.size() >= 65 and full_sections.size() >= 6, "Demo catalog too small")
 		assert(not full_store.shared_cover_textures.is_empty(), "Local demo covers failed")
-		assert(not full_store.find_shelf("900001").is_empty(), "Playable title missing from shelves")
+		assert(full_sections[0]["title"] == DemoCatalog.WATCH_SHELF and full_sections[0]["items"].size() == 6)
+		for item in full_sections[0]["items"]:
+			assert(bool(item["_demo_playable"]) and not full_store.find_shelf(str(item["ratingKey"])).is_empty())
+		var watch_displays: Array = full_store.lobby_displays.filter(func(slot): return slot["department"] == DemoCatalog.WATCH_SHELF)
+		assert(watch_displays.size() >= 6 and watch_displays.all(func(slot): return bool(slot["item"]["_demo_playable"])))
+		_refresh_feature_artwork()
+		assert(watch_displays.all(func(slot): return bool(slot["item"]["_demo_playable"])), "Watch shelf must not rotate to browse-only")
+		_full_inspect(beta_items["900046"])
+		assert(watch_button.visible and not watch_button.disabled, "Full film playback is hidden")
 		assert(rental_scope == DemoCatalog.scope() and _save_rentals(["900001"]))
 		_close_store_overview()
 		_full_inspect(beta_items["900001"])
@@ -2260,7 +2268,7 @@ func _open_demo_store() -> void:
 	full_sections.clear()
 	beta_libraries.clear()
 	store_catalog_items = DemoCatalog.items()
-	store_catalog_collections = [{"title": "Demo Features", "items": store_catalog_items.slice(0, 3)}]
+	store_catalog_collections = [{"title": DemoCatalog.WATCH_SHELF, "items": store_catalog_items.filter(func(item): return bool(item.get("_demo_playable", false)))}]
 	_index_beta_catalog(store_catalog_items, [])
 	_sync_rental_scope()
 	full_sections = _sections_for_current_layout()
@@ -4252,7 +4260,7 @@ func _update_resume_button() -> void:
 		resume_button.hide()
 		watch_button.hide()
 		if is_instance_valid(playback_status):
-			playback_status.text = "Browse-only classic title. Find a playable sample in Demo Features."
+			playback_status.text = "Browse-only classic title. Find full films on the WATCH NOW shelf."
 		return
 	if is_instance_valid(watch_button):
 		watch_button.disabled = plex.offline
@@ -4599,7 +4607,7 @@ func _play_demo_media(key: String, mode: String) -> void:
 	if not is_instance_valid(playback_status) or not bool(beta_items.get(key, {}).get("_demo_playable", false)):
 		return
 	if not Engine.has_singleton("RetroRentalVault"):
-		playback_status.text = "Sample playback is available in the Android app."
+		playback_status.text = "Demo playback is available in the Android app."
 		return
 	var bridge = Engine.get_singleton("RetroRentalVault")
 	if not _native_has_method(bridge, &"playDemoMedia"):
@@ -4609,7 +4617,7 @@ func _play_demo_media(key: String, mode: String) -> void:
 	for option in ["subtitle_language", "subtitle_size", "subtitle_color", "subtitle_position"]:
 		options[option] = device_preferences[option]
 	var opened: bool = bridge.playDemoMedia(JSON.stringify(options))
-	playback_status.text = "" if opened else "Could not open the bundled sample. Try again."
+	playback_status.text = "" if opened else "Could not open the bundled film. Try again."
 
 func _poster_worker_limit() -> int:
 	if fire_tv_stick and load_phase != "artwork":
@@ -4742,7 +4750,7 @@ func _show_continue_watching() -> void:
 			if bool(item.get("_demo_playable", false)) and _watch_status(item) == "In progress":
 				_continue_row(item)
 		if plex_list.get_child_count() == 0:
-			plex_text.text += "\nPlay a sample from Demo Features to save a position."
+			plex_text.text += "\nPlay a film from WATCH NOW to save a position."
 		_finish_continue_rows()
 		_next_tv_thumb.call_deferred()
 		return

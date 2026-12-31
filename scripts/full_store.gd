@@ -1407,7 +1407,7 @@ func _store_sign(caption: String, location: Vector3, yaw: float, font: int, outl
 	return sign_label
 
 func _era_sign_color(caption: String) -> Color:
-	if caption == "STAFF PICKS":
+	if caption in ["STAFF PICKS", "WATCH NOW"]:
 		return ERA_BURGUNDY
 	if caption in ["CHECKOUT", "NEW RELEASES"]:
 		return ERA_TEAL
@@ -1424,7 +1424,7 @@ func _double_sided_sign(caption: String, location: Vector3, width: float, height
 		var yaw := 0.0 if side > 0.0 else PI
 		var face := location + Vector3(0, 0.13 if not subtitle.is_empty() else 0.0, float(side) * 0.15)
 		var label := _store_sign(caption, face, yaw, font, 4)
-		if caption == "STAFF PICKS":
+		if caption in ["STAFF PICKS", "WATCH NOW"]:
 			if staff_lettering == null:
 				staff_lettering = FontVariation.new()
 				staff_lettering.base_font = ThemeDB.fallback_font
@@ -1985,7 +1985,7 @@ func queue_feature_rotation(items: Array, rotation: int) -> Array[String]:
 	staff = staff.slice(0, 60)
 	added = added.slice(0, 40)
 	releases = releases.slice(0, 40)
-	var recent_slots := lobby_displays.filter(func(slot): return slot["department"] == "NEW RELEASES")
+	var recent_slots := lobby_displays.filter(func(slot): return slot["department"] in ["NEW RELEASES", "CLASSIC CINEMA"])
 	var staff_slots := lobby_displays.filter(func(slot): return slot["department"] == "STAFF PICKS")
 	# Alternate fresh additions and actual recent releases on the featured stand.
 	var category: Array = releases if rotation % 2 == 0 and releases.size() >= recent_slots.size() else added
@@ -2198,8 +2198,17 @@ func _build_lobby_displays() -> void:
 		if not staff_keys.has(entry["key"]):
 			staff.append(entry)
 			staff_keys[entry["key"]] = true
-	_build_display_cases(STAFF_DISPLAY_X, staff, "STAFF PICKS")
-	_build_display_cases(NEW_DISPLAY_X, recent, "NEW RELEASES")
+	var demo_candidates := candidates.filter(func(entry): return bool(entry["item"].get("_demo_playable", false)))
+	if not demo_candidates.is_empty():
+		# Keep the playable titles at the entrance, on both sides of the display.
+		# The first five are archival films; the original reel is for subtitle testing.
+		demo_candidates.sort_custom(func(a, b): return int(a["item"]["ratingKey"]) > int(b["item"]["ratingKey"]))
+		_build_display_cases(STAFF_DISPLAY_X, demo_candidates, "WATCH NOW")
+		# Do not label historical films as new releases in the demo.
+		_build_display_cases(NEW_DISPLAY_X, recent, "CLASSIC CINEMA")
+	else:
+		_build_display_cases(STAFF_DISPLAY_X, staff, "STAFF PICKS")
+		_build_display_cases(NEW_DISPLAY_X, recent, "NEW RELEASES")
 	_build_lobby_highlight()
 
 func _recommendation_score(item: Dictionary) -> float:
@@ -2222,8 +2231,12 @@ func _build_display_cases(x: float, entries: Array, department: String) -> void:
 		frame.rotation.y = yaw
 		frame.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		geometry.add_child(frame)
-	_double_sided_sign(department, stem + Vector3(0, 4.62, 0), DISPLAY_WIDTH - 0.10, 0.96, 42, "RECENTLY ADDED" if department == "NEW RELEASES" else "")
+	_double_sided_sign(department, stem + Vector3(0, 4.62, 0), DISPLAY_WIDTH - 0.10, 0.96, 42, "RECENTLY ADDED" if department == "NEW RELEASES" else ("FULL FILMS • PLAYABLE" if department == "WATCH NOW" else ""))
 	var front_count := mini(DISPLAY_SIDE_TITLES, (entries.size() + 1) / 2)
+	if department == "WATCH NOW" and entries.size() > 1:
+		var films := entries.duplicate()
+		entries = films.slice(0, DISPLAY_SIDE_TITLES) + films.slice(DISPLAY_SIDE_TITLES) + films.slice(0, maxi(0, DISPLAY_SIDE_TITLES - (films.size() - DISPLAY_SIDE_TITLES)))
+		front_count = mini(DISPLAY_SIDE_TITLES, entries.size())
 	var back_count := entries.size() - front_count
 	for side in [1.0, -1.0]:
 		var facing := float(side)

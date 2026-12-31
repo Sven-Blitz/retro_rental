@@ -141,26 +141,34 @@ final class PlaybackRequest {
         if (context == null || payload == null || payload.length() > 4096) return null;
         JSONObject options = new JSONObject(payload);
         String key = options.optString("rating_key");
-        int index;
+        String resource;
         String title;
+        long durationMs;
+        boolean captioned = false;
         switch (key) {
-            case "900001": index = 1; title = "A Night at Retro Rentals"; break;
-            case "900002": index = 2; title = "The Neon Ticket"; break;
-            case "900003": index = 3; title = "Closing Time"; break;
+            case "900001": resource = "rr_demo1"; title = "A Night at Retro Rentals"; durationMs = 60000; captioned = true; break;
+            case "900014": resource = "rr_classic_13"; title = "One Week"; durationMs = 1466000; break;
+            case "900046": resource = "rr_classic_45"; title = "Frankenstein"; durationMs = 726000; break;
+            case "900076": resource = "rr_classic_75"; title = "The Great Train Robbery"; durationMs = 711000; break;
+            case "900086": resource = "rr_classic_85"; title = "The Enchanted Drawing"; durationMs = 89000; break;
+            case "900087": resource = "rr_classic_86"; title = "Humorous Phases of Funny Faces"; durationMs = 180000; break;
             default: return null;
         }
-        int video = context.getResources().getIdentifier("rr_demo" + index, "raw", context.getPackageName());
-        int captions = context.getResources().getIdentifier("rr_demo" + index + "_captions", "raw", context.getPackageName());
-        if (video == 0 || captions == 0) return null;
+        int video = context.getResources().getIdentifier(resource, "raw", context.getPackageName());
+        if (video == 0) return null;
         List<MediaItem.SubtitleConfiguration> subtitles = new ArrayList<>();
-        subtitles.add(new MediaItem.SubtitleConfiguration.Builder(Uri.parse("rawresource:///" + captions))
-                .setMimeType(MimeTypes.APPLICATION_SUBRIP).setLanguage("en").setLabel("English demo captions").build());
+        if (captioned) {
+            int captions = context.getResources().getIdentifier("rr_demo1_captions", "raw", context.getPackageName());
+            if (captions == 0) return null;
+            subtitles.add(new MediaItem.SubtitleConfiguration.Builder(Uri.parse("rawresource:///" + captions))
+                    .setMimeType(MimeTypes.APPLICATION_SUBRIP).setLanguage("en").setLabel("English demo captions").build());
+        }
         JSONObject safe = new JSONObject();
         safe.put("quality", "direct");
         for (String option : new String[]{"subtitle_language","subtitle_size","subtitle_color","subtitle_position"})
             safe.put(option, options.optString(option));
         return new PlaybackRequest("demo", "", Uri.parse("rawresource:///" + video), title, key, "", 0,
-                60000, "c1436d65e6feeb3b629b9bf97d1346272b0da1797a3ea2528c4ede21782862a0", 0, 0, false, subtitles,
+                durationMs, "c1436d65e6feeb3b629b9bf97d1346272b0da1797a3ea2528c4ede21782862a0", 0, 0, false, subtitles,
                 allowed(options.optString("resume_mode"), "auto", "auto", "restart", "resume"),
                 PlaybackMath.boundedTime(options.optLong("preview_ms")), "", safe);
     }
