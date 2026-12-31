@@ -143,7 +143,7 @@ final class PlaybackRequest {
         String key = options.optString("rating_key");
         String resource;
         String title;
-        long durationMs;
+        int durationMs;
         boolean captioned = false;
         switch (key) {
             case "900001": resource = "rr_demo1"; title = "A Night at Retro Rentals"; durationMs = 60000; captioned = true; break;

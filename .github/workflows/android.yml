@@ -153,7 +153,7 @@ jobs:
       - name: Cache prepared archival films
         if: github.event_name != 'pull_request'
         id: demo_archive_cache
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: android-plugin/demo/rr_classic_*.mp4
           key: retro-archive-v1-${{ runner.os }}-${{ hashFiles('tools/demo_archive_sources.json', 'tools/prepare_demo_archive.py') }}
@@ -169,6 +169,12 @@ jobs:
           command -v ffprobe
           python3 tools/prepare_demo_archive.py --films-only | tee build/demo-archive.log
           grep -q RETRO_RENTAL_ARCHIVE_OK build/demo-archive.log
+      - name: Save verified archival films immediately
+        if: github.event_name != 'pull_request' && steps.demo_archive_cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: android-plugin/demo/rr_classic_*.mp4
+          key: ${{ steps.demo_archive_cache.outputs.cache-primary-key }}
       - name: Prepare Android build template
         if: github.event_name != 'pull_request'
         shell: bash
