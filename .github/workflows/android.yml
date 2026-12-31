@@ -162,7 +162,11 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          command -v ffmpeg
+          if ! command -v ffmpeg >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends ffmpeg
+          fi
+          command -v ffprobe
           python3 tools/prepare_demo_archive.py --films-only | tee build/demo-archive.log
           grep -q RETRO_RENTAL_ARCHIVE_OK build/demo-archive.log
       - name: Prepare Android build template
