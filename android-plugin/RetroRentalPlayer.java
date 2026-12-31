@@ -147,7 +147,7 @@ final class RetroRentalPlayer extends Dialog {
         this.activity = activity;
         this.request = request;
         this.navigate = navigate;
-        this.plexToken = request.isAlternateProvider() ? "" : token;
+        this.plexToken = (request.isAlternateProvider() || request.isDemo()) ? "" : token;
         this.quality = request.canTranscode() ? request.quality : "direct";
         this.subtitleSearch = new PlexSubtitleSearch(request, plexToken);
         this.activeSubtitles = new ArrayList<>(request.subtitles);
@@ -161,7 +161,9 @@ final class RetroRentalPlayer extends Dialog {
         this.lastDuration = request.durationMs;
         String title = request.title;
         this.release = release;
-        if (request.isAlternateProvider()) {
+        if (request.isDemo()) {
+            // Bundled resources have no HTTP headers or network data source.
+        } else if (request.isAlternateProvider()) {
             String authorization = PlaybackMath.providerAuthorization(request.provider, request.clientId, token);
             if (authorization.isEmpty()) throw new IllegalArgumentException("Invalid provider authentication");
             if ("jellyfin".equals(request.provider)) {
@@ -452,8 +454,8 @@ final class RetroRentalPlayer extends Dialog {
         showMessage("Preparing playback…", true);
         exit.requestFocus();
         try {
-            DataSource.Factory http = request.isAlternateProvider() ? providerDataSource() :
-                    plexDataSource();
+            DataSource.Factory http = request.isDemo() ? new androidx.media3.datasource.DefaultDataSource.Factory(getContext()) :
+                    (request.isAlternateProvider() ? providerDataSource() : plexDataSource());
             player = new ExoPlayer.Builder(getContext())
                     .setMediaSourceFactory(new DefaultMediaSourceFactory(http))
                     .build();
@@ -1058,7 +1060,7 @@ final class RetroRentalPlayer extends Dialog {
         refreshControls();
         choiceMode = "";
         choicePanel.setVisibility(View.GONE);
-        showMessage(request.isAlternateProvider() ? "Direct playback unavailable. Check the server connection or try another title." :
+        showMessage(request.isDemo() ? "Bundled demo playback unavailable. Try another sample or update the app." : request.isAlternateProvider() ? "Direct playback unavailable. Check the server connection or try another title." :
                 request.isTrailer ? "This trailer couldn’t be played from Plex." :
                 "Playback unavailable. Try a different quality in More, or exit playback.", false);
         revealControls(true);

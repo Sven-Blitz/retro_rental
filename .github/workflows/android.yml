@@ -2,7 +2,7 @@ name: Android APK + App Bundle (release / debug)
 
 on:
   push:
-    branches: [main, store-design-v2, google-play-compliance]
+    branches: [main, store-design-v2, google-play-compliance, demo-store-preview]
   pull_request:
   workflow_dispatch:
     inputs:
@@ -32,7 +32,7 @@ jobs:
     steps:
       - name: Validate signed build branch
         if: github.event_name != 'pull_request'
-        run: test "$GITHUB_REF" = 'refs/heads/main' || test "$GITHUB_REF" = 'refs/heads/store-design-v2' || test "$GITHUB_REF" = 'refs/heads/google-play-compliance'
+        run: test "$GITHUB_REF" = 'refs/heads/main' || test "$GITHUB_REF" = 'refs/heads/store-design-v2' || test "$GITHUB_REF" = 'refs/heads/google-play-compliance' || test "$GITHUB_REF" = 'refs/heads/demo-store-preview'
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
@@ -88,6 +88,13 @@ jobs:
           timeout 60 godot --headless --path . --script res://tests/neighborhood_aisle.gd 2>&1 | tee build/neighborhood-aisle.log
           grep -q RETRO_RENTAL_NEIGHBORHOOD_AISLE_OK build/neighborhood-aisle.log
           if grep -E 'SCRIPT ERROR:|Parse Error:|ERROR:' build/neighborhood-aisle.log; then exit 1; fi
+      - name: Test independent Demo Store
+        shell: bash
+        run: |
+          set -euo pipefail
+          timeout 75 godot --headless --path . -- --demo-store-test 2>&1 | tee build/demo-store.log
+          grep -q RETRO_RENTAL_DEMO_STORE_OK build/demo-store.log
+          if grep -E 'SCRIPT ERROR:|Parse Error:|ERROR:' build/demo-store.log; then exit 1; fi
       - name: Test selectable storefront designs
         shell: bash
         run: |
@@ -156,6 +163,11 @@ jobs:
           test -f android/build/build.gradle
           mkdir -p android/build/src/main/java/com/svenblitz/retrorental
           cp android-plugin/{RetroRentalVault,RetroRentalPlayer,PlaybackMath,PlaybackRequest,PlexPlaybackProgress}.java android/build/src/main/java/com/svenblitz/retrorental/
+          mkdir -p android/build/src/main/res/raw
+          for i in 1 2 3; do
+            cp "android-plugin/demo/demo${i}.mp4" "android/build/src/main/res/raw/rr_demo${i}.mp4"
+            cp "android-plugin/demo/demo${i}.srt" "android/build/src/main/res/raw/rr_demo${i}_captions.srt"
+          done
           python3 android-plugin/install_manifest.py android/build/src/main/AndroidManifest.xml
           python3 android-plugin/install_player_dependencies.py android/build/build.gradle
       - name: Cache Gradle dependencies

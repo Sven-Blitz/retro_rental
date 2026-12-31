@@ -136,6 +136,37 @@ final class PlaybackRequest {
                 new ArrayList<>(), resumeMode, 0, "", new JSONObject());
     }
 
+    /** Bundled demo media only. No caller-supplied paths, credentials or server URLs. */
+    static PlaybackRequest demo(android.content.Context context, String payload) throws Exception {
+        if (context == null || payload == null || payload.length() > 4096) return null;
+        JSONObject options = new JSONObject(payload);
+        String key = options.optString("rating_key");
+        int index;
+        String title;
+        switch (key) {
+            case "900001": index = 1; title = "A Night at Retro Rentals"; break;
+            case "900002": index = 2; title = "The Neon Ticket"; break;
+            case "900003": index = 3; title = "Closing Time"; break;
+            default: return null;
+        }
+        int video = context.getResources().getIdentifier("rr_demo" + index, "raw", context.getPackageName());
+        int captions = context.getResources().getIdentifier("rr_demo" + index + "_captions", "raw", context.getPackageName());
+        if (video == 0 || captions == 0) return null;
+        List<MediaItem.SubtitleConfiguration> subtitles = new ArrayList<>();
+        subtitles.add(new MediaItem.SubtitleConfiguration.Builder(Uri.parse("rawresource:///" + captions))
+                .setMimeType(MimeTypes.APPLICATION_SUBRIP).setLanguage("en").setLabel("English demo captions").build());
+        JSONObject safe = new JSONObject();
+        safe.put("quality", "direct");
+        for (String option : new String[]{"subtitle_language","subtitle_size","subtitle_color","subtitle_position"})
+            safe.put(option, options.optString(option));
+        return new PlaybackRequest("demo", "", Uri.parse("rawresource:///" + video), title, key, "", 0,
+                60000, "c1436d65e6feeb3b629b9bf97d1346272b0da1797a3ea2528c4ede21782862a0", 0, 0, false, subtitles,
+                allowed(options.optString("resume_mode"), "auto", "auto", "restart", "resume"),
+                PlaybackMath.boundedTime(options.optLong("preview_ms")), "", safe);
+    }
+
+    boolean isDemo() { return "demo".equals(provider); }
+
     boolean isAlternateProvider() { return PlaybackMath.isAlternateProvider(provider); }
 
     private static String allowed(String value, String fallback, String... allowed) {

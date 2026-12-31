@@ -1,0 +1,19 @@
+1
+00:00:00,000 --> 00:00:10,000
+Welcome to the Retro Rentals demo.
+
+2
+00:00:10,000 --> 00:00:20,000
+This is an original offline sample.
+
+3
+00:00:20,000 --> 00:00:35,000
+Try seeking or pause and resume playback.
+
+4
+00:00:35,000 --> 00:00:50,000
+Subtitles can be changed in the playback menu.
+
+5
+00:00:50,000 --> 00:01:00,000
+Thanks for visiting Retro Rentals!
