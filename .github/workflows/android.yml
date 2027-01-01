@@ -2,7 +2,7 @@ name: Android APK + App Bundle (release / debug)
 
 on:
   push:
-    branches: [main, store-design-v2, google-play-compliance, demo-store-preview, android-r8-preview]
+    branches: [main, store-design-v2, google-play-compliance, demo-store-preview, android-r8-preview, android-tv-eligibility-preview]
   pull_request:
   workflow_dispatch:
     inputs:
@@ -32,7 +32,7 @@ jobs:
     steps:
       - name: Validate signed build branch
         if: github.event_name != 'pull_request'
-        run: test "$GITHUB_REF" = 'refs/heads/main' || test "$GITHUB_REF" = 'refs/heads/store-design-v2' || test "$GITHUB_REF" = 'refs/heads/google-play-compliance' || test "$GITHUB_REF" = 'refs/heads/demo-store-preview' || test "$GITHUB_REF" = 'refs/heads/android-r8-preview'
+        run: test "$GITHUB_REF" = 'refs/heads/main' || test "$GITHUB_REF" = 'refs/heads/store-design-v2' || test "$GITHUB_REF" = 'refs/heads/google-play-compliance' || test "$GITHUB_REF" = 'refs/heads/demo-store-preview' || test "$GITHUB_REF" = 'refs/heads/android-r8-preview' || test "$GITHUB_REF" = 'refs/heads/android-tv-eligibility-preview'
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
@@ -315,6 +315,17 @@ jobs:
           grep -q "versionCode='$GITHUB_RUN_NUMBER'" build/apk-info.txt
           grep -q "versionName='0.4.$GITHUB_RUN_NUMBER'" build/apk-info.txt
           grep -q 'android.intent.category.LEANBACK_LAUNCHER' build/manifest-info.txt
+          python3 - build/manifest-info.txt <<'PYTV'
+          import re, sys
+          from pathlib import Path
+          source = Path(sys.argv[1]).read_text()
+          features = re.findall(r"(?m)^\s*E: uses-feature[^\n]*\n((?:[ \t]+A:[^\n]*\n)*)", source)
+          for name in ("android.hardware.touchscreen", "android.hardware.faketouch", "android.software.leanback"):
+              matches = [block for block in features if f'"{name}"' in block]
+              assert len(matches) == 1, (name, matches)
+              assert re.search(r"android:required\([^)]*\)=\(type 0x12\)0x0+\s*$", matches[0], re.M), (name, matches)
+          print("Verified APK TV features are explicitly optional")
+          PYTV
           grep -Eq 'android:banner\([^)]*\)=@0x[[:xdigit:]]+' build/manifest-info.txt
           # AAPT2 optimizes resource filenames; resolve the banner from the APK manifest.
           python3 - "$apk" "build/apk-info.txt" <<'PY'
@@ -437,6 +448,9 @@ jobs:
           assert app.get(ns+"appCategory") in ("video", "2", "0x2"), app.attrib
           assert app.get(ns+"banner"), "Missing Android TV banner"
           assert any(n.get(ns+"name") == "android.intent.category.LEANBACK_LAUNCHER" for n in app.iter("category"))
+          for name in ("android.hardware.touchscreen", "android.hardware.faketouch", "android.software.leanback"):
+              features = [n for n in root.findall("uses-feature") if n.get(ns+"name") == name]
+              assert len(features) == 1 and features[0].get(ns+"required") in ("false", "0", "0x0"), (name, [n.attrib for n in features])
           assert any(n.get(ns+"name") == "org.godotengine.plugin.v2.RetroRentalVault" and n.get(ns+"value") == "com.svenblitz.retrorental.RetroRentalVault" for n in app.iter("meta-data"))
           with zipfile.ZipFile(bundle) as z:
               paths = [x for x in z.namelist() if x.startswith("base/lib/") and x.endswith(".so")]

@@ -2,6 +2,7 @@ import pathlib
 import re
 import shutil
 import sys
+import xml.etree.ElementTree as ET
 p = pathlib.Path(sys.argv[1])
 text = p.read_text(encoding="utf-8")
 marker = 'android:name="org.godotengine.plugin.v2.RetroRentalVault"'
@@ -12,6 +13,28 @@ if marker not in text:
     if text.count("</application>") != 1:
         raise SystemExit("Expected exactly one application element")
     text = text.replace("</application>", '<meta-data android:name="org.godotengine.plugin.v2.RetroRentalVault" android:value="com.svenblitz.retrorental.RetroRentalVault" />\n    </application>')
+# Android TV eligibility requires explicit optional touchscreen and Leanback.
+# Also remove Google's implied faketouch requirement for D-pad-only TVs.
+# Keep the same artifact eligible for phones/tablets.
+android = "{http://schemas.android.com/apk/res/android}"
+features = (
+    "android.hardware.touchscreen",
+    "android.hardware.faketouch",
+    "android.software.leanback",
+)
+root = ET.fromstring(text)
+additions = []
+for name in features:
+    existing_features = [n for n in root.findall("uses-feature")
+                         if n.get(android + "name") == name]
+    if not existing_features:
+        additions.append(f'    <uses-feature android:name="{name}" android:required="false" />\n')
+    elif len(existing_features) != 1 or existing_features[0].get(android + "required") != "false":
+        raise SystemExit(f"Unexpected required or duplicate Android TV feature: {name}")
+if additions:
+    if text.count("    <application") != 1:
+        raise SystemExit("Expected exactly one application element")
+    text = text.replace("    <application", "".join(additions) + "\n    <application", 1)
 # Godot generates a separate export manifest; Gradle merges this base
 # application attribute into the APK without changing the mobile icon.
 banner = '@drawable/retro_rentals_tv_banner'
