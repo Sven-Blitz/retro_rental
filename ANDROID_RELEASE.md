@@ -199,3 +199,26 @@ upgrade the locally sideloaded APK. Review Play App Signing options before
 enrolling. Do not delete the existing GitHub signing secret or disclose keys.
 
 Play target API policy: https://support.google.com/googleplay/android-developer/answer/11926878
+
+## Release DEX optimization (R8)
+
+The generated Godot Gradle template is patched by `android-plugin/release_r8.py`.
+R8 is enabled for the release variant only, for both the sideload APK and the
+API 36 AAB. Debug/dev builds are unchanged. Keep rules protect the Godot JNI
+bridge and the manifest-discovered RetroRentalVault plugin, including its
+reflective methods; Media3 and its dependencies supply their own consumer rules.
+Resource shrinking remains off because Demo Store media is loaded by name.
+
+CI verifies that R8 produced a nonempty mapping with renamed classes and
+that the exported DEX still defines the Godot and vault entry points. For the
+AAB it verifies the embedded mapping too. The APK/AAB diagnostic reports are
+included in the build artifact; retrace mappings are separately archived for
+90 days when the repository is private. Do not treat class rename counts
+as Google's 25% coverage measure. Check the uploaded bundle in Play Console.
+
+Before merging the preview or distributing an optimized release, install the
+signed APK as an update (never uninstall), verify the existing Plex session,
+Demo Store playback and captions, Plex direct/transcoded playback, subtitles,
+resume and navigation on phone, Shield and Fire TV. Test a Play-delivered AAB
+build separately. If a runtime issue appears, inspect logcat and retrace with
+the exact build's mapping; add targeted keep rules rather than disabling R8.

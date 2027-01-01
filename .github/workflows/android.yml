@@ -2,7 +2,7 @@ name: Android APK + App Bundle (release / debug)
 
 on:
   push:
-    branches: [main, store-design-v2, google-play-compliance, demo-store-preview]
+    branches: [main, store-design-v2, google-play-compliance, demo-store-preview, android-r8-preview]
   pull_request:
   workflow_dispatch:
     inputs:
@@ -32,7 +32,7 @@ jobs:
     steps:
       - name: Validate signed build branch
         if: github.event_name != 'pull_request'
-        run: test "$GITHUB_REF" = 'refs/heads/main' || test "$GITHUB_REF" = 'refs/heads/store-design-v2' || test "$GITHUB_REF" = 'refs/heads/google-play-compliance' || test "$GITHUB_REF" = 'refs/heads/demo-store-preview'
+        run: test "$GITHUB_REF" = 'refs/heads/main' || test "$GITHUB_REF" = 'refs/heads/store-design-v2' || test "$GITHUB_REF" = 'refs/heads/google-play-compliance' || test "$GITHUB_REF" = 'refs/heads/demo-store-preview' || test "$GITHUB_REF" = 'refs/heads/android-r8-preview'
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
@@ -194,6 +194,7 @@ jobs:
           cp android-plugin/demo/rr_classic_*.mp4 android/build/src/main/res/raw/
           python3 android-plugin/install_manifest.py android/build/src/main/AndroidManifest.xml
           python3 android-plugin/install_player_dependencies.py android/build/build.gradle
+          python3 android-plugin/release_r8.py install android/build/build.gradle
       - name: Cache Gradle dependencies
         if: github.event_name != 'pull_request'
         uses: actions/cache@v4
@@ -301,6 +302,11 @@ jobs:
           done
           [[ "$exported" == true ]]
           test -s "$apk"
+          if [[ "$BUILD_TYPE" == release ]]; then
+            mapping=android/build/build/outputs/mapping/standardRelease/mapping.txt
+            python3 android-plugin/release_r8.py verify "$apk" "$mapping" build/apk-r8-report.txt
+            cp "$mapping" build/apk-r8-mapping.txt
+          fi
           "$ANDROID_HOME/build-tools/35.0.1/apksigner" verify --verbose --print-certs "$apk" | tee build/signing-info.txt
           grep -qi "certificate SHA-256 digest: $expected_cert" build/signing-info.txt
           "$ANDROID_HOME/build-tools/35.0.1/aapt" dump badging "$apk" | tee build/apk-info.txt
@@ -393,6 +399,8 @@ jobs:
             done
             [[ "$bundle_exported" == true ]]
             test -s "$aab"
+            python3 android-plugin/release_r8.py verify "$aab" "$mapping" build/aab-r8-report.txt
+            cp "$mapping" build/aab-r8-mapping.txt
             # AABs use JAR signatures, not APK Signature Scheme v2.
             LC_ALL=C jarsigner -verify -verbose -certs "$aab" > "$key_dir/jarsigner.txt"
             grep -Fq 'jar verified.' "$key_dir/jarsigner.txt"
@@ -472,8 +480,17 @@ jobs:
             build/apk-info.txt
             build/manifest-info.txt
             build/signing-info.txt
+            build/*-r8-report.txt
           if-no-files-found: error
           retention-days: 14
+      - name: Archive R8 retrace mappings (private repositories only)
+        if: success() && github.event_name != 'pull_request' && env.BUILD_TYPE == 'release' && github.event.repository.private
+        uses: actions/upload-artifact@v4
+        with:
+          name: retro-rental-r8-mappings-${{ github.run_number }}
+          path: build/*-r8-mapping.txt
+          if-no-files-found: error
+          retention-days: 90
       - name: Upload startup and playback test logs
         if: always()
         uses: actions/upload-artifact@v4
