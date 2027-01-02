@@ -40,3 +40,6 @@ The headless Quest smoke test exercises the chamfer geometry and winding, cache 
 
 ## Store Design 2.0
 The Quest preview includes Neighborhood Video, Video Superstore, Retro Neon and Millennium selectable from the shared Settings menu. Three-tier freestanding wire racks, four-tier wall racks, fitted podium signs, narrower front-to-back aisles, tilted cases and floating shelf guidance match the Android store. The headset graphics preset controls wire-mesh detail independently of the Android graphics setting; the existing XR MSAA, render scale, anisotropic filtering and nearby high-resolution artwork streaming are retained. B clears an active guide before opening the manual panel.
+
+## Shared playback and privacy updates
+This preview brings over the compact native playback controls, 2.5-second idle auto-hide and Back-to-dismiss behavior; a privacy-policy link and offline open-source notices are available in Settings, including before Plex sign-in. The native Plex player now requires HTTPS media connections and scopes Plex credentials to the selected origin on each network hop. The Quest graphics presets, XR controls, separate package and existing storefronts remain unchanged. The Demo Store is not included. Test the player and privacy link on the headset; the privacy address can also be opened on a phone or computer.

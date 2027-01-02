@@ -162,7 +162,7 @@ final class PlaybackRequest {
 
     private static boolean http(Uri uri) {
         return uri != null && uri.getHost() != null &&
-                ("http".equals(uri.getScheme()) || "https".equals(uri.getScheme()));
+                "https".equals(uri.getScheme());
     }
 
     static boolean safePath(String path, String prefix) {
